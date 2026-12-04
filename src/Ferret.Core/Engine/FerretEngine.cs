@@ -298,11 +298,10 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var filterFragments = new List<SqlFragment>();
         var paramIndex = 0;
-        foreach (var f in query.Filter)
+        if (PagedSqlBuilder.CompileFilters(query.Filter, [], meta) is { } filter)
         {
-            var frag = PagedSqlBuilder.CompileFilter(f, meta, paramIndex);
-            filterFragments.Add(frag);
-            paramIndex += frag.Parameters.Count;
+            filterFragments.Add(filter);
+            paramIndex += filter.Parameters.Count;
         }
 
         SqlFragment? cursorPredicate = null;
@@ -452,11 +451,10 @@ internal sealed partial class FerretEngine : IFerretEngine
     {
         var filterFragments = new List<SqlFragment>();
         var paramIndex = 0;
-        foreach (var f in query.Filter)
+        if (PagedSqlBuilder.CompileFilters(query.Filter, [], meta) is { } filter)
         {
-            var frag = PagedSqlBuilder.CompileFilter(f, meta, paramIndex);
-            filterFragments.Add(frag);
-            paramIndex += frag.Parameters.Count;
+            filterFragments.Add(filter);
+            paramIndex += filter.Parameters.Count;
         }
         var sortFragments = query.Sort.Select(s => PagedSqlBuilder.CompileSort(s, meta)).ToList();
 
@@ -795,6 +793,21 @@ internal sealed partial class FerretEngine : IFerretEngine
         return arrays;
     }
 
+    /// <summary>
+    /// The source-table restriction for a search. <c>predicate</c> is the compiled filters
+    /// (<c>null</c> when there are none). <c>scope</c> is what side-table backends join through:
+    /// the predicate, else <c>TRUE</c> under <see cref="SourceScoping.Always"/> so the source
+    /// table (and its RLS policies) still bounds the candidates, else <c>null</c>.
+    /// </summary>
+    private (SqlFragment? Predicate, SqlFragment? Scope) BuildScope(
+        IReadOnlyList<FilterClause> filters, IReadOnlyList<FilterClause> trusted, EntityMetadata meta,
+        string alias, string paramPrefix, int parameterIndex)
+    {
+        var predicate = PagedSqlBuilder.CompileFilters(filters, trusted, meta, parameterIndex, alias, paramPrefix);
+        var scope = predicate ?? (_options.SourceScoping == SourceScoping.Always ? new SqlFragment(VectorSqlContext.UnfilteredScope, []) : null);
+        return (predicate, scope);
+    }
+
     private Task<OffsetResult<T>> ExecuteOffsetSearchAsync<T, TKey>(
         IFerretSession session, EntityModel model, EntityMetadata meta,
         PagedQuery<T, TKey> query, int page, int limit, CancellationToken ct)
@@ -829,22 +842,11 @@ internal sealed partial class FerretEngine : IFerretEngine
         // materialising matching keys with a separate round trip and shipping them back as an
         // array. "f" is a dedicated parameter prefix so filter params cannot collide with a
         // backend's own named params (@qvec, @candidate_ids, trigram's per-field @p{n}, ...).
-        SqlFragment? candidatePredicate = null;
-        if (query.Filter.Count > 0)
-        {
-            var filterFragments = new List<SqlFragment>();
-            var filterParamIndex = 0;
-            foreach (var f in query.Filter)
-            {
-                var frag = PagedSqlBuilder.CompileFilter(f, meta, filterParamIndex, tableAlias: "e", parameterPrefix: "f");
-                filterFragments.Add(frag);
-                filterParamIndex += frag.Parameters.Count;
-            }
-            var predicateSql = string.Join(" AND ", filterFragments.Select(f => f.Sql));
-            var predicateParams = filterFragments.SelectMany(f => f.Parameters).ToList();
-            candidatePredicate = new SqlFragment(predicateSql, predicateParams);
-            backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
-        }
+        // Side-table backends (full-text, vector) take the scope so the source table's RLS
+        // bounds them; trigram already reads the source table and takes the bare predicate.
+        var (predicate, scope) = BuildScope(query.Filter, [], meta, "e", "f", 0);
+        var candidatePredicate = backend is FullTextSearchBackend or VectorSearchBackend ? scope : predicate;
+        if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
 
         if (candidateKeys is { Count: 0 })
         {
@@ -903,8 +905,9 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         // Selectivity-based routing (docs/vector-filtering.md): HNSW is approximate and
         // cannot see a WHERE clause, so a selective filter combined with the index silently
-        // returns a short page. When a filter is present, decide whether to run the ranking
-        // query as an exact scan (index disabled) or through the index with iterative_scan.
+        // returns a short page. When a scope is present (every search under the default
+        // SourceScoping.Always), decide whether to run the ranking query as an exact scan
+        // (index disabled) or through the index with iterative_scan.
         List<TKey> rankedIds;
         int totalCount;
         if (vectorBackend is not null && candidatePredicate is { } predicateForRouting)

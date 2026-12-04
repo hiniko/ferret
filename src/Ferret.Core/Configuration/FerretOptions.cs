@@ -22,6 +22,7 @@ public sealed class FerretOptions
     internal int SlowQueryThresholdMs { get; private set; } = 500;
     internal bool LogStatements { get; private set; }
     internal string FerretSchema { get; private set; } = "public";
+    internal SourceScoping SourceScoping { get; private set; } = SourceScoping.Always;
 
     public FerretOptions WithPaginationDefaults(int defaultLimit, int maxLimit)
     {
@@ -74,6 +75,18 @@ public sealed class FerretOptions
         if (string.IsNullOrWhiteSpace(schema))
             throw new ArgumentException("Schema must not be null or blank.", nameof(schema));
         FerretSchema = schema;
+        return this;
+    }
+
+    /// <summary>
+    /// When full-text and vector search join the source table. Default
+    /// <see cref="Configuration.SourceScoping.Always"/>, which lets Postgres row-level security
+    /// and filters bound totals and pages. <see cref="Configuration.SourceScoping.WhenFiltered"/>
+    /// skips the join for unfiltered searches; use it only with no RLS on searchable tables.
+    /// </summary>
+    public FerretOptions UseSourceScoping(SourceScoping mode)
+    {
+        SourceScoping = mode;
         return this;
     }
 

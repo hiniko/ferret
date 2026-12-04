@@ -245,8 +245,10 @@ internal sealed class FullTextSqlBuilder
         // key column projected, even when there is no candidate array at all.
         if (ctx.CandidatePredicateSql is { } predicate)
         {
-            var keyCols = entityComposite ? ctx.KeyColumns! : new[] { ctx.IdColumn };
-            var keyProjection = string.Join(", ", keyCols.Select(c => $"e.{_dialect.QuoteIdentifier(c)}"));
+            // Single key: alias to "id", the column the join (c.id) and the unnest path use.
+            var keyProjection = entityComposite
+                ? string.Join(", ", ctx.KeyColumns!.Select(c => $"e.{_dialect.QuoteIdentifier(c)}"))
+                : $"e.{_dialect.QuoteIdentifier(ctx.IdColumn)} AS id";
             var where = predicate;
             if (hasCandidateIds)
                 where += arrayComposite
