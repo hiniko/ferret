@@ -16,8 +16,12 @@ public sealed class BenchPostgresHarness : IAsyncDisposable
         "bench_hop5",
     ];
 
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder()
-        .WithImage(Environment.GetEnvironmentVariable("FERRET_POSTGRES_IMAGE") ?? "postgres:17-alpine")
+    private readonly PostgreSqlContainer _container;
+
+    /// <param name="image">Overrides the image (e.g. <c>pgvector/pgvector:pg17</c> for vector benchmarks);
+    /// otherwise <c>FERRET_POSTGRES_IMAGE</c>, otherwise <c>postgres:17-alpine</c>.</param>
+    public BenchPostgresHarness(string? image = null) => _container = new PostgreSqlBuilder()
+        .WithImage(image ?? Environment.GetEnvironmentVariable("FERRET_POSTGRES_IMAGE") ?? "postgres:17-alpine")
         .WithCleanUp(true)
         .Build();
 

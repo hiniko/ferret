@@ -17,6 +17,7 @@ public sealed class BenchmarkConfig : ManualConfig
     {
         AddExporter(MarkdownExporter.GitHub);
         AddExporter(JsonExporter.Full);
+        AddColumnProvider(DefaultColumnProviders.Instance);
         AddColumn(ExplainTotalCostColumn);
         WithArtifactsPath("BenchmarkArtifacts");
     }
