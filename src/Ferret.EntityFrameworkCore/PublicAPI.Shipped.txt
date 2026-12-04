@@ -1,16 +1,13 @@
 #nullable enable
 Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkExtensions
 Ferret.EntityFrameworkCore.EntityFrameworkHydrator
-Ferret.EntityFrameworkCore.EntityFrameworkHydrator.EntityFrameworkHydrator(Microsoft.EntityFrameworkCore.DbContext! context) -> void
 Ferret.EntityFrameworkCore.EntityFrameworkHydrator.HydrateAsync<T>(System.Data.Common.DbConnection! connection, Ferret.Abstractions.Hydration.HydrationRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.List<T!>!>!
 Ferret.EntityFrameworkCore.EntityFrameworkSession
 Ferret.EntityFrameworkCore.EntityFrameworkSession.Dialect.get -> Ferret.Abstractions.Sql.ISqlDialect!
 Ferret.EntityFrameworkCore.EntityFrameworkSession.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Ferret.EntityFrameworkCore.EntityFrameworkSession.EntityFrameworkSession(Microsoft.EntityFrameworkCore.DbContext! context, Ferret.Abstractions.Sql.ISqlDialect! dialect) -> void
 Ferret.EntityFrameworkCore.EntityFrameworkSession.Hydrator.get -> Ferret.Abstractions.Hydration.IEntityHydrator!
 Ferret.EntityFrameworkCore.EntityFrameworkSession.OpenConnectionAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Data.Common.DbConnection!>!
 Ferret.EntityFrameworkCore.Querying.EntityFrameworkQueryService<TContext>
-Ferret.EntityFrameworkCore.Querying.EntityFrameworkQueryService<TContext>.EntityFrameworkQueryService(TContext! context, Ferret.Core.Engine.IFerretEngine! engine, Ferret.Abstractions.Sql.ISqlDialect! dialect) -> void
 Ferret.EntityFrameworkCore.Querying.EntityFrameworkQueryService<TContext>.MultiSearchAsync(Ferret.Abstractions.Models.MultiSearchQuery! query, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Ferret.Abstractions.Models.MultiSearchResult!>!
 Ferret.EntityFrameworkCore.Querying.EntityFrameworkQueryService<TContext>.SearchCursorAsync<T, TKey>(Ferret.Abstractions.Models.PagedQuery<T!, TKey>! query, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Ferret.Abstractions.Models.CursorResult<T!>!>!
 Ferret.EntityFrameworkCore.Querying.EntityFrameworkQueryService<TContext>.SearchOffsetAsync<T, TKey>(Ferret.Abstractions.Models.PagedQuery<T!, TKey>! query, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Ferret.Abstractions.Models.OffsetResult<T!>!>!

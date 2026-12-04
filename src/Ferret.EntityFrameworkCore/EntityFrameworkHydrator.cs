@@ -8,7 +8,13 @@ public sealed class EntityFrameworkHydrator : IEntityHydrator
 {
     private readonly DbContext _context;
 
-    public EntityFrameworkHydrator(DbContext context) => _context = context;
+    private readonly EfHydrationOptions _options;
+
+    public EntityFrameworkHydrator(DbContext context, EfHydrationOptions? options = null)
+    {
+        _context = context;
+        _options = options ?? new EfHydrationOptions();
+    }
 
     public async Task<List<T>> HydrateAsync<T>(
         DbConnection connection,
@@ -19,6 +25,10 @@ public sealed class EntityFrameworkHydrator : IEntityHydrator
 #pragma warning disable EF1002    // metadata values, not user input
         var query = _context.Set<T>().FromSqlRaw(sql, request.Parameters.ToArray()).AsNoTracking();
 #pragma warning restore EF1002
+        if (_options.QueryFilters == QueryFilterMode.Ignore)
+            query = query.IgnoreQueryFilters();
+        else if (request.IgnoredQueryFilters.Count > 0)
+            query = query.IgnoreQueryFilters(request.IgnoredQueryFilters);
         return await query.ToListAsync(ct);
     }
 

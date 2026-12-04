@@ -369,7 +369,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             };
         }
 
-        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, ct);
+        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
 
         var sortFieldProps = sortWithTiebreaker
             .Take(sortWithTiebreaker.Count - meta.Key.Count)
@@ -483,7 +483,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             };
         }
 
-        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, ct);
+        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
         return new OffsetResult<T>
         {
             Items = ordered,
@@ -972,7 +972,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             };
         }
 
-        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, ct);
+        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
         return new OffsetResult<T>
         {
             Items = ordered,
@@ -1138,7 +1138,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             };
         }
 
-        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, ct);
+        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
         return new OffsetResult<T>
         {
             Items = ordered,
@@ -1405,7 +1405,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<List<T>> HydrateOrderedAsync<T, TKey>(
         IFerretSession session, DbConnection connection, EntityMetadata meta, EntityModel model,
-        List<TKey> rankedIds, CancellationToken ct)
+        List<TKey> rankedIds, IReadOnlyCollection<string> ignoredFilters, CancellationToken ct)
         where T : class where TKey : notnull
     {
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.hydrate", ActivityKind.Client);
@@ -1418,7 +1418,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var hydrationParams = BuildHydrationParameters(meta, rankedIds);
         var hydrated = await session.Hydrator.HydrateAsync<T>(connection,
-            new HydrationRequest(hydrationSql, hydrationParams), ct);
+            new HydrationRequest(hydrationSql, hydrationParams) { IgnoredQueryFilters = ignoredFilters }, ct);
 
         if (!meta.IsComposite)
         {

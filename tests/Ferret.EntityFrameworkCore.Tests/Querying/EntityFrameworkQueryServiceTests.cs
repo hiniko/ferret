@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Ferret.Abstractions.Querying;
+using Ferret.Core.Configuration;
 using Ferret.Core.Engine;
 using Ferret.EntityFrameworkCore;
 using Ferret.EntityFrameworkCore.Querying;
@@ -88,6 +89,7 @@ public sealed class EntityFrameworkQueryServiceTests
         services.AddDbContext<TestContext>(o => o.UseNpgsql(conn));
         services.AddSingleton<ISqlDialect>(new PostgresDialect());
         services.AddSingleton<IFerretEngine>(engine);
+        services.AddSingleton(new BaseFilterResolver([], new BaseFilterOptions()));
         services.AddFerretEntityFrameworkQueryService<TestContext>();
         return services.BuildServiceProvider();
     }
