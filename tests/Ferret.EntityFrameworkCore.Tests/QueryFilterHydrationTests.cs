@@ -144,6 +144,18 @@ public sealed class QueryFilterHydrationTests
     }
 
     [Fact]
+    public async Task Respect_with_bypass_naming_a_Ferret_only_filter_still_hydrates()
+    {
+        await using var sp = await BuildAsync(null);
+        using var scope = sp.CreateScope();
+
+        var r = await SearchAsync(scope, "NoSuchEfFilter");
+
+        r.Items.Should().HaveCount(3).And.OnlyContain(d => d.DeletedAt == null && !d.Archived);
+        r.TotalCount.Should().Be(4);
+    }
+
+    [Fact]
     public async Task Ignore_warns_for_unmatched_named_filter()
     {
         var logs = new CaptureProvider();
