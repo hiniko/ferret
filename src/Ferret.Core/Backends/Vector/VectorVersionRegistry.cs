@@ -36,11 +36,11 @@ public static class VectorVersionRegistry
     }
 
     public static async Task<VectorVersionRow?> GetActiveAsync(
-        NpgsqlConnection connection, string entity, string group, CancellationToken ct)
+        NpgsqlConnection connection, string ferretSchema, string entity, string group, CancellationToken ct)
     {
-        const string sql = """
+        var sql = $"""
             SELECT version_id, entity, group_name, model, dimensions, column_name, status
-            FROM ferret_vector_versions
+            FROM {VectorDdlBuilder.VersionRegistryTableName(ferretSchema)}
             WHERE entity = @entity AND group_name = @group AND status = 'active'
             ORDER BY version_id DESC
             LIMIT 1;
@@ -70,16 +70,17 @@ public static class VectorVersionRegistry
     /// updates model/dimensions/column_name if a row already exists, else inserts one.
     /// </summary>
     public static async Task UpsertActiveAsync(
-        NpgsqlConnection connection, string entity, string group,
+        NpgsqlConnection connection, string ferretSchema, string entity, string group,
         string model, int dimensions, string columnName, CancellationToken ct)
     {
-        const string update = """
-            UPDATE ferret_vector_versions
+        var table = VectorDdlBuilder.VersionRegistryTableName(ferretSchema);
+        var update = $"""
+            UPDATE {table}
             SET model = @model, dimensions = @dims, column_name = @col, status = 'active'
             WHERE entity = @entity AND group_name = @group AND status = 'active';
             """;
-        const string insert = """
-            INSERT INTO ferret_vector_versions (entity, group_name, model, dimensions, column_name, status)
+        var insert = $"""
+            INSERT INTO {table} (entity, group_name, model, dimensions, column_name, status)
             VALUES (@entity, @group, @model, @dims, @col, 'active');
             """;
 

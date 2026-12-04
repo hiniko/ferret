@@ -1,1 +1,15 @@
 #nullable enable
+Ferret.Core.Configuration.FerretOptions.UseFerretSchema(string! schema) -> Ferret.Core.Configuration.FerretOptions!
+Ferret.Core.Configuration.FerretRuntimeOptions.FerretSchema.get -> string!
+Ferret.Core.Configuration.FerretRuntimeOptions.FerretSchema.init -> void
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.CreateChangeTrackingFunctionAndTrigger(string! joinedTable, string? joinedSchema, string! ownerTable, string? ownerSchema, System.Collections.Generic.IReadOnlyList<string!>! ownerKeyColumns, Ferret.Abstractions.Search.JoinPath! joinPath, string! functionName, string! triggerName, string! entityName, string! groupName, string? functionSchema, string! ferretSchema) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropChangeTrackingFunctionAndTrigger(string! joinedTable, string? joinedSchema, string? functionSchema, string! functionName, string! triggerName) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropGroupIndex(string? sidecarSchema, string! indexName) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropSyncFunctionAndTrigger(string! sourceTable, string? sourceSchema, string? functionSchema, string! functionName, string! triggerName) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.EnqueueReindexJob(string! ferretSchema, string! entity, string! group, int batchSize) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.EnsureReindexJobsTable(string! ferretSchema) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.ReindexJobsTableName(string! ferretSchema) -> string!
+static Ferret.Core.Backends.Vector.VectorDdlBuilder.CreateVersionRegistry(string! schema) -> string!
+static Ferret.Core.Backends.Vector.VectorDdlBuilder.VersionRegistryTableName(string! schema) -> string!
+static Ferret.Core.Backends.Vector.VectorVersionRegistry.GetActiveAsync(Npgsql.NpgsqlConnection! connection, string! ferretSchema, string! entity, string! group, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Ferret.Core.Backends.Vector.VectorVersionRow?>!
+static Ferret.Core.Backends.Vector.VectorVersionRegistry.UpsertActiveAsync(Npgsql.NpgsqlConnection! connection, string! ferretSchema, string! entity, string! group, string! model, int dimensions, string! columnName, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!

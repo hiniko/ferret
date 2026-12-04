@@ -142,7 +142,7 @@ public class VectorSearchEndToEndTests
             DROP TABLE IF EXISTS "{sidecar}" CASCADE;
             DROP TABLE IF EXISTS vdocs_filtered CASCADE;
             CREATE TABLE vdocs_filtered (id uuid PRIMARY KEY, body text NOT NULL, region text NOT NULL);
-            {VectorDdlBuilder.CreateVersionRegistry(null)}
+            {VectorDdlBuilder.CreateVersionRegistry("public")}
             {VectorDdlBuilder.CreateSidecarTable(sidecar, null, "vdocs_filtered", null, "id", "uuid")}
             {VectorDdlBuilder.AddGroupColumn(sidecar, null, col, provider.Dimensions)}
             {VectorDdlBuilder.CreateGroupIndex(sidecar, null, idx, col, m: 16, efConstruction: 64)}
@@ -251,7 +251,7 @@ public class VectorSearchEndToEndTests
             DROP TABLE IF EXISTS "{sidecar}" CASCADE;
             DROP TABLE IF EXISTS vdocs CASCADE;
             CREATE TABLE vdocs (id uuid PRIMARY KEY, body text NOT NULL);
-            {VectorDdlBuilder.CreateVersionRegistry(null)}
+            {VectorDdlBuilder.CreateVersionRegistry("public")}
             {VectorDdlBuilder.CreateSidecarTable(sidecar, null, "vdocs", null, "id", "uuid")}
             {VectorDdlBuilder.AddGroupColumn(sidecar, null, col, provider.Dimensions)}
             {VectorDdlBuilder.CreateGroupIndex(sidecar, null, idx, col, m: 16, efConstruction: 64)}

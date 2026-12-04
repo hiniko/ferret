@@ -56,7 +56,7 @@ public sealed class ReindexHostedServiceTests : IAsyncLifetime
 
         await using (var ddl = conn.CreateCommand())
         {
-            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable() +
+            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable("public") +
                 "TRUNCATE TABLE \"ferret_reindex_jobs\" RESTART IDENTITY;" +
                 "INSERT INTO \"ferret_reindex_jobs\" (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
                 "VALUES ('reindex_docs', 'content', 'pending', 100);";

@@ -5,4 +5,7 @@ public sealed class FerretRuntimeOptions
 {
     public int SlowQueryThresholdMs { get; init; } = 500;
     public bool LogStatements { get; init; }
+
+    /// <summary>Schema holding Ferret's own objects (reindex jobs, vector registry). Defaults to <c>public</c>.</summary>
+    public string FerretSchema { get; init; } = "public";
 }

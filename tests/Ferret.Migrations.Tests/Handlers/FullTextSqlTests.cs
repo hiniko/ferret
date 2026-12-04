@@ -74,7 +74,7 @@ public class FullTextSqlTests
         output.Should().Contain("CREATE TRIGGER \"articles__comments_ct_t\"");
         output.Should().Contain("ON \"comments\"");
         output.Should().Contain("AFTER INSERT OR UPDATE OR DELETE");
-        output.Should().Contain("INSERT INTO \"ferret_reindex_jobs\"");
+        output.Should().Contain("INSERT INTO \"public\".\"ferret_reindex_jobs\"");
         output.Should().Contain("'articles'");
         output.Should().Contain("'content'");
     }

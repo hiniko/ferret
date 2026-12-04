@@ -172,12 +172,13 @@ internal sealed partial class FerretEngine : IFerretEngine
             var vectorConnection = (NpgsqlConnection)await session.OpenConnectionAsync(ct);
             var provider = vectorBackend.EmbeddingProvider;
             var columnName = VectorSidecarNaming.ColumnName(vgroup.Name, vectorOptions.ColumnSuffix, VectorSidecarNaming.CurrentVersion);
-            VectorVersionRegistry.EnsureConfigDims(provider.Dimensions, vgroup.Dimensions, model.TableName, vgroup.Name);
-            await new ReindexJobProcessor().RunVectorRangeAsync(
+            var entity = ReindexJobIdentity.For(model.Schema, model.TableName);
+            VectorVersionRegistry.EnsureConfigDims(provider.Dimensions, vgroup.Dimensions, entity, vgroup.Name);
+            await new ReindexJobProcessor(_options.FerretSchema).RunVectorRangeAsync(
                 vectorConnection, vectorRequest, provider, ct);
 
             await VectorVersionRegistry.UpsertActiveAsync(
-                vectorConnection, model.TableName, vgroup.Name,
+                vectorConnection, _options.FerretSchema, entity, vgroup.Name,
                 provider.ModelId, provider.Dimensions, columnName, ct);
             return;
         }
@@ -210,7 +211,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var connection = (NpgsqlConnection)await session.OpenConnectionAsync(ct);
 
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor(_options.FerretSchema);
         await processor.RunRangeAsync(connection, request, onBatchCommitted: null, ct);
     }
 
@@ -632,14 +633,16 @@ internal sealed partial class FerretEngine : IFerretEngine
         return backend.BuildRankingQuery(ctx);
     }
 
-    private static async Task<string> ResolveActiveVectorColumnAsync(
+    private async Task<string> ResolveActiveVectorColumnAsync(
         NpgsqlConnection connection, EntityModel model, VectorGroup group,
         VectorSearchBackend vb, CancellationToken ct)
     {
-        var entity = model.TableName;
+        var entity = ReindexJobIdentity.For(model.Schema, model.TableName);
         var provider = vb.EmbeddingProvider;
         VectorVersionRegistry.EnsureConfigDims(provider.Dimensions, group.Dimensions, entity, group.Name);
-        var active = await VectorVersionRegistry.GetActiveAsync(connection, entity, group.Name, ct);
+        var active = await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, entity, group.Name, ct)
+            // ponytail: pre-0.3.0 registry rows carry the bare table name; drop after 1.0
+            ?? await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, model.TableName, group.Name, ct);
         VectorVersionRegistry.EnsureMatch(active, entity, group.Name, provider.ModelId, provider.Dimensions);
         return active!.ColumnName;
     }
@@ -648,7 +651,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         NpgsqlConnection connection, EntityModel model, VectorGroup group,
         VectorSearchBackend vb, CancellationToken ct)
     {
-        var key = (model.TableName, group.Name);
+        var key = (ReindexJobIdentity.For(model.Schema, model.TableName), group.Name);
         if (_activeVectorColumns.TryGetValue(key, out var cached))
             return cached;
 
@@ -694,7 +697,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             var req = new RankedCandidateRequest
             {
                 SourceTable = model.TableName,
-                SidecarSchema = SidecarSchemaOf(null, model),
+                SidecarSchema = model.Schema,
                 KeyColumns = keyColumns,
                 SearchTerm = term,
                 Depth = depth,
@@ -709,6 +712,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 case SearchBackend.FullText:
                 {
                     var ft = (FullTextSearchBackend)ResolveBackendByEnum(model, SearchBackend.FullText);
+                    var ftSchema = SidecarSchemaOf(ft.SidecarSchema, model);
                     var ftCtx = new FullTextSqlContext
                     {
                         SourceTable = model.TableName,
@@ -718,10 +722,10 @@ internal sealed partial class FerretEngine : IFerretEngine
                         Groups = model.FullTextGroups,
                         Limit = limit,
                         Offset = offset,
-                        SidecarSchema = SidecarSchemaOf(ft.SidecarSchema, model),
+                        SidecarSchema = ftSchema,
                         KeyColumns = meta.IsComposite ? keyColumns : null,
                     };
-                    body = ft.BuildRankedCandidate(req with { SidecarSchema = SidecarSchemaOf(ft.SidecarSchema, model) }, ftCtx);
+                    body = ft.BuildRankedCandidate(req with { SidecarSchema = ftSchema }, ftCtx);
                     break;
                 }
                 case SearchBackend.Vector:

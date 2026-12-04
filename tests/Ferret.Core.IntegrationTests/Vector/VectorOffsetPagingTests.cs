@@ -196,7 +196,7 @@ public class VectorOffsetPagingTests
             DROP TABLE IF EXISTS "{sidecar}" CASCADE;
             DROP TABLE IF EXISTS vdocs_offset_paging CASCADE;
             CREATE TABLE vdocs_offset_paging (id int PRIMARY KEY, body text NOT NULL, region text NOT NULL);
-            {VectorDdlBuilder.CreateVersionRegistry(null)}
+            {VectorDdlBuilder.CreateVersionRegistry("public")}
             {VectorDdlBuilder.CreateSidecarTable(sidecar, null, "vdocs_offset_paging", null, "id", "int")}
             {VectorDdlBuilder.AddGroupColumn(sidecar, null, col, provider.Dimensions)}
             """);

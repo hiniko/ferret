@@ -224,7 +224,7 @@ public class VectorFilterRoutingEndToEndTests
             DROP TABLE IF EXISTS "{sidecar}" CASCADE;
             DROP TABLE IF EXISTS vdocs_routing CASCADE;
             CREATE TABLE vdocs_routing (id int PRIMARY KEY, body text NOT NULL, region text NOT NULL);
-            {VectorDdlBuilder.CreateVersionRegistry(null)}
+            {VectorDdlBuilder.CreateVersionRegistry("public")}
             {VectorDdlBuilder.CreateSidecarTable(sidecar, null, "vdocs_routing", null, "id", "int")}
             {VectorDdlBuilder.AddGroupColumn(sidecar, null, col, provider.Dimensions)}
             """);

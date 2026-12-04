@@ -24,18 +24,19 @@ internal static class FerretSql
                     sidecar.SidecarTable, sidecar.SidecarSchema,
                     sidecar.SourceTable, sidecar.SourceSchema,
                     sidecar.IdColumn, sidecar.IdColumnType))],
-        EnsureReindexJobsTableOperation => [Sql(FullTextDdlBuilder.EnsureReindexJobsTable())],
+        EnsureReindexJobsTableOperation => [Sql(FullTextDdlBuilder.EnsureReindexJobsTable("public"))],
         CreateFullTextGroupOperation c => CreateGroup(c),
         AlterFullTextGroupOperation a => AlterGroup(a),
         DropFullTextGroupOperation d => DropGroup(d),
         CreateJoinedTableTriggerOperation cj => CreateJoined(cj),
         DropJoinedTableTriggerOperation dj => [Sql(FullTextDdlBuilder.DropChangeTrackingFunctionAndTrigger(
             dj.JoinedTable, dj.JoinedSchema,
+            null, // ponytail: function schema is Task 3's; null keeps today's unqualified function
             FullTextSidecarNaming.ChangeTrackingFunctionName(dj.SourceTable, dj.JoinedTable, dj.JoinedSchema),
             FullTextSidecarNaming.ChangeTrackingTriggerName(dj.SourceTable, dj.JoinedTable, dj.JoinedSchema)))],
         DropSidecarTableOperation ds => DropSidecar(ds),
         EnsurePgvectorExtensionOperation => [Sql(VectorDdlBuilder.EnsureExtension())],
-        EnsureVectorVersionRegistryOperation reg => [Sql(VectorDdlBuilder.CreateVersionRegistry(reg.Schema))],
+        EnsureVectorVersionRegistryOperation reg => [Sql(VectorDdlBuilder.CreateVersionRegistry(reg.Schema ?? "public"))],
         EnsureVectorSidecarTableOperation v => [Sql(VectorDdlBuilder.CreateSidecarTable(
             v.SidecarTable, v.SidecarSchema, v.SourceTable, v.SourceSchema, v.IdColumn, v.IdColumnType))],
         CreateVectorIndexOperation cv => CreateVector(cv),
@@ -53,7 +54,8 @@ internal static class FerretSql
             FullTextSidecarNaming.ChangeTrackingFunctionName(op.SourceTable, op.JoinedTable, op.JoinedSchema),
             FullTextSidecarNaming.ChangeTrackingTriggerName(op.SourceTable, op.JoinedTable, op.JoinedSchema),
             // Job identity is the source table: ReindexRunner matches m.TableName == job.Entity.
-            op.SourceTable, op.GroupName)),
+            op.SourceTable, op.GroupName,
+            functionSchema: null, ferretSchema: "public")),
     ];
 
     private static List<SqlOperation> CreateGroup(CreateFullTextGroupOperation op)
@@ -92,7 +94,7 @@ internal static class FerretSql
         var indexName = FullTextSidecarNaming.IndexName(op.SidecarTable, columnName);
         return
         [
-            Sql(FullTextDdlBuilder.DropGroupIndex(indexName)),
+            Sql(FullTextDdlBuilder.DropGroupIndex(op.SidecarSchema, indexName)),
             Sql(FullTextDdlBuilder.DropGroupColumn(op.SidecarTable, op.SidecarSchema, columnName)),
             Sql(SyncTrigger(op.SidecarTable, op.SidecarSchema, op.SourceTable, op.SourceSchema,
                 ResolveKeyColumns(op.KeyColumns, op.IdColumn), op.ColumnSuffix, op.AllGroupsAfter)),
@@ -104,7 +106,7 @@ internal static class FerretSql
         var ops = new List<SqlOperation>();
         if (op.SourceTable is not null)
             ops.Add(Sql(FullTextDdlBuilder.DropSyncFunctionAndTrigger(
-                op.SourceTable, op.SourceSchema,
+                op.SourceTable, op.SourceSchema, op.SidecarSchema,
                 FullTextSidecarNaming.SyncFunctionName(op.SourceTable),
                 FullTextSidecarNaming.SyncTriggerName(op.SourceTable))));
         ops.Add(Sql(FullTextDdlBuilder.DropSidecarTable(op.SidecarTable, op.SidecarSchema)));
@@ -158,7 +160,7 @@ internal static class FerretSql
                     keyColumns, columnSuffix, allGroupsAfter)));
                 break;
             case ReindexMode.Concurrent:
-                ops.Add(Sql(FullTextDdlBuilder.EnqueueReindexJob(sourceTable, groupName, batchSize)));
+                ops.Add(Sql(FullTextDdlBuilder.EnqueueReindexJob("public", sourceTable, groupName, batchSize)));
                 break;
         }
     }

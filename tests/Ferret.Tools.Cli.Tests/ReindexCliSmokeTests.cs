@@ -79,14 +79,15 @@ public sealed class ReindexCliSmokeTests : IAsyncLifetime
         await using (var job = conn.CreateCommand())
         {
             job.CommandText = """
-                SELECT "status", "last_id"
-                FROM "ferret_reindex_jobs"
+                SELECT "status", "last_id", "entity"
+                FROM "public"."ferret_reindex_jobs"
                 ORDER BY "id" DESC LIMIT 1;
                 """;
             await using var jr = await job.ExecuteReaderAsync();
             (await jr.ReadAsync()).Should().BeTrue();
             jr.GetString(0).Should().Be("done");
             jr.GetString(1).Should().Be("120");
+            jr.GetString(2).Should().Be("public.cli_docs");
         }
 
         await using var check = conn.CreateCommand();

@@ -11,6 +11,7 @@ internal static class ReindexStatusCommand
         var entityOption = new Option<string>("--entity") { Required = true };
         var groupOption = new Option<string?>("--group");
         var connectionOption = new Option<string?>("--connection");
+        var ferretSchemaOption = new Option<string>("--ferret-schema") { DefaultValueFactory = _ => "public" };
         var assemblyOption = new Option<string[]>("--assembly") { AllowMultipleArgumentsPerToken = false };
 
         var command = new Command("reindex-status", "Print the reindex job rows for an entity.")
@@ -18,6 +19,7 @@ internal static class ReindexStatusCommand
             entityOption,
             groupOption,
             connectionOption,
+            ferretSchemaOption,
             assemblyOption,
         };
 
@@ -26,6 +28,8 @@ internal static class ReindexStatusCommand
             var entity = parseResult.GetValue(entityOption)!;
             var group = parseResult.GetValue(groupOption);
             var connectionString = CliConnection.Resolve(parseResult.GetValue(connectionOption));
+            var ferretSchema = parseResult.GetValue(ferretSchemaOption)!;
+            context.FerretSchema = ferretSchema;
 
             var output = parseResult.InvocationConfiguration.Output;
             var error = parseResult.InvocationConfiguration.Error;
@@ -36,7 +40,7 @@ internal static class ReindexStatusCommand
                 return 2;
             }
 
-            if (!context.TryResolveTable(entity, out var table))
+            if (!context.TryResolveEntity(entity, out var jobEntity))
             {
                 error.WriteLine($"Unknown entity '{entity}'. No [SearchableEntity] type with that name was found.");
                 return 1;
@@ -47,22 +51,22 @@ internal static class ReindexStatusCommand
 
             await using (var ensure = conn.CreateCommand())
             {
-                ensure.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable();
+                ensure.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable(ferretSchema);
                 await ensure.ExecuteNonQueryAsync(ct);
             }
 
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = $"""
                 SELECT "id", "group_name", "status", "batch_size", "last_id", "enqueued_at", "started_at", "finished_at", "error"
-                FROM "{FullTextDdlBuilder.ReindexJobsTable}"
+                FROM {FullTextDdlBuilder.ReindexJobsTableName(ferretSchema)}
                 WHERE "entity" = @entity
                   AND (@group IS NULL OR "group_name" = @group)
                 ORDER BY "id";
                 """;
-            cmd.Parameters.AddWithValue("entity", table);
+            cmd.Parameters.AddWithValue("entity", jobEntity);
             cmd.Parameters.AddWithValue("group", (object?)group ?? DBNull.Value);
 
-            output.WriteLine($"Reindex jobs for {entity} ({table}):");
+            output.WriteLine($"Reindex jobs for {entity} ({jobEntity}):");
             var any = false;
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))

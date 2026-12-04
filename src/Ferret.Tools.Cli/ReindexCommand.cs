@@ -14,6 +14,7 @@ internal static class ReindexCommand
         var batchSizeOption = new Option<int>("--batch-size") { DefaultValueFactory = _ => 1000 };
         var sleepMsOption = new Option<int>("--sleep-ms") { DefaultValueFactory = _ => 0 };
         var connectionOption = new Option<string?>("--connection");
+        var ferretSchemaOption = new Option<string>("--ferret-schema") { DefaultValueFactory = _ => "public" };
         var assemblyOption = new Option<string[]>("--assembly") { AllowMultipleArgumentsPerToken = false };
 
         var command = new Command("reindex", "Enqueue a pending reindex job (if none exists) and drain it to completion.")
@@ -23,6 +24,7 @@ internal static class ReindexCommand
             batchSizeOption,
             sleepMsOption,
             connectionOption,
+            ferretSchemaOption,
             assemblyOption,
         };
 
@@ -33,6 +35,8 @@ internal static class ReindexCommand
             var batchSize = parseResult.GetValue(batchSizeOption);
             var sleepMs = parseResult.GetValue(sleepMsOption);
             var connectionString = CliConnection.Resolve(parseResult.GetValue(connectionOption));
+            var ferretSchema = parseResult.GetValue(ferretSchemaOption)!;
+            context.FerretSchema = ferretSchema;
 
             var output = parseResult.InvocationConfiguration.Output;
             var error = parseResult.InvocationConfiguration.Error;
@@ -43,13 +47,13 @@ internal static class ReindexCommand
                 return 2;
             }
 
-            if (!context.TryResolveTable(entity, out var table))
+            if (!context.TryResolveEntity(entity, out var jobEntity))
             {
                 error.WriteLine($"Unknown entity '{entity}'. No [SearchableEntity] type with that name was found.");
                 return 1;
             }
 
-            await EnqueueIfMissingAsync(connectionString, table, group, batchSize, ct);
+            await EnqueueIfMissingAsync(connectionString, ferretSchema, jobEntity, group, batchSize, ct);
 
             var options = new ReindexDrainOptions
             {
@@ -60,7 +64,7 @@ internal static class ReindexCommand
             await using var session = new CliSession(connectionString, context.Dialect);
             var processed = await context.Runner.DrainAsync(session, options, ct);
 
-            output.WriteLine($"Drained {processed} reindex job(s) for {entity} ({table}/{group}).");
+            output.WriteLine($"Drained {processed} reindex job(s) for {entity} ({jobEntity}/{group}).");
             return 0;
         });
 
@@ -68,28 +72,29 @@ internal static class ReindexCommand
     }
 
     private static async Task EnqueueIfMissingAsync(
-        string connectionString, string table, string group, int batchSize, CancellationToken ct)
+        string connectionString, string ferretSchema, string jobEntity, string group, int batchSize, CancellationToken ct)
     {
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync(ct);
 
         await using (var ensure = conn.CreateCommand())
         {
-            ensure.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable();
+            ensure.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable(ferretSchema);
             await ensure.ExecuteNonQueryAsync(ct);
         }
 
         await using var insert = conn.CreateCommand();
+        var jobs = FullTextDdlBuilder.ReindexJobsTableName(ferretSchema);
         insert.CommandText = $"""
-            INSERT INTO "{FullTextDdlBuilder.ReindexJobsTable}" ("entity", "group_name", "status", "batch_size")
+            INSERT INTO {jobs} ("entity", "group_name", "status", "batch_size")
             SELECT @entity, @group, 'pending', @batch_size
             WHERE NOT EXISTS (
-                SELECT 1 FROM "{FullTextDdlBuilder.ReindexJobsTable}"
+                SELECT 1 FROM {jobs}
                 WHERE "entity" = @entity AND "group_name" = @group
                   AND "status" IN ('pending', 'running', 'failed')
             );
             """;
-        insert.Parameters.AddWithValue("entity", table);
+        insert.Parameters.AddWithValue("entity", jobEntity);
         insert.Parameters.AddWithValue("group", group);
         insert.Parameters.AddWithValue("batch_size", batchSize);
         await insert.ExecuteNonQueryAsync(ct);

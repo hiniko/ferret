@@ -69,6 +69,7 @@ public static class FerretServiceCollectionExtensions
                 new ReindexRunner(
                     sp.GetRequiredService<EntityRegistry>(),
                     sp.GetRequiredService<FullTextOptions>(),
+                    sp.GetRequiredService<FerretRuntimeOptions>(),
                     sp.GetService<ILogger<ReindexRunner>>()));
         }
 
@@ -98,6 +99,7 @@ public static class FerretServiceCollectionExtensions
         {
             SlowQueryThresholdMs = builder.Options.SlowQueryThresholdMs,
             LogStatements = builder.Options.LogStatements,
+            FerretSchema = builder.Options.FerretSchema,
         });
 
         // No IFerretQueryService here: an IFerretSession owns a connection and is built

@@ -30,7 +30,7 @@ public class ReindexFailureRecoveryTests
     private static async Task SeedJobAsync(NpgsqlConnection conn)
     {
         await using var ddl = conn.CreateCommand();
-        ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable() +
+        ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable("public") +
             "TRUNCATE TABLE \"ferret_reindex_jobs\" RESTART IDENTITY;" +
             "INSERT INTO \"ferret_reindex_jobs\" (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
             "VALUES ('reindex_docs', 'content', 'pending', 100);";
@@ -69,7 +69,7 @@ public class ReindexFailureRecoveryTests
                 FOR EACH ROW EXECUTE FUNCTION reindex_fault();
             """);
 
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor("public");
         await using var drainConn = new NpgsqlConnection(_fx.ConnectionString);
         await drainConn.OpenAsync();
 
@@ -148,7 +148,7 @@ public class ReindexFailureRecoveryTests
 
         await using (var ddl = conn.CreateCommand())
         {
-            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable() +
+            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable("public") +
                 "TRUNCATE TABLE \"ferret_reindex_jobs\" RESTART IDENTITY;" +
                 "INSERT INTO \"ferret_reindex_jobs\" " +
                 "(\"entity\", \"group_name\", \"status\", \"batch_size\", \"last_id\", \"started_at\") " +
@@ -156,7 +156,7 @@ public class ReindexFailureRecoveryTests
             await ddl.ExecuteNonQueryAsync();
         }
 
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor("public");
         await using var drainConn = new NpgsqlConnection(_fx.ConnectionString);
         await drainConn.OpenAsync();
         var processed = await processor.DrainAsync(
@@ -201,7 +201,7 @@ public class ReindexFailureRecoveryTests
         await ReindexTestSchema.SeedAsync(conn, 10);
         await SeedJobAsync(conn);
 
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor("public");
         await using var drainConn = new NpgsqlConnection(_fx.ConnectionString);
         await drainConn.OpenAsync();
         var processed = await processor.DrainAsync(

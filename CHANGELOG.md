@@ -7,6 +7,17 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ## [0.3.0] - Unreleased
 
+### Added
+
+- `UseFerretSchema(schema)` (`FerretRuntimeOptions.FerretSchema`, default `public`): the schema holding Ferret's own tables. A non-`public` schema is created by the Ferret DDL. CLI: `--ferret-schema` on `reindex` and `reindex-status`.
+
+### Changed
+
+- **Breaking:** Ferret's own tables are now always schema-qualified: `"<FerretSchema>".ferret_reindex_jobs` and `"<FerretSchema>".ferret_vector_versions` (default `public`). Set `UseFerretSchema` if yours live elsewhere.
+- **Breaking:** changed signatures: `FullTextDdlBuilder.EnsureReindexJobsTable(ferretSchema)`, `EnqueueReindexJob(ferretSchema, ...)`, `DropGroupIndex(sidecarSchema, ...)`, `DropSyncFunctionAndTrigger(..., functionSchema, ...)`, `CreateChangeTrackingFunctionAndTrigger(..., functionSchema, ferretSchema)`, `DropChangeTrackingFunctionAndTrigger(..., functionSchema, ...)`; `VectorDdlBuilder.CreateVersionRegistry(schema)` (now non-nullable); `VectorVersionRegistry.GetActiveAsync` / `UpsertActiveAsync` take a `ferretSchema`. Added `ReindexJobsTableName` and `VersionRegistryTableName`. Callers pass `"public"` to keep today's behaviour.
+- Full-text sync and change-tracking functions are created, referenced and dropped in the side-table schema (`SidecarSchema ?? entity schema`); unqualified output is unchanged when that schema is null.
+- Reindex job and vector registry `entity` is now `schema.table` (`public.<table>` for the default schema), so same-named tables in different schemas no longer collide. Bare table names (pre-0.3.0 rows) still resolve when exactly one entity has that table; with more than one the job fails with an "ambiguous" error listing the qualified candidates.
+
 ### Fixed
 
 - Full-text, vector, hybrid and multi-search queries, and full-text reindex, now read side tables in `SidecarSchema ?? entity schema` and the source table by its schema-qualified name. Entities outside `public` previously returned empty results or failed.
