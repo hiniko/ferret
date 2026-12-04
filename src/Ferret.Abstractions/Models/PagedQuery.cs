@@ -70,4 +70,10 @@ public sealed record PagedQuery<T, TKey>
     /// keys and pass them here.
     /// </summary>
     public IReadOnlyList<TKey>? CandidateKeys { get; init; }
+
+    /// <summary>
+    /// Base filters to switch off for this query, by ordinal name. Server code only; no Ferret
+    /// binder sets this.
+    /// </summary>
+    public IReadOnlyCollection<string> DisabledBaseFilters { get; init; } = [];
 }

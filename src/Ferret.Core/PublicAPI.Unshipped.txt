@@ -38,3 +38,15 @@ Ferret.Core.Configuration.FerretRuntimeOptions.SourceScoping.init -> void
 Ferret.Core.Configuration.SourceScoping
 Ferret.Core.Configuration.SourceScoping.Always = 0 -> Ferret.Core.Configuration.SourceScoping
 Ferret.Core.Configuration.SourceScoping.WhenFiltered = 1 -> Ferret.Core.Configuration.SourceScoping
+Ferret.Core.Configuration.BaseFilterOptions.Disabled.get -> System.Collections.Generic.IReadOnlySet<string!>!
+Ferret.Core.Configuration.BaseFilterOptions.SoftDelete(string! property, Ferret.Core.Configuration.SoftDeleteKind kind, string! name = "SoftDelete") -> Ferret.Core.Configuration.BaseFilterOptions!
+Ferret.Core.Configuration.BaseFilterOptions.Disable(string! name) -> Ferret.Core.Configuration.BaseFilterOptions!
+Ferret.Core.Configuration.BaseFilterOptions.BaseFilterOptions() -> void
+Ferret.Core.Configuration.BaseFilterOptions
+Ferret.Core.Configuration.FerretOptions.BaseFilters.get -> Ferret.Core.Configuration.BaseFilterOptions!
+Ferret.Core.Configuration.SoftDeleteKind.FalseFlag = 1 -> Ferret.Core.Configuration.SoftDeleteKind
+Ferret.Core.Configuration.SoftDeleteKind
+Ferret.Core.Configuration.SoftDeleteKind.NullTimestamp = 0 -> Ferret.Core.Configuration.SoftDeleteKind
+Ferret.Core.Engine.BaseFilterResolver.BaseFilterResolver(System.Collections.Generic.IEnumerable<Ferret.Abstractions.Querying.IFerretBaseFilterProvider!>! providers, Ferret.Core.Configuration.BaseFilterOptions! options) -> void
+Ferret.Core.Engine.BaseFilterResolver
+Ferret.Core.Engine.BaseFilterResolver.Resolve(System.Type! entityType, System.Collections.Generic.IReadOnlyCollection<string!>? disabledForQuery = null) -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.BaseFilter!>!

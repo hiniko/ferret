@@ -7,6 +7,7 @@ using Ferret.Core.Backends.Hybrid;
 using Ferret.Core.Backends.Vector;
 using Ferret.Core.Engine.Reindex;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 
 namespace Ferret.Core.DependencyInjection;
@@ -102,6 +103,11 @@ public static class FerretServiceCollectionExtensions
         {
             services.AddSingleton(builder.Options.Hybrid);
         }
+
+        services.AddSingleton(builder.Options.BaseFilters);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IFerretBaseFilterProvider, AttributeBaseFilterProvider>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IFerretBaseFilterProvider, SoftDeleteConventionProvider>());
+        services.AddSingleton<BaseFilterResolver>();
 
         services.AddSingleton(new FerretRuntimeOptions
         {
