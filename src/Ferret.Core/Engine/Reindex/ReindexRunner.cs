@@ -51,7 +51,7 @@ internal sealed class ReindexRunner : IReindexRunner
         return new ReindexRangeRequest
         {
             SidecarTable  = sidecarTable,
-            SidecarSchema = _options.SidecarSchema,
+            SidecarSchema = _options.SidecarSchema ?? model.Schema,
             SourceTable   = model.TableName,
             SourceSchema  = model.Schema,
             IdColumn      = model.KeyColumnName,
