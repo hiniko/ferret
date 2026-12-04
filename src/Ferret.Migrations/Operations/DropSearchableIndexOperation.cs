@@ -8,4 +8,5 @@ namespace Ferret.Migrations.Operations;
 internal sealed class DropSearchableIndexOperation : MigrationOperation
 {
     public required string IndexName { get; init; }
+    public string? Schema { get; init; }
 }

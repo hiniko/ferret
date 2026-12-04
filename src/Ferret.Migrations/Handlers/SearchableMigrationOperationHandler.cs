@@ -18,18 +18,18 @@ internal sealed class SearchableMigrationOperationHandler
         var operations = new List<MigrationOperation>();
 
         // Drops: source - target
-        foreach (var (indexName, _) in sourceIndices)
+        foreach (var (key, gone) in sourceIndices)
         {
-            if (!targetIndices.ContainsKey(indexName))
+            if (!targetIndices.ContainsKey(key))
             {
-                operations.Add(new DropSearchableIndexOperation { IndexName = indexName });
+                operations.Add(new DropSearchableIndexOperation { IndexName = gone.IndexName, Schema = gone.Schema });
             }
         }
 
         // Creates and replacements
-        foreach (var (indexName, def) in targetIndices)
+        foreach (var (key, def) in targetIndices)
         {
-            if (!sourceIndices.TryGetValue(indexName, out var prev))
+            if (!sourceIndices.TryGetValue(key, out var prev))
             {
                 operations.Add(new CreateSearchableIndexOperation
                 {
@@ -43,7 +43,7 @@ internal sealed class SearchableMigrationOperationHandler
 
             if (!string.Equals(prev.IndexSql, def.IndexSql, StringComparison.Ordinal))
             {
-                operations.Add(new DropSearchableIndexOperation { IndexName = indexName });
+                operations.Add(new DropSearchableIndexOperation { IndexName = prev.IndexName, Schema = prev.Schema });
                 operations.Add(new CreateSearchableIndexOperation
                 {
                     IndexName = def.IndexName,
@@ -320,7 +320,7 @@ internal sealed class SearchableMigrationOperationHandler
             var dto = JsonSerializer.Deserialize<FullTextEntityGroupsDto>(json);
             if (dto is null) continue;
             // Keyed by source table, like EF matches tables: renaming or moving the CLR class keeps the side table.
-            result[$"{dto.SourceSchema ?? model.Model.GetDefaultSchema()}.{dto.SourceTable}"] = dto;
+            result[FerretMigrationKeys.Table(dto.SourceSchema, model.Model.GetDefaultSchema(), dto.SourceTable)] = dto;
         }
         return result;
     }
@@ -338,7 +338,8 @@ internal sealed class SearchableMigrationOperationHandler
                 if (annotation?.Value is not string json) continue;
                 var def = JsonSerializer.Deserialize<SearchIndexDefinition>(json);
                 if (def is null) continue;
-                result[def.IndexName] = def;
+                // Index names carry no schema: the same table in two schemas must not collide.
+                result[FerretMigrationKeys.Table(def.Schema, model.Model.GetDefaultSchema(), def.IndexName)] = def;
             }
         }
         return result;

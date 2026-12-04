@@ -3,6 +3,7 @@ using System.Text.Json;
 using Ferret.Core.Backends.FullText;
 using Ferret.Core.Backends.Trigram;
 using Ferret.Core.Backends.Vector;
+using Ferret.Core.Configuration;
 using Ferret.Core.Sql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -53,18 +54,21 @@ public static class FerretMigrationsModelBuilderExtensions
                 var efProperty = efEntity.FindProperty(searchable.Property.Name);
                 if (efProperty is null) continue;
 
-                // Resolve the EF-mapped table name and patch any "TBD" placeholder the
-                // backend may have used as a deferred-resolution sentinel.
+                // Resolve the EF-mapped table and patch the "TBD" placeholder the backend uses as a
+                // deferred-resolution sentinel: the quoted table after ON becomes schema-qualified
+                // (unchanged when there is no schema), then the remaining occurrences (index name) the bare table.
                 var tableName = efEntity.GetTableName() ?? definition.TableName;
-                if (!string.Equals(tableName, definition.TableName, StringComparison.Ordinal))
+                var schema = efEntity.GetSchema() ?? model.Schema;
+                var target = schema is null ? Quote(tableName) : $"{Quote(schema)}.{Quote(tableName)}";
+                definition = definition with
                 {
-                    definition = definition with
-                    {
-                        IndexName = definition.IndexName.Replace(definition.TableName, tableName, StringComparison.Ordinal),
-                        TableName = tableName,
-                        IndexSql = definition.IndexSql.Replace(definition.TableName, tableName, StringComparison.Ordinal),
-                    };
-                }
+                    IndexName = definition.IndexName.Replace(definition.TableName, tableName, StringComparison.Ordinal),
+                    TableName = tableName,
+                    Schema = schema,
+                    IndexSql = definition.IndexSql
+                        .Replace($"ON {Quote(definition.TableName)}", $"ON {target}", StringComparison.Ordinal)
+                        .Replace(definition.TableName, tableName, StringComparison.Ordinal),
+                };
 
                 efProperty.SetAnnotation(
                     SearchableAnnotationKeys.SearchableIndexV1,
@@ -215,6 +219,8 @@ public static class FerretMigrationsModelBuilderExtensions
         return modelBuilder;
     }
 
+    private static string Quote(string identifier) => $"\"{identifier.Replace("\"", "\"\"")}\"";
+
     private static string MapClrTypeToPostgres(Type clrType)
     {
         var t = Nullable.GetUnderlyingType(clrType) ?? clrType;
@@ -294,6 +300,10 @@ public static class FerretMigrationsModelBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(entityAssembly);
+
+        // Ferret's own tables live in FerretSchema; the migrations differ reads it back from the model.
+        if (services.GetService<FerretRuntimeOptions>()?.FerretSchema is { } ferretSchema and not "public")
+            modelBuilder.Model.SetAnnotation(SearchableAnnotationKeys.FerretSchemaV1, ferretSchema);
 
         // Backends carry the configured TrigramOptions/FullTextOptions/VectorOptions, and the
         // registry carries the configured naming strategy plus adapter key overrides. Taking

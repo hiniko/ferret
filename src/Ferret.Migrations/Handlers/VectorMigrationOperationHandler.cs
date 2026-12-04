@@ -101,7 +101,7 @@ internal sealed class VectorMigrationOperationHandler
             && !ops.Any(o => o is EnsureVectorVersionRegistryOperation))
         {
             var extIdx = ops.FindIndex(o => o is EnsurePgvectorExtensionOperation);
-            ops.Insert(extIdx >= 0 ? extIdx + 1 : 0, new EnsureVectorVersionRegistryOperation { Schema = null });
+            ops.Insert(extIdx >= 0 ? extIdx + 1 : 0, new EnsureVectorVersionRegistryOperation());
         }
 
         return ops;
@@ -117,7 +117,7 @@ internal sealed class VectorMigrationOperationHandler
             if (annotation?.Value is not string json) continue;
             var dto = JsonSerializer.Deserialize<VectorEntityGroupsDto>(json);
             // Keyed by source table, like EF matches tables: renaming or moving the CLR class keeps the side table.
-            if (dto is not null) result[$"{dto.SourceSchema ?? model.Model.GetDefaultSchema()}.{dto.SourceTable}"] = dto;
+            if (dto is not null) result[FerretMigrationKeys.Table(dto.SourceSchema, model.Model.GetDefaultSchema(), dto.SourceTable)] = dto;
         }
         return result;
     }

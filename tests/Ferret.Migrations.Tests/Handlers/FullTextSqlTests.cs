@@ -40,7 +40,8 @@ public class FullTextSqlTests
         },
     };
 
-    private static string Emit(MigrationOperation op) => string.Concat(FerretSql.Render(op).Select(s => s.Sql));
+    private static string Emit(MigrationOperation op, string ferretSchema = "public") =>
+        string.Concat(FerretSql.Render(op, ferretSchema).Select(s => s.Sql));
 
     private static JoinPath DirectOneToMany() => new()
     {
@@ -75,7 +76,7 @@ public class FullTextSqlTests
         output.Should().Contain("ON \"comments\"");
         output.Should().Contain("AFTER INSERT OR UPDATE OR DELETE");
         output.Should().Contain("INSERT INTO \"public\".\"ferret_reindex_jobs\"");
-        output.Should().Contain("'articles'");
+        output.Should().Contain("'public.articles'");
         output.Should().Contain("'content'");
     }
 
@@ -200,7 +201,7 @@ public class FullTextSqlTests
         });
         output.Should().Contain("ADD COLUMN IF NOT EXISTS \"content_tsv\"");
         output.Should().Contain("ferret_reindex_jobs");
-        output.Should().Contain("'products'");
+        output.Should().Contain("'public.products'");
         // The Inline backfill INSERT...SELECT FROM "products" should NOT appear:
         output.Should().NotContain("FROM \"products\"\n");
     }
@@ -276,20 +277,20 @@ public class FullTextSqlTests
         output.Should().Contain("DROP TABLE IF EXISTS \"articles_search\";");
         output.IndexOf("DROP TRIGGER", StringComparison.Ordinal)
             .Should().BeLessThan(output.IndexOf("DROP TABLE", StringComparison.Ordinal));
-        FerretSql.Render(op).Should().OnlyContain(s => !s.SuppressTransaction);
+        FerretSql.Render(op, "public").Should().OnlyContain(s => !s.SuppressTransaction);
     }
 
     [Fact]
     public void DropSidecarTable_without_source_drops_only_table()
     {
-        var ops = FerretSql.Render(new DropSidecarTableOperation { SidecarTable = "varticles_vec" });
+        var ops = FerretSql.Render(new DropSidecarTableOperation { SidecarTable = "varticles_vec" }, "public");
         ops.Should().ContainSingle().Which.Sql.Should().Be("DROP TABLE IF EXISTS \"varticles_vec\";\n");
     }
 
     [Fact]
     public void Concurrent_reindex_job_entity_matches_runtime_identity_source_table()
     {
-        // ReindexRunner resolves jobs via m.TableName == job.Entity, so migrations must enqueue the source table.
+        // ReindexRunner resolves jobs by schema.table (ReindexJobIdentity), so migrations enqueue the source table, not the CLR name.
         var g = Group(ReindexMode.Concurrent);
         var create = Emit(new CreateFullTextGroupOperation
         {
@@ -297,8 +298,76 @@ public class FullTextSqlTests
             IdColumn = "id", ColumnSuffix = "_tsv", Group = g, AllGroupsAfter = new[] { g },
             ReindexMode = ReindexMode.Concurrent,
         });
-        create.Should().Contain("VALUES ('articles', 'content'").And.NotContain("Ns.Article");
+        create.Should().Contain("VALUES ('public.articles', 'content'").And.NotContain("Ns.Article");
         var joined = Emit(CreateJoinedOp());
-        joined.Should().Contain("'articles'").And.NotContain("'Article'");
+        joined.Should().Contain("'public.articles'").And.NotContain("'Article'");
+    }
+
+    [Fact]
+    public void Ferret_objects_follow_schemas()
+    {
+        var path = new JoinPath
+        {
+            Hops =
+            [
+                new JoinHop
+                {
+                    TableName = "tags", Schema = "traffic", TableAlias = "t1",
+                    ForeignKeyColumn = "campaign_id", EntityType = typeof(object),
+                    Cardinality = JoinCardinality.OneToMany, ForeignKeyOwningSide = false,
+                },
+            ],
+        };
+        var joined = Emit(new CreateJoinedTableTriggerOperation
+        {
+            Entity = "traffic.campaigns",
+            SidecarTable = "campaigns_search", SidecarSchema = "traffic",
+            SourceTable = "campaigns", SourceSchema = "traffic",
+            IdColumn = "id",
+            JoinedTable = "tags", JoinedSchema = "traffic",
+            GroupName = "content",
+            JoinPath = path,
+        }, "ferret_meta");
+        var g = Group(ReindexMode.Concurrent);
+        var create = Emit(new CreateFullTextGroupOperation
+        {
+            Entity = "traffic.campaigns", SidecarTable = "campaigns_search", SidecarSchema = "traffic",
+            SourceTable = "campaigns", SourceSchema = "traffic",
+            IdColumn = "id", ColumnSuffix = "_tsv", Group = g, AllGroupsAfter = [g],
+            ReindexMode = ReindexMode.Concurrent,
+        }, "ferret_meta");
+        var drop = Emit(new DropFullTextGroupOperation
+        {
+            SidecarTable = "campaigns_search", SidecarSchema = "traffic",
+            SourceTable = "campaigns", SourceSchema = "traffic",
+            IdColumn = "id", ColumnSuffix = "_tsv", GroupName = "content", AllGroupsAfter = [],
+        }, "ferret_meta");
+        var dropJoined = Emit(new DropJoinedTableTriggerOperation
+        {
+            Entity = "traffic.campaigns",
+            SidecarTable = "campaigns_search", SidecarSchema = "traffic",
+            SourceTable = "campaigns", SourceSchema = "traffic",
+            IdColumn = "id",
+            JoinedTable = "tags", JoinedSchema = "traffic",
+        }, "ferret_meta");
+
+        foreach (var sql in new[] { joined, create })
+        {
+            sql.Should().Contain("FUNCTION \"traffic\".");
+            sql.Should().Contain("INSERT INTO \"ferret_meta\".\"ferret_reindex_jobs\"");
+            sql.Should().Contain("'traffic.campaigns'");
+            sql.Should().NotContain("\"public\".");
+        }
+        drop.Should().Contain("DROP INDEX IF EXISTS \"traffic\".\"ix_campaigns_search_content_tsv_gin\"");
+        dropJoined.Should().Contain("DROP FUNCTION IF EXISTS \"traffic\".\"campaigns__traffic_tags_ct\"()");
+    }
+
+    [Fact]
+    public void Ferret_tables_are_created_in_FerretSchema()
+    {
+        Emit(new EnsureReindexJobsTableOperation(), "ferret_meta")
+            .Should().Contain("CREATE TABLE IF NOT EXISTS \"ferret_meta\".\"ferret_reindex_jobs\"");
+        Emit(new EnsureVectorVersionRegistryOperation(), "ferret_meta")
+            .Should().Contain("CREATE TABLE IF NOT EXISTS \"ferret_meta\".\"ferret_vector_versions\"");
     }
 }
