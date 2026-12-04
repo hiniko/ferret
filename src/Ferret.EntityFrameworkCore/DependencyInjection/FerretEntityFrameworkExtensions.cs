@@ -57,8 +57,8 @@ public static class FerretEntityFrameworkExtensions
         if (options.EfModelNamingEnabled)
             services.TryAddEnumerable(
                 ServiceDescriptor.Singleton<IEntityNamingSource, EntityFrameworkNamingSource<TContext>>());
-        // The query service requires EfHydrationOptions; the first registration wins.
-        services.TryAddSingleton(options.Hydration);
+        // The query service requires EfHydrationOptions; last registration wins, like the query service.
+        services.Replace(ServiceDescriptor.Singleton(options.Hydration));
         return services;
     }
 

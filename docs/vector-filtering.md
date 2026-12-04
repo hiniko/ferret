@@ -147,6 +147,13 @@ services.AddFerret(o => o.UseVectorSearch(v =>
 `AlwaysExact` is worth considering if your vector searches are always tenant-scoped: it skips
 estimation entirely, so results never depend on how fresh your table statistics are.
 
+**Known limitation: base filters.** A base filter (the `SoftDelete` convention, `[BaseFilter]`, or an
+`IFerretBaseFilterProvider`) counts as a filter, so on such an entity *every* single-backend vector
+search is a filtered one. It goes through the `candidates_ids` CTE shown above, which Postgres
+materialises and joins to the sidecar, so the HNSW index is not used even for "unfiltered" calls,
+under either `SourceScoping` mode. Cost grows with table size. The hybrid vector arm is not affected.
+A fix is planned: an index-friendly filtered-vector shape using pgvector's iterative scan.
+
 Two things were already correct and are worth stating:
 
 - Filters are **pushed into the database**. Ferret compiles `Filter` into the search query rather

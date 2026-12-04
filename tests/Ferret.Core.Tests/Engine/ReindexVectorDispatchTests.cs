@@ -37,7 +37,8 @@ public sealed class ReindexVectorDispatchTests
         return new FerretEngine(
             reg,
             new ISearchBackend[] { fullText, vector },
-            new FerretRuntimeOptions());
+            new FerretRuntimeOptions(),
+            new BaseFilterResolver([], new BaseFilterOptions()));
     }
 
     [Fact]

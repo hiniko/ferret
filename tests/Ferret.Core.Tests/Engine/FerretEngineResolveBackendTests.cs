@@ -39,7 +39,7 @@ public sealed class FerretEngineResolveBackendTests
     }
 
     private static FerretEngine Engine(EntityRegistry registry, params ISearchBackend[] backends) =>
-        new(registry, backends, new FerretRuntimeOptions());
+        new(registry, backends, new FerretRuntimeOptions(), new BaseFilterResolver([], new BaseFilterOptions()));
 
     private static ISearchBackend Trigram() =>
         new TrigramSearchBackend(new PostgresDialect(), new TrigramOptions());
