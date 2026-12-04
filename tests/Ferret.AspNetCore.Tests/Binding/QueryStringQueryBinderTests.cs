@@ -111,6 +111,23 @@ public class QueryStringQueryBinderTests
         result.Sort.Should().BeEmpty();
     }
 
+    [Fact]
+    public void Disabled_base_filters_on_the_query_string_changes_nothing()
+    {
+        var query = new FakeQueryCollection(new Dictionary<string, StringValues>
+        {
+            ["q"] = "a",
+            ["disabled_base_filters"] = "SoftDelete",
+            ["DisabledBaseFilters"] = "SoftDelete",
+        });
+
+        var paged = QueryStringQueryBinder.BindOffset(query).ToPagedQuery<Doc, Guid>(new PaginationDefaults(25, 100));
+
+        paged.DisabledBaseFilters.Should().BeEmpty();
+    }
+
+    private sealed class Doc;
+
     private sealed class FakeQueryCollection : IQueryCollection
     {
         private readonly Dictionary<string, StringValues> _store;
