@@ -127,6 +127,7 @@ public sealed class EfModelNamingTests
         var m = Registry(true, typeof(PublicSchemaDoc)).Get<PublicSchemaDoc>();
 
         m.TableName.Should().Be("PublicSchemaDocs");
+        m.Schema.Should().BeNull();
     }
 
     [Fact]
