@@ -89,18 +89,33 @@ public class HybridSearchEndToEndTests
         var provider = new FakeEmbeddingProvider(8);
         const string term = "reindexing";
 
-        // Every doc matches both arms; only the filter separates them. The dropped docs rank
-        // highest, so a filter applied after top-k would leave the page short.
-        var drop1 = (Id: Guid.NewGuid(), Title: "reindexing reindexing", Body: term);
-        var drop2 = (Id: Guid.NewGuid(), Title: "reindexing reindexing guide", Body: term);
+        // Every doc matches both arms; only the filter separates them. Limit 2 gives each arm a
+        // depth of 10 (limit * CandidateDepth 5), and 12 dropped docs outrank the kept ones in
+        // both arms (title repeats the term; body equals it, vector distance 0), so a filter
+        // applied after top-k would leave the page empty.
+        var drops = Enumerable.Range(1, 12)
+            .Select(i => (Id: Guid.NewGuid(), Title: $"reindexing reindexing {i}", Body: term))
+            .ToList();
         var keep1 = (Id: Guid.NewGuid(), Title: "reindexing patterns", Body: "reindexing patterns");
         var keep2 = (Id: Guid.NewGuid(), Title: "reindexing strategies", Body: "reindexing strategies");
 
         await using var conn = new NpgsqlConnection(_fx.ConnectionString);
         await conn.OpenAsync();
-        await SeedAsync(conn, provider, new[] { drop1, drop2, keep1, keep2 });
+        await SeedAsync(conn, provider, [.. drops, keep1, keep2]);
         await conn.ExecuteAsync("UPDATE hdocs SET category = 'drop' WHERE id = ANY(@ids)",
-            new { ids = new[] { drop1.Id, drop2.Id } });
+            new { ids = drops.Select(d => d.Id).ToArray() });
+
+        // Premise: neither arm's unfiltered top 10 holds a kept doc.
+        var vec = await provider.EmbedAsync(term, default);
+        var qvec = "[" + string.Join(",", vec.Select(f => f.ToString(CultureInfo.InvariantCulture))) + "]";
+        var col = VectorSidecarNaming.ColumnName("content", new VectorOptions(), VectorSidecarNaming.CurrentVersion);
+        var topFt = await conn.QueryAsync<Guid>(
+            "SELECT id FROM hdocs_search ORDER BY ts_rank_cd(content_tsv, websearch_to_tsquery('english', @term)) DESC LIMIT 10",
+            new { term });
+        var topVec = await conn.QueryAsync<Guid>(
+            $"SELECT id FROM \"{VectorSidecarNaming.TableName("hdocs", new VectorOptions())}\" ORDER BY \"{col}\" <=> @qvec::vector LIMIT 10",
+            new { qvec });
+        topFt.Concat(topVec).Should().NotContain([keep1.Id, keep2.Id]);
 
         await using var sp = BuildServices<HDocFiltered>(provider, efSearch: 40);
         var result = await SearchAsync<HDocFiltered>(sp, term, limit: 2,
