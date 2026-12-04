@@ -72,7 +72,7 @@ public class FullTextSqlTests
     {
         var output = Emit(CreateJoinedOp());
         output.Should().Contain("CREATE OR REPLACE FUNCTION \"articles__comments_ct\"");
-        output.Should().Contain("CREATE TRIGGER \"articles__comments_ct_t\"");
+        output.Should().Contain("CREATE OR REPLACE TRIGGER \"articles__comments_ct_t\"");
         output.Should().Contain("ON \"comments\"");
         output.Should().Contain("AFTER INSERT OR UPDATE OR DELETE");
         output.Should().Contain("INSERT INTO \"public\".\"ferret_reindex_jobs\"");
@@ -99,7 +99,7 @@ public class FullTextSqlTests
         // schema is folded into the deterministic trigger/function name so two
         // same-named tables in different schemas do not collide.
         output.Should().Contain("CREATE OR REPLACE FUNCTION \"articles__social_comments_ct\"");
-        output.Should().Contain("CREATE TRIGGER \"articles__social_comments_ct_t\"");
+        output.Should().Contain("CREATE OR REPLACE TRIGGER \"articles__social_comments_ct_t\"");
         output.Should().Contain("ON \"social\".\"comments\"");
     }
 
@@ -258,7 +258,7 @@ public class FullTextSqlTests
         var output = Emit(op);
 
         output.Should().Contain("CREATE OR REPLACE FUNCTION");
-        output.Should().Contain("CREATE TRIGGER");
+        output.Should().Contain("CREATE OR REPLACE TRIGGER");
         output.Should().Contain("FROM \"articles\"");
         output.Should().NotContain("ADD COLUMN IF NOT EXISTS");
         output.Should().NotContain("CREATE INDEX IF NOT EXISTS");

@@ -108,7 +108,7 @@ public class FullTextDdlBuilderTests
         sql.Should().Contain("INSERT INTO \"products_search\"");
         sql.Should().Contain("ON CONFLICT");
         // Trigger
-        sql.Should().Contain("CREATE TRIGGER \"ferret_trg_products\"");
+        sql.Should().Contain("CREATE OR REPLACE TRIGGER \"ferret_trg_products\"");
         sql.Should().Contain("AFTER INSERT OR UPDATE OF");
         sql.Should().Contain("ON \"products\"");
         // UPDATE OF columns are deterministically ordered (description before name alphabetically)
