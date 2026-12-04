@@ -4,15 +4,18 @@ Ferret **generates the schema it needs** — extensions, indexes, full-text side
 sync functions/triggers, and pgvector columns/indexes — from your `[Searchable]` attributes.
 You do not hand-maintain it (though you can; see the [manual reference](#manual-schema-reference)).
 
-Schema generation ships in **`Ferret.Migrations`**, an EF Core migrations bridge built on
-[`EntityFrameworkCore.ExtensibleMigrations`](https://github.com/hiniko/ExtensibleMigrations)
-([NuGet](https://www.nuget.org/packages/EntityFrameworkCore.ExtensibleMigrations)).
+Schema generation ships in **`Ferret.Migrations`**, which plugs into EF Core's own migrations
+pipeline: `dotnet ef migrations add` writes Ferret's DDL as `migrationBuilder.Sql(...)` calls.
 
 ## Install
 
 ```bash
 dotnet add package Ferret.Migrations
+dotnet add package Microsoft.EntityFrameworkCore.Design   # in your startup project
 ```
+
+`Microsoft.EntityFrameworkCore.Design` is the package `dotnet ef` itself needs in the startup
+project; `Ferret.Migrations` does not bring it in.
 
 ## Wire it up
 
@@ -71,23 +74,29 @@ public sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<App
 Mirror your app's `AddFerret(...)` call here so design-time and runtime agree. All three
 samples ship one — see `samples/Ferret.Samples.Basic/DesignTimeDbContextFactory.cs`.
 
-Wire the design-time services — create `<YourProjectRoot>/MigrationsDesignTimeServices.cs`:
+Wire the design-time services. **Zero-config by default**: referencing `Ferret.Migrations`
+injects a `DesignTimeServicesReferenceAttribute` into your startup assembly at build time, so
+`dotnet ef migrations add` picks Ferret up with no code. Projects with
+`<GenerateAssemblyInfo>false</GenerateAssemblyInfo>`, or that set
+`<FerretAutoDesignTimeServices>false</FerretAutoDesignTimeServices>`, must use the explicit path
+instead: create `<YourProjectRoot>/MigrationsDesignTimeServices.cs`:
 
 ```csharp
-using EntityFrameworkCore.ExtensibleMigrations;
+using Ferret.Migrations.DependencyInjection;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.Extensions.DependencyInjection;
 
 public sealed class MigrationsDesignTimeServices : IDesignTimeServices
 {
     public void ConfigureDesignTimeServices(IServiceCollection services)
-    {
-        // The bridge scans loaded assemblies for [CustomMigrationHandler] types and registers
-        // them — Ferret's handlers (trigram, full-text, vector) auto-wire here.
-        new ExtensibleMigrationsDesignTimeServices().ConfigureDesignTimeServices(services);
-    }
+        => new FerretDesignTimeServices().ConfigureDesignTimeServices(services);
 }
 ```
+
+The class must live in the startup project (EF only runs `IDesignTimeServices` from there).
+Calling it twice is harmless, and it composes with other libraries that wrap EF's model differ.
+Prefer it over `services.AddFerretMigrations()`: under `dotnet ef dbcontext scaffold` no model
+differ is registered, so `AddFerretMigrations()` throws while `FerretDesignTimeServices` skips.
 
 Then scaffold:
 
@@ -99,12 +108,50 @@ This emits, per enabled backend: the required extension(s), trigram GiST `gist_t
 indexes, full-text sidecar tables + GIN `tsvector` columns + sync function/trigger, and
 pgvector `vector(N)` columns + HNSW indexes + the `ferret_vector_versions` registry.
 
-> Prefer explicit handler registration over assembly auto-scan? Call
-> `services.AddFerretMigrations()` instead of `ExtensibleMigrationsDesignTimeServices`.
-> Don't call both — that double-registers each handler.
+Down migrations drop the per-entity Ferret objects; extensions, `ferret_reindex_jobs` and
+`ferret_vector_versions` are left in place.
 
-Note: the sidecar PK column reuses the source entity's key column name (e.g. `id`), not a
-generic `entity_id`. `Ferret.Migrations` preserves this convention.
+Note: the sidecar key column names follow Ferret's naming strategy (snake_case by default),
+not EF's mapped column names. Entities whose EF key column name differs from that must align
+them; Ferret does not read key column names from the EF model.
+
+Side tables are tracked by their source table, so renaming or moving an entity class keeps
+them. Renaming the **table** is seen as a drop + create of the side table (losing embeddings and
+forcing a full-text rebuild): review generated migrations for `DROP TABLE`.
+
+### Upgrading from 0.1.x
+
+0.1.x built on `EntityFrameworkCore.ExtensibleMigrations`. Remove that package reference. If you
+had an explicit design-time services class, swap the call; otherwise nothing else is needed:
+
+```diff
+-using EntityFrameworkCore.ExtensibleMigrations;
++using Ferret.Migrations.DependencyInjection;
+-new ExtensibleMigrationsDesignTimeServices().ConfigureDesignTimeServices(services);
++new FerretDesignTimeServices().ConfigureDesignTimeServices(services);
+```
+
+Existing migrations are unaffected. Confirm your snapshot carries over cleanly: run
+`dotnet ef migrations add FerretUpgradeCheck`, check its `Up`/`Down` are empty, then
+`dotnet ef migrations remove`.
+
+Databases migrated by 0.1.x have joined-table trigger functions that enqueue the entity type
+name into `ferret_reindex_jobs.entity`; 0.2.0 enqueues the source table name (see the
+changelog). Regenerate those functions, either:
+
+- **Drop and re-add the group** across two migrations. This rebuilds the group's side-table
+  column and GIN index from scratch (a full backfill).
+- **`CREATE OR REPLACE` them in place.** To get the new function SQL, scaffold a throwaway
+  migration from an empty snapshot (on a scratch branch, delete `Migrations/` and run
+  `dotnet ef migrations add Scratch`), copy the joined-table `CREATE OR REPLACE FUNCTION`
+  statements into a `migrationBuilder.Sql(...)` call in a real migration, and discard the branch.
+
+Leftover jobs that name a type rather than a table are re-selected by every reindex drain and
+logged as errors. Delete them (then rerun `dotnet ferret reindex` for any group that needs it):
+
+```sql
+DELETE FROM ferret_reindex_jobs j WHERE NOT EXISTS (SELECT 1 FROM information_schema.tables t WHERE t.table_name = j.entity);
+```
 
 ## Reindex modes
 

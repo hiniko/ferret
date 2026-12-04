@@ -8,12 +8,6 @@
     <PackageTags>ferret;hosting;background;reindex;fulltext</PackageTags>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
-    <PackageReference Include="Microsoft.Extensions.Options" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="../Ferret.Abstractions/Ferret.Abstractions.csproj" />
     <ProjectReference Include="../Ferret.Core/Ferret.Core.csproj" />
   </ItemGroup>

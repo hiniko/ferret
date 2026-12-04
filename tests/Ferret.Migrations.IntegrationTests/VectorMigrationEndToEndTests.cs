@@ -1,15 +1,12 @@
 using Dapper;
 using Ferret.Abstractions;
-using Ferret.Core.Backends.FullText;
-using Ferret.Core.Backends.Vector;
 using Ferret.Core.IntegrationTests.Fixtures;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
-using Microsoft.EntityFrameworkCore.Migrations;
-using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Npgsql;
 using Xunit;
 
@@ -67,40 +64,16 @@ public class VectorMigrationEndToEndTests
             .Options;
         await using var ctx = new VectorMigDbContext(dbOpts);
 
-        var designServices = new ServiceCollection();
-        designServices.AddEntityFrameworkDesignTimeServices();
-        designServices.AddDbContextDesignTimeServices(ctx);
-        new MigDesignTimeServices().ConfigureDesignTimeServices(designServices);
-        var designProvider = designServices.BuildServiceProvider();
+        var designModel = ctx.GetService<IDesignTimeModel>().Model;
+        var ops = MigrationApply.Differ(ctx)
+            .GetDifferences(source: null, target: designModel.GetRelationalModel())
+            .OfType<SqlOperation>().ToList();
 
-        var differ = designProvider.GetRequiredService<IMigrationsModelDiffer>();
-        var ops = differ.GetDifferences(
-            source: null,
-            target: ctx.GetService<IDesignTimeModel>().Model.GetRelationalModel()).ToList();
+        ops.Should().ContainSingle(o => o.Sql.Contains("CREATE EXTENSION IF NOT EXISTS \"vector\"", StringComparison.Ordinal));
+        ops.Should().ContainSingle(o => o.Sql.Contains("CREATE TABLE IF NOT EXISTS \"vec_products_vec\"", StringComparison.Ordinal));
+        ops.Should().Contain(o => o.Sql.Contains("ferret_vector_versions", StringComparison.Ordinal));
 
-        ops.OfType<EnsurePgvectorExtensionOperation>().Should().ContainSingle();
-        ops.OfType<EnsureVectorSidecarTableOperation>().Should().ContainSingle();
-        ops.OfType<CreateVectorIndexOperation>().Should().ContainSingle()
-            .Which.Group.Name.Should().Be("content");
-        ops.OfType<EnsureVectorVersionRegistryOperation>().Should().ContainSingle();
-
-        foreach (var op in ops)
-        {
-            string? sql = op switch
-            {
-                EnsurePgvectorExtensionOperation => VectorDdlBuilder.EnsureExtension(),
-                EnsureReindexJobsTableOperation => FullTextDdlBuilder.EnsureReindexJobsTable(),
-                EnsureVectorVersionRegistryOperation r => VectorDdlBuilder.CreateVersionRegistry(r.Schema),
-                EnsureVectorSidecarTableOperation s => VectorDdlBuilder.CreateSidecarTable(
-                    s.SidecarTable, s.SidecarSchema, s.SourceTable, s.SourceSchema, s.IdColumn, s.IdColumnType),
-                CreateVectorIndexOperation c => BuildCreateIndexSql(c),
-                _ => null,
-            };
-            if (sql is null) continue;
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = sql;
-            await cmd.ExecuteNonQueryAsync();
-        }
+        await MigrationApply.ApplyAsync(ctx, ops, designModel);
 
         (await conn.QuerySingleAsync<bool>(
             "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname='vector')"))
@@ -114,13 +87,5 @@ public class VectorMigrationEndToEndTests
         (await conn.QuerySingleAsync<bool>(
             "SELECT to_regclass('public.ferret_vector_versions') IS NOT NULL"))
             .Should().BeTrue();
-    }
-
-    private static string BuildCreateIndexSql(CreateVectorIndexOperation c)
-    {
-        var column = $"{c.Group.Name}{c.ColumnSuffix}_v{VectorSidecarNaming.CurrentVersion}";
-        return VectorDdlBuilder.AddGroupColumn(c.SidecarTable, c.SidecarSchema, column, c.Group.Dimensions)
-             + VectorDdlBuilder.CreateGroupIndex(c.SidecarTable, c.SidecarSchema,
-                 VectorSidecarNaming.IndexName(c.SidecarTable, column), column, c.HnswM, c.HnswEfConstruction);
     }
 }

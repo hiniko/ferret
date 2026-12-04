@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace Ferret.Migrations.Operations;
 
-public sealed class DropFullTextGroupOperation : MigrationOperation
+internal sealed class DropFullTextGroupOperation : MigrationOperation
 {
     public required string SidecarTable { get; init; }
     public string? SidecarSchema { get; init; }

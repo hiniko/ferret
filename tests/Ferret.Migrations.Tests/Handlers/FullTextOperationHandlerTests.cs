@@ -29,18 +29,16 @@ public class FullTextOperationHandlerTests
     }
 
     [Fact]
-    public void Removed_entity_emits_DropGroup_per_group()
+    public void Removed_entity_emits_single_DropSidecarTable()
     {
         var source = ModelFixtures.ModelWithGroups(ModelFixtures.OneGroup());
         var target = ModelFixtures.EmptyModel();
 
         var ops = Handler().GetOperations(source, target, Array.Empty<MigrationOperation>());
 
-        ops.Should().HaveCount(1);
-        var drop = ops[0].Should().BeOfType<DropFullTextGroupOperation>().Subject;
-        drop.GroupName.Should().Be("default");
+        var drop = ops.Should().ContainSingle().Which.Should().BeOfType<DropSidecarTableOperation>().Subject;
         drop.SidecarTable.Should().Be("articles_search");
-        drop.ColumnSuffix.Should().Be("_tsv");
+        drop.SourceTable.Should().Be("articles");
     }
 
     [Fact]

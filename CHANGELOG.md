@@ -5,7 +5,62 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking changes.
 
-## [Unreleased]
+## [0.2.0] - Unreleased
+
+### Changed
+
+- **Breaking: net11.0 only.** Pins: `Microsoft.EntityFrameworkCore{,.Relational}`
+  11.0.0, `Npgsql` 11.0.0, `Npgsql.EntityFrameworkCore.PostgreSQL` 11.0.0,
+  `Microsoft.Extensions.{DependencyInjection,Logging,Http}` 11.0.0,
+  `Microsoft.AspNetCore.OpenApi` 11.0.0, `Microsoft.OpenApi` 3.11.1,
+  `Microsoft.Extensions.AI.Abstractions` 11.0.1.
+- **Breaking: `Ferret.Migrations` no longer uses EntityFrameworkCore.ExtensibleMigrations.**
+  Remove the `EntityFrameworkCore.ExtensibleMigrations` package reference. Consumers that called
+  `new ExtensibleMigrationsDesignTimeServices().ConfigureDesignTimeServices(services)` remove
+  that line (or swap it, as below):
+  ```diff
+  -using EntityFrameworkCore.ExtensibleMigrations;
+  +using Ferret.Migrations.DependencyInjection;
+  -new ExtensibleMigrationsDesignTimeServices().ConfigureDesignTimeServices(services);
+  +new FerretDesignTimeServices().ConfigureDesignTimeServices(services);
+  ```
+  Registration is **zero-config by default**: a buildTransitive targets file injects a
+  `DesignTimeServicesReferenceAttribute` into the startup assembly. Projects with
+  `GenerateAssemblyInfo=false`, or that set `FerretAutoDesignTimeServices=false`, must use the
+  explicit path (an `IDesignTimeServices` class calling
+  `new FerretDesignTimeServices().ConfigureDesignTimeServices(services)`), otherwise
+  `migrations add` emits no Ferret DDL.
+- `Ferret.Migrations` no longer depends on `Microsoft.EntityFrameworkCore.Design`. Reference
+  `Microsoft.EntityFrameworkCore.Design` in your startup project (standard for `dotnet ef`).
+- **Breaking: `services.AddFerretMigrations()` now wraps the registered `IMigrationsModelDiffer`**
+  instead of registering ExtensibleMigrations handlers, and throws if no differ is registered yet
+  (call it after EF registers its services). Prefer
+  `new FerretDesignTimeServices().ConfigureDesignTimeServices(services)`, which skips instead of
+  throwing on paths that diff nothing (`dotnet ef dbcontext scaffold`).
+- `Ferret.Migrations.Operations.*` / `.Handlers.*` are now internal. Existing migrations are
+  unaffected; new migrations render Ferret SQL through EF's own `migrationBuilder.Sql` code
+  generation.
+- Removing an entity's Ferret annotations now drops its side table (and sync trigger first, so
+  Down applies). Side tables are tracked by source table, so renaming or moving the CLR class keeps
+  them; renaming the **table** is seen as drop + create of the side table — review generated
+  migrations for `DROP TABLE`.
+
+### Added
+
+- `FerretDesignTimeServices` (namespace `Ferret.Migrations.DependencyInjection`).
+
+### Fixed
+
+- `ferret_reindex_jobs.entity` is now the source table name. Migration-enqueued jobs never
+  matched the reindex runner before. Databases migrated by earlier versions have trigger
+  functions that still enqueue the type name, and leftover type-name jobs that every drain
+  re-selects and logs as errors: see "Upgrading from 0.1.x" in `docs/migrations.md` to regenerate
+  the functions and clean up the rows.
+- A second `migrations add` no longer drops/re-creates full-text and vector groups.
+- A new entity and its side table can be created in one migration.
+- .NET 11 circular-dependency error on composite-key auto-fill.
+
+## [0.1.8] - 2026-10-20
 
 ### Changed
 

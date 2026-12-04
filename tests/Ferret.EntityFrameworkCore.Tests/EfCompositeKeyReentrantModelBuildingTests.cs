@@ -8,8 +8,8 @@ using Xunit;
 
 namespace Ferret.EntityFrameworkCore.Tests;
 
-// Proves EntityFrameworkKeyOverrideSource's AsyncLocal re-entrancy guard (added in 72a00f9)
-// does not silently drop composite-key overrides for the real app registration pattern:
+// Proves EntityFrameworkKeyOverrideSource's isolated-context key read
+// does not drop composite-key overrides for the real app registration pattern:
 // modelBuilder.UseFerretSearchableAnnotations(this, assembly) inside OnModelCreating.
 // That call resolves EntityRegistry from DI (FerretMigrationsModelBuilderExtensions.cs:316),
 // which re-enters EntityFrameworkKeyOverrideSource.GetKeyOverrides while the outer
@@ -73,5 +73,46 @@ public sealed class EfCompositeKeyReentrantModelBuildingTests
         model.IsComposite.Should().BeTrue();
         model.Key.Select(k => k.PropertyName).Should().Equal("TenantId", "Id");
         model.Key.Select(k => k.ColumnName).Should().Equal("tenant_id", "id");
+    }
+
+    public sealed class ExtraDep { }
+
+    private sealed class ExtraDepContext : DbContext
+    {
+        public ExtraDepContext(DbContextOptions<ExtraDepContext> opts, ExtraDep dep) : base(opts) { }
+        public DbSet<EfTenantDoc> Docs => Set<EfTenantDoc>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.Entity<EfTenantDoc>().HasKey(e => new { e.TenantId, e.Id });
+            modelBuilder.UseFerretSearchableAnnotations(this, typeof(EfTenantDoc).Assembly);
+        }
+    }
+
+    [Fact]
+    public void Context_with_extra_constructor_dependency_still_auto_fills_keys()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<ExtraDep>();
+        services.AddFerret(opts => opts
+            .ScanAssembly(typeof(EfTenantDoc).Assembly)
+            .UseTrigramSearch());
+        services.AddDbContext<ExtraDepContext>((sp, o) => o
+            .UseNpgsql("Host=localhost;Database=ferret_test")
+            .UseApplicationServiceProvider(sp));
+        services.AddFerretEntityFrameworkCore<ExtraDepContext>();
+
+        using var sp = services.BuildServiceProvider();
+
+        using (var scope = sp.CreateScope())
+        {
+            _ = scope.ServiceProvider.GetRequiredService<ExtraDepContext>().Model;
+        }
+
+        var registry = sp.GetRequiredService<EntityRegistry>();
+
+        registry.Get<EfTenantDoc>().Key.Select(k => k.ColumnName).Should().Equal("tenant_id", "id");
     }
 }

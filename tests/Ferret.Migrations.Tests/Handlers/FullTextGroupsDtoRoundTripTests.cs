@@ -1,41 +1,11 @@
 using System.Text.Json;
 using FluentAssertions;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Xunit;
 
 namespace Ferret.Migrations.Tests.Handlers;
 
-public class FullTextSnapshotHandlerTests
+public class FullTextGroupsDtoRoundTripTests
 {
-    [Fact]
-    public void Emits_entity_HasAnnotation_for_FullTextGroupsV1()
-    {
-        var dto = ModelFixtures.OneGroup();
-        var model = ModelFixtures.ModelWithGroups(dto).Model;
-        var handler = new SearchableSnapshotHandler();
-        var builder = new IndentedStringBuilder();
-
-        handler.GenerateSnapshot(model, builder);
-
-        var output = builder.ToString();
-        output.Should().Contain("modelBuilder.Entity(\"");
-        output.Should().Contain($"\"{SearchableAnnotationKeys.FullTextGroupsV1}\"");
-        output.Should().Contain("articles_search");
-    }
-
-    [Fact]
-    public void Skips_entity_annotation_when_not_present()
-    {
-        var model = ModelFixtures.EmptyModel().Model;
-        var handler = new SearchableSnapshotHandler();
-        var builder = new IndentedStringBuilder();
-
-        handler.GenerateSnapshot(model, builder);
-
-        var output = builder.ToString();
-        output.Should().NotContain(SearchableAnnotationKeys.FullTextGroupsV1);
-    }
-
     [Fact]
     public void JoinPath_round_trips_through_serialize_deserialize_cycle()
     {
@@ -86,17 +56,5 @@ public class FullTextSnapshotHandlerTests
         hop.ForeignKeyColumn.Should().Be("author_id");
         hop.Cardinality.Should().Be(JoinCardinality.ManyToOne);
         hop.ForeignKeyOwningSide.Should().BeTrue();
-    }
-
-    [Fact]
-    public void Owner_local_group_serializes_without_join_payload()
-    {
-        var dto = ModelFixtures.OneGroup();
-
-        var json = JsonSerializer.Serialize(dto);
-
-        json.Should().NotContain("\"Join\":{");
-        var roundTripped = JsonSerializer.Deserialize<FullTextEntityGroupsDto>(json)!;
-        roundTripped.Groups.Single().Properties.Single().ToDomain().Join.Should().BeNull();
     }
 }

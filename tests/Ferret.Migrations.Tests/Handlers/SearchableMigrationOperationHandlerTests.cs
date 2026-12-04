@@ -35,7 +35,7 @@ public class SearchableMigrationOperationHandlerTests
         return ctx.Model.GetRelationalModel();
     }
 
-    private static SearchIndexDefinition NameIndex() => new()
+    internal static SearchIndexDefinition NameIndex() => new()
     {
         IndexName = "ix_widgets_name_gist_trgm",
         TableName = "widgets",
@@ -44,7 +44,7 @@ public class SearchableMigrationOperationHandlerTests
         RequiredExtensions = ["pg_trgm"],
     };
 
-    private static IRelationalModel ModelWithNameIndex(SearchIndexDefinition? definition)
+    internal static IRelationalModel ModelWithNameIndex(SearchIndexDefinition? definition)
     {
         return BuildRelationalModel(mb =>
         {
@@ -105,25 +105,5 @@ public class SearchableMigrationOperationHandlerTests
         ops[0].Should().BeOfType<DropSearchableIndexOperation>();
         ops[1].Should().BeOfType<CreateSearchableIndexOperation>()
             .Which.IndexSql.Should().Be("CREATE INDEX … new SQL");
-    }
-
-    [Fact]
-    public void HasDifferences_returns_true_when_annotations_differ()
-    {
-        var source = ModelWithNameIndex(definition: null);
-        var target = ModelWithNameIndex(NameIndex());
-
-        var handler = new SearchableMigrationOperationHandler();
-        handler.HasDifferences(source, target, defaultHasDifferences: false).Should().BeTrue();
-    }
-
-    [Fact]
-    public void HasDifferences_returns_false_when_annotations_match()
-    {
-        var source = ModelWithNameIndex(NameIndex());
-        var target = ModelWithNameIndex(NameIndex());
-
-        var handler = new SearchableMigrationOperationHandler();
-        handler.HasDifferences(source, target, defaultHasDifferences: false).Should().BeFalse();
     }
 }

@@ -1,13 +1,12 @@
 using System.Text.Json;
-using EntityFrameworkCore.ExtensibleMigrations;
 using Ferret.Abstractions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace Ferret.Migrations.Handlers;
 
-[CustomMigrationHandler(Order = 100)]
-public sealed class SearchableMigrationOperationHandler : IMigrationOperationHandler
+internal sealed class SearchableMigrationOperationHandler
 {
     public IReadOnlyList<MigrationOperation> GetOperations(
         IRelationalModel? source,
@@ -83,23 +82,14 @@ public sealed class SearchableMigrationOperationHandler : IMigrationOperationHan
         {
             if (!targetGroups.ContainsKey(entityKey))
             {
-                // Entity removed — drop all its groups
-                var allGroupsAfter = Array.Empty<FullTextGroup>();
-                foreach (var g in sourceDto.Groups)
+                // Entity removed — drop its sync trigger/function and the whole side table
+                ftOps.Add(new DropSidecarTableOperation
                 {
-                    ftOps.Add(new DropFullTextGroupOperation
-                    {
-                        SidecarTable = sourceDto.SidecarTable,
-                        SidecarSchema = sourceDto.SidecarSchema,
-                        SourceTable = sourceDto.SourceTable,
-                        SourceSchema = sourceDto.SourceSchema,
-                        IdColumn = sourceDto.IdColumn,
-                        KeyColumns = KeyColumnsOf(sourceDto),
-                        ColumnSuffix = sourceDto.ColumnSuffix,
-                        GroupName = g.Name,
-                        AllGroupsAfter = allGroupsAfter,
-                    });
-                }
+                    SidecarTable = sourceDto.SidecarTable,
+                    SidecarSchema = sourceDto.SidecarSchema,
+                    SourceTable = sourceDto.SourceTable,
+                    SourceSchema = sourceDto.SourceSchema,
+                });
             }
         }
 
@@ -280,42 +270,6 @@ public sealed class SearchableMigrationOperationHandler : IMigrationOperationHan
         return operations;
     }
 
-    public bool HasDifferences(
-        IRelationalModel? source,
-        IRelationalModel? target,
-        bool defaultHasDifferences)
-    {
-        if (defaultHasDifferences) return true;
-
-        var sourceIndices = ReadIndices(source);
-        var targetIndices = ReadIndices(target);
-
-        if (sourceIndices.Count != targetIndices.Count) return true;
-        foreach (var (indexName, def) in targetIndices)
-        {
-            if (!sourceIndices.TryGetValue(indexName, out var prev)) return true;
-            if (!string.Equals(prev.IndexSql, def.IndexSql, StringComparison.Ordinal)) return true;
-        }
-
-        var sourceGroups = ReadFullTextGroups(source);
-        var targetGroups = ReadFullTextGroups(target);
-
-        if (sourceGroups.Count != targetGroups.Count) return true;
-        foreach (var (entityKey, targetDto) in targetGroups)
-        {
-            if (!sourceGroups.TryGetValue(entityKey, out var sourceDto)) return true;
-            if (sourceDto.Groups.Count != targetDto.Groups.Count) return true;
-            var sourceByName = sourceDto.Groups.ToDictionary(g => g.Name, StringComparer.Ordinal);
-            foreach (var g in targetDto.Groups)
-            {
-                if (!sourceByName.TryGetValue(g.Name, out var prev)) return true;
-                if (!GroupsEqual(prev, g)) return true;
-            }
-        }
-
-        return false;
-    }
-
     private static IReadOnlyDictionary<string, (string Table, string? Schema, JoinPath JoinPath, string GroupName)> JoinedTables(
         FullTextEntityGroupsDto? dto)
     {
@@ -365,8 +319,8 @@ public sealed class SearchableMigrationOperationHandler : IMigrationOperationHan
             if (annotation?.Value is not string json) continue;
             var dto = JsonSerializer.Deserialize<FullTextEntityGroupsDto>(json);
             if (dto is null) continue;
-            var entityKey = entityType.ClrType.FullName ?? entityType.Name;
-            result[entityKey] = dto;
+            // Keyed by source table, like EF matches tables: renaming or moving the CLR class keeps the side table.
+            result[$"{dto.SourceSchema ?? model.Model.GetDefaultSchema()}.{dto.SourceTable}"] = dto;
         }
         return result;
     }

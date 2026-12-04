@@ -1,10 +1,10 @@
 using FluentAssertions;
-using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Xunit;
 
 namespace Ferret.Migrations.Tests.Handlers;
 
-public class FullTextCSharpHandlerTests
+public class FullTextSqlTests
 {
     private static FullTextGroup Group(string name = "default") => new()
     {
@@ -40,45 +40,7 @@ public class FullTextCSharpHandlerTests
         },
     };
 
-    private static string Emit(EnsureSidecarTableOperation op)
-    {
-        var handler = new SearchableCSharpHandler();
-        var builder = new IndentedStringBuilder();
-        handler.Generate(op, builder);
-        return builder.ToString();
-    }
-
-    private static string Emit(CreateFullTextGroupOperation op)
-    {
-        var handler = new SearchableCSharpHandler();
-        var builder = new IndentedStringBuilder();
-        handler.Generate(op, builder);
-        return builder.ToString();
-    }
-
-    private static string Emit(DropFullTextGroupOperation op)
-    {
-        var handler = new SearchableCSharpHandler();
-        var builder = new IndentedStringBuilder();
-        handler.Generate(op, builder);
-        return builder.ToString();
-    }
-
-    private static string Emit(CreateJoinedTableTriggerOperation op)
-    {
-        var handler = new SearchableCSharpHandler();
-        var builder = new IndentedStringBuilder();
-        handler.Generate(op, builder);
-        return builder.ToString();
-    }
-
-    private static string Emit(DropJoinedTableTriggerOperation op)
-    {
-        var handler = new SearchableCSharpHandler();
-        var builder = new IndentedStringBuilder();
-        handler.Generate(op, builder);
-        return builder.ToString();
-    }
+    private static string Emit(MigrationOperation op) => string.Concat(FerretSql.Render(op).Select(s => s.Sql));
 
     private static JoinPath DirectOneToMany() => new()
     {
@@ -105,31 +67,15 @@ public class FullTextCSharpHandlerTests
     };
 
     [Fact]
-    public void CanHandle_returns_true_for_joined_table_trigger_operations()
-    {
-        var handler = new SearchableCSharpHandler();
-        handler.CanHandle(CreateJoinedOp()).Should().BeTrue();
-        handler.CanHandle(new DropJoinedTableTriggerOperation
-        {
-            Entity = "Article",
-            SidecarTable = "articles_search", SidecarSchema = null,
-            SourceTable = "articles", SourceSchema = null,
-            IdColumn = "id",
-            JoinedTable = "comments", JoinedSchema = null,
-        }).Should().BeTrue();
-    }
-
-    [Fact]
     public void CreateJoinedTableTrigger_emits_enqueue_trigger_sql()
     {
         var output = Emit(CreateJoinedOp());
-        output.Should().Contain("migrationBuilder.Sql(\"\"\"");
         output.Should().Contain("CREATE OR REPLACE FUNCTION \"articles__comments_ct\"");
         output.Should().Contain("CREATE TRIGGER \"articles__comments_ct_t\"");
         output.Should().Contain("ON \"comments\"");
         output.Should().Contain("AFTER INSERT OR UPDATE OR DELETE");
         output.Should().Contain("INSERT INTO \"ferret_reindex_jobs\"");
-        output.Should().Contain("'Article'");
+        output.Should().Contain("'articles'");
         output.Should().Contain("'content'");
     }
 
@@ -167,7 +113,6 @@ public class FullTextCSharpHandlerTests
             IdColumn = "id",
             JoinedTable = "comments", JoinedSchema = null,
         });
-        output.Should().Contain("migrationBuilder.Sql(\"\"\"");
         output.Should().Contain("DROP TRIGGER IF EXISTS \"articles__comments_ct_t\" ON \"comments\"");
         output.Should().Contain("DROP FUNCTION IF EXISTS \"articles__comments_ct\"");
     }
@@ -181,7 +126,6 @@ public class FullTextCSharpHandlerTests
             SourceTable = "products", SourceSchema = null,
             IdColumn = "id", IdColumnType = "uuid",
         });
-        output.Should().Contain("migrationBuilder.Sql(\"\"\"");
         output.Should().Contain("CREATE TABLE IF NOT EXISTS \"products_search\"");
     }
 
@@ -256,7 +200,7 @@ public class FullTextCSharpHandlerTests
         });
         output.Should().Contain("ADD COLUMN IF NOT EXISTS \"content_tsv\"");
         output.Should().Contain("ferret_reindex_jobs");
-        output.Should().Contain("'Product'");
+        output.Should().Contain("'products'");
         // The Inline backfill INSERT...SELECT FROM "products" should NOT appear:
         output.Should().NotContain("FROM \"products\"\n");
     }
@@ -295,9 +239,6 @@ public class FullTextCSharpHandlerTests
     [Fact]
     public void Alter_rebuilds_trigger_and_backfills_when_inline()
     {
-        var handler = new SearchableCSharpHandler();
-        var builder = new IndentedStringBuilder();
-
         var group = Group();
         var op = new AlterFullTextGroupOperation
         {
@@ -313,13 +254,51 @@ public class FullTextCSharpHandlerTests
             ReindexMode = ReindexMode.Inline,
         };
 
-        handler.Generate(op, builder);
-        var output = builder.ToString();
+        var output = Emit(op);
 
         output.Should().Contain("CREATE OR REPLACE FUNCTION");
         output.Should().Contain("CREATE TRIGGER");
         output.Should().Contain("FROM \"articles\"");
         output.Should().NotContain("ADD COLUMN IF NOT EXISTS");
         output.Should().NotContain("CREATE INDEX IF NOT EXISTS");
+    }
+
+    [Fact]
+    public void DropSidecarTable_with_source_drops_sync_trigger_then_table()
+    {
+        var op = new DropSidecarTableOperation
+        {
+            SidecarTable = "articles_search", SourceTable = "articles",
+        };
+        var output = Emit(op);
+        output.Should().Contain("DROP TRIGGER IF EXISTS \"articles_search_sync_t\" ON \"articles\"");
+        output.Should().Contain("DROP FUNCTION IF EXISTS \"articles_search_sync\"()");
+        output.Should().Contain("DROP TABLE IF EXISTS \"articles_search\";");
+        output.IndexOf("DROP TRIGGER", StringComparison.Ordinal)
+            .Should().BeLessThan(output.IndexOf("DROP TABLE", StringComparison.Ordinal));
+        FerretSql.Render(op).Should().OnlyContain(s => !s.SuppressTransaction);
+    }
+
+    [Fact]
+    public void DropSidecarTable_without_source_drops_only_table()
+    {
+        var ops = FerretSql.Render(new DropSidecarTableOperation { SidecarTable = "varticles_vec" });
+        ops.Should().ContainSingle().Which.Sql.Should().Be("DROP TABLE IF EXISTS \"varticles_vec\";\n");
+    }
+
+    [Fact]
+    public void Concurrent_reindex_job_entity_matches_runtime_identity_source_table()
+    {
+        // ReindexRunner resolves jobs via m.TableName == job.Entity, so migrations must enqueue the source table.
+        var g = Group(ReindexMode.Concurrent);
+        var create = Emit(new CreateFullTextGroupOperation
+        {
+            Entity = "Ns.Article", SidecarTable = "articles_search", SourceTable = "articles",
+            IdColumn = "id", ColumnSuffix = "_tsv", Group = g, AllGroupsAfter = new[] { g },
+            ReindexMode = ReindexMode.Concurrent,
+        });
+        create.Should().Contain("VALUES ('articles', 'content'").And.NotContain("Ns.Article");
+        var joined = Emit(CreateJoinedOp());
+        joined.Should().Contain("'articles'").And.NotContain("'Article'");
     }
 }

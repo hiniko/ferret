@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace Ferret.Migrations.Operations;
 
-public sealed class DropVectorIndexOperation : MigrationOperation
+internal sealed class DropVectorIndexOperation : MigrationOperation
 {
     public required string Entity { get; init; }
     public required string SidecarTable { get; init; }

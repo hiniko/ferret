@@ -622,6 +622,9 @@ public static class FullTextDdlBuilder
                $"VALUES ('{entityLit}', '{groupLit}', 'pending', {batchSize});\n";
     }
 
+    internal static string DropSidecarTable(string sidecarTable, string? sidecarSchema) =>
+        $"DROP TABLE IF EXISTS {Qualify(sidecarSchema, sidecarTable)};\n";
+
     private static string Qualify(string? schema, string table) =>
         schema is null ? $"\"{Escape(table)}\"" : $"\"{Escape(schema)}\".\"{Escape(table)}\"";
 

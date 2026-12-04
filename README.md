@@ -146,18 +146,15 @@ See [docs/advanced.md](docs/advanced.md) for custom connection factories and the
 - **[Multisearch](docs/multisearch.md)** — grouped multi-entity search for cmd-K UIs.
 - **[Vector search & embeddings](docs/vector-search.md)** — connectors, version transitions.
 - **[Vector filtering](docs/vector-filtering.md)** — why filters + vector search need care, and what the ecosystem does about it.
-- **[ASP.NET Core](docs/aspnetcore.md)** — query shapes, `MapFerret`, legacy wire shape.
+- **[ASP.NET Core](docs/aspnetcore.md)** — query shapes, `MapFerret`, mapping into an existing response DTO.
 - **[Lower-level APIs](docs/advanced.md)** — Dapper, `IFerretEngine`, bring-your-own session.
 
 ## Compatibility
 
-- .NET 10 SDK
-- EF Core 10 (when using `Ferret.EntityFrameworkCore` / `Ferret.Migrations`)
+- .NET 11 SDK
+- EF Core 11 (when using `Ferret.EntityFrameworkCore` / `Ferret.Migrations`)
 - PostgreSQL 15, 16, 17 — CI matrix runs all three
 - Extensions: trigram needs `pg_trgm`; full-text needs none; vector needs `vector` (pgvector)
-- `Ferret.Migrations` builds on
-  [`EntityFrameworkCore.ExtensibleMigrations`](https://www.nuget.org/packages/EntityFrameworkCore.ExtensibleMigrations)
-  ([source](https://github.com/hiniko/ExtensibleMigrations))
 
 ## License
 

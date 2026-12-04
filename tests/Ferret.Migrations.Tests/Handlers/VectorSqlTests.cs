@@ -1,18 +1,12 @@
 using FluentAssertions;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Xunit;
 
 namespace Ferret.Migrations.Tests.Handlers;
 
-public class VectorCSharpHandlerTests
+public class VectorSqlTests
 {
-    private static string Emit(MigrationOperation op)
-    {
-        var b = new IndentedStringBuilder();
-        new VectorCSharpHandler().Generate(op, b);
-        return b.ToString();
-    }
+    private static string Emit(MigrationOperation op) => string.Concat(FerretSql.Render(op).Select(s => s.Sql));
 
     [Fact]
     public void Ensure_extension_emits_create_extension()
