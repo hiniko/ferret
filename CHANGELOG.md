@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking changes.
 
+## [0.3.0] - Unreleased
+
+### Fixed
+
+- Full-text, vector, hybrid and multi-search queries, and full-text reindex, now read side tables in `SidecarSchema ?? entity schema` and the source table by its schema-qualified name. Entities outside `public` previously returned empty results or failed.
+- Trigram joined-table hops are schema-qualified when the joined entity has a schema.
+
 ## [0.2.0] - Unreleased
 
 ### Changed

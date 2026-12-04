@@ -35,4 +35,28 @@ public class VectorSqlBuilderTests
         frag.Sql.Should().Contain("ORDER BY");
         frag.Sql.Should().Contain("LIMIT 10 OFFSET 0");
     }
+
+    [Fact]
+    public void Base_table_is_schema_qualified()
+    {
+        var builder = new VectorSqlBuilder(new PostgresDialect(), new VectorOptions());
+        var frag = builder.BuildRanking(new VectorSqlContext
+        {
+            SidecarTable = "docs_vec",
+            SidecarSchema = "traffic",
+            GroupColumn = "content_embedding",
+            IdColumn = "id",
+            KeyColumns = null,
+            Limit = 10,
+            Offset = 0,
+            QueryVectorParameterName = "@qvec",
+            EfSearch = 40,
+            CandidateIdsParameterName = null,
+            CandidateKeyParameterNames = null,
+            CandidatePredicateSql = "e.\"status\" = @f0",
+            QuotedBaseTable = "\"traffic\".\"docs\"",
+        });
+
+        frag.Sql.Should().Contain("FROM \"traffic\".\"docs\" e WHERE");
+    }
 }

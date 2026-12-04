@@ -196,7 +196,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var request = new ReindexRangeRequest
         {
             SidecarTable  = FullTextSidecarNaming.TableName(model.TableName, ftOptions),
-            SidecarSchema = ftOptions.SidecarSchema,
+            SidecarSchema = SidecarSchemaOf(ftOptions.SidecarSchema, model),
             SourceTable   = model.TableName,
             SourceSchema  = model.Schema,
             IdColumn      = model.KeyColumnName,
@@ -508,6 +508,9 @@ internal sealed partial class FerretEngine : IFerretEngine
                 $"Search backend '{name}' requested for entity '{model.TableName}' is not registered.");
     }
 
+    /// <summary>Side-table schema: the configured <c>SidecarSchema</c>, else the entity's own schema.</summary>
+    private static string? SidecarSchemaOf(string? configured, EntityModel model) => configured ?? model.Schema;
+
     internal ISearchBackend ResolveBackend(EntityModel model)
     {
         var backends = model.SearchableProperties.Select(p => p.Backend).Distinct().ToList();
@@ -577,12 +580,13 @@ internal sealed partial class FerretEngine : IFerretEngine
             return ft.BuildRanking(new FullTextSqlContext
             {
                 SourceTable = model.TableName,
+                QuotedSourceTable = model.QuotedTable(dialect),
                 IdColumn = model.KeyColumnName,
                 SearchTerm = term,
                 Groups = model.FullTextGroups,
                 Limit = limit,
                 Offset = offset,
-                SidecarSchema = ft.SidecarSchema,
+                SidecarSchema = SidecarSchemaOf(ft.SidecarSchema, model),
                 CandidateIdsParameterName = hasCandidateIds ? "@candidate_ids" : null,
                 KeyColumns = keyColumns,
                 CandidateKeyParameterNames = hasCandidateIds ? candidateKeyParameterNames : null,
@@ -595,7 +599,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             return vb.BuildRanking(new VectorSqlContext
             {
                 SidecarTable = VectorSidecarNaming.TableName(model.TableName, vb.Options),
-                SidecarSchema = vb.SidecarSchema,
+                SidecarSchema = SidecarSchemaOf(vb.SidecarSchema, model),
                 GroupColumn = resolvedVectorColumn!,
                 IdColumn = model.KeyColumnName,
                 KeyColumns = keyColumns,
@@ -606,7 +610,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 CandidateIdsParameterName = hasCandidateIds ? "@candidate_ids" : null,
                 CandidateKeyParameterNames = hasCandidateIds ? candidateKeyParameterNames : null,
                 CandidatePredicateSql = predicateSql,
-                BaseTable = predicateSql is not null ? model.TableName : null,
+                QuotedBaseTable = predicateSql is not null ? model.QuotedTable(dialect) : null,
             });
         }
 
@@ -690,7 +694,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             var req = new RankedCandidateRequest
             {
                 SourceTable = model.TableName,
-                SidecarSchema = null,
+                SidecarSchema = SidecarSchemaOf(null, model),
                 KeyColumns = keyColumns,
                 SearchTerm = term,
                 Depth = depth,
@@ -708,15 +712,16 @@ internal sealed partial class FerretEngine : IFerretEngine
                     var ftCtx = new FullTextSqlContext
                     {
                         SourceTable = model.TableName,
+                        QuotedSourceTable = model.QuotedTable(dialect),
                         IdColumn = model.KeyColumnName,
                         SearchTerm = term,
                         Groups = model.FullTextGroups,
                         Limit = limit,
                         Offset = offset,
-                        SidecarSchema = ft.SidecarSchema,
+                        SidecarSchema = SidecarSchemaOf(ft.SidecarSchema, model),
                         KeyColumns = meta.IsComposite ? keyColumns : null,
                     };
-                    body = ft.BuildRankedCandidate(req with { SidecarSchema = ft.SidecarSchema }, ftCtx);
+                    body = ft.BuildRankedCandidate(req with { SidecarSchema = SidecarSchemaOf(ft.SidecarSchema, model) }, ftCtx);
                     break;
                 }
                 case SearchBackend.Vector:
@@ -726,7 +731,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                     var sidecarTable = VectorSidecarNaming.TableName(model.TableName, vb.Options);
                     var groupColumn = resolvedVectorColumn!;
                     body = vb.BuildRankedCandidate(
-                        req with { SidecarSchema = vb.SidecarSchema }, sidecarTable, groupColumn);
+                        req with { SidecarSchema = SidecarSchemaOf(vb.SidecarSchema, model) }, sidecarTable, groupColumn);
                     break;
                 }
                 case SearchBackend.Trigram:
