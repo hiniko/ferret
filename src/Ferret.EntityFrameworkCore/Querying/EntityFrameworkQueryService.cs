@@ -39,15 +39,23 @@ public sealed class EntityFrameworkQueryService<TContext> : IFerretQueryService
         if (_hydration.QueryFilters == QueryFilterMode.Ignore
             && Interlocked.Exchange(ref _hydration.Warned, 1) == 0)
         {
-            foreach (var et in _context.Model.GetEntityTypes())
+            try
             {
-                if (et.HasSharedClrType || et.ClrType.GetCustomAttribute<SearchableEntityAttribute>() is null) continue;
-                var names = _baseFilters.Resolve(et.ClrType).Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
-                foreach (var f in et.GetDeclaredQueryFilters().Where(f => f.IsAnonymous || !names.Contains(f.Key!)))
-                    _logger.LogWarning(
-                        "EF query filter '{Filter}' on {Entity} is ignored during Ferret hydration (QueryFilterMode.Ignore) " +
-                        "and no Ferret base filter of that name replaces it, so Ferret's SQL will not apply it.",
-                        f.Key ?? "(anonymous)", et.ClrType.Name);
+                foreach (var et in _context.Model.GetEntityTypes())
+                {
+                    if (et.HasSharedClrType || et.ClrType.GetCustomAttribute<SearchableEntityAttribute>() is null) continue;
+                    var names = _baseFilters.Resolve(et.ClrType).Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+                    foreach (var f in et.GetDeclaredQueryFilters().Where(f => f.IsAnonymous || !names.Contains(f.Key!)))
+                        _logger.LogWarning(
+                            "EF query filter '{Filter}' on {Entity} is ignored during Ferret hydration (QueryFilterMode.Ignore) " +
+                            "and no Ferret base filter of that name replaces it, so Ferret's SQL will not apply it.",
+                            f.Key ?? "(anonymous)", et.ClrType.Name);
+                }
+            }
+            catch
+            {
+                Volatile.Write(ref _hydration.Warned, 0); // retry the scan on the next query
+                throw;
             }
         }
         return new EntityFrameworkSession(_context, _dialect, _hydration);
