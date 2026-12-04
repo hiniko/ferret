@@ -1,3 +1,4 @@
+using Ferret.Migrations.Annotations;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -35,7 +36,11 @@ public class SnapshotRoundTripTests
         using var ctx = new NestedScaffoldDbContext(
             new DbContextOptionsBuilder<NestedScaffoldDbContext>().UseNpgsql("Host=localhost;Database=ferret_test").Options);
         var design = ScaffoldHarness.DesignServices(ctx);
-        var snapshotModel = ScaffoldHarness.CompileSnapshot(design, ScaffoldHarness.Scaffold(design));
+        var scaffolded = ScaffoldHarness.Scaffold(design);
+        // Guard against passing vacuously: the snapshot must actually carry the group annotations.
+        scaffolded.SnapshotCode.Split(SearchableAnnotationKeys.FullTextGroupsV1).Should().HaveCount(2);
+        scaffolded.SnapshotCode.Split(SearchableAnnotationKeys.VectorGroupsV1).Should().HaveCount(2);
+        var snapshotModel = ScaffoldHarness.CompileSnapshot(design, scaffolded);
         var differ = design.GetRequiredService<IMigrationsModelDiffer>();
         var source = snapshotModel.GetRelationalModel();
         var target = ctx.GetService<IDesignTimeModel>().Model.GetRelationalModel();

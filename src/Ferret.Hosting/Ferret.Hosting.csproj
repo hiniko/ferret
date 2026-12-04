@@ -8,8 +8,6 @@
     <PackageTags>ferret;hosting;background;reindex;fulltext</PackageTags>
   </PropertyGroup>
   <ItemGroup>
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="../Ferret.Abstractions/Ferret.Abstractions.csproj" />
     <ProjectReference Include="../Ferret.Core/Ferret.Core.csproj" />
   </ItemGroup>
