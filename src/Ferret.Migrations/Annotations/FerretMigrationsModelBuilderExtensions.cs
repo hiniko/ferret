@@ -55,8 +55,8 @@ public static class FerretMigrationsModelBuilderExtensions
                 if (efProperty is null) continue;
 
                 // Resolve the EF-mapped table and patch the "TBD" placeholder the backend uses as a
-                // deferred-resolution sentinel: the quoted table after ON becomes schema-qualified
-                // (unchanged when there is no schema), then the remaining occurrences (index name) the bare table.
+                // deferred-resolution sentinel: every occurrence becomes the bare table, then the quoted table after ON
+                // is schema-qualified last (unchanged when there is no schema) so a schema name never gets rewritten.
                 var tableName = efEntity.GetTableName() ?? definition.TableName;
                 var schema = efEntity.GetSchema() ?? model.Schema;
                 var target = schema is null ? Quote(tableName) : $"{Quote(schema)}.{Quote(tableName)}";
@@ -66,8 +66,8 @@ public static class FerretMigrationsModelBuilderExtensions
                     TableName = tableName,
                     Schema = schema,
                     IndexSql = definition.IndexSql
-                        .Replace($"ON {Quote(definition.TableName)}", $"ON {target}", StringComparison.Ordinal)
-                        .Replace(definition.TableName, tableName, StringComparison.Ordinal),
+                        .Replace(definition.TableName, tableName, StringComparison.Ordinal)
+                        .Replace($"ON {Quote(tableName)}", $"ON {target}", StringComparison.Ordinal),
                 };
 
                 efProperty.SetAnnotation(

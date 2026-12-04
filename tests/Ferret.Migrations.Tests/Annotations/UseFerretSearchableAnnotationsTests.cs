@@ -189,6 +189,14 @@ public class UseFerretSearchableAnnotationsTests
     }
 
     [Fact]
+    public void Schema_name_containing_the_placeholder_is_not_rewritten()
+    {
+        // The index SQL starts with the "TBD" placeholder table; a schema containing it must survive.
+        var def = TrigramDefinition<TrafficWidget>(mb => mb.Entity<TrafficWidget>().ToTable("w", "TBD_traffic").HasKey(w => w.Id));
+        def.IndexSql.Should().Contain("ON \"TBD_traffic\".\"w\" USING gist");
+    }
+
+    [Fact]
     public void Trigram_definition_without_schema_serializes_as_before()
     {
         // 0.2.x snapshots hold this JSON verbatim; a null Schema must not add a key to it.

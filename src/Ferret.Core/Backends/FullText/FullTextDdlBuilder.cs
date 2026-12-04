@@ -153,7 +153,7 @@ public static class FullTextDdlBuilder
 
         // ── Trigger ───────────────────────────────────────────────────────────
         var updateOfCols = string.Join(", ", allColumns.Select(c => $"\"{Escape(c)}\""));
-        sb.AppendLine($"CREATE TRIGGER \"{Escape(triggerName)}\"");
+        sb.AppendLine($"CREATE OR REPLACE TRIGGER \"{Escape(triggerName)}\"");
         sb.AppendLine($"AFTER INSERT OR UPDATE OF {updateOfCols}");
         sb.AppendLine($"ON {source}");
         sb.AppendLine("FOR EACH ROW EXECUTE FUNCTION");
@@ -485,7 +485,7 @@ public static class FullTextDdlBuilder
         sb.AppendLine("END;");
         sb.AppendLine("$$;");
 
-        sb.AppendLine($"CREATE TRIGGER \"{Escape(triggerName)}\"");
+        sb.AppendLine($"CREATE OR REPLACE TRIGGER \"{Escape(triggerName)}\"");
         sb.AppendLine("AFTER INSERT OR UPDATE OR DELETE");
         sb.AppendLine($"ON {joined}");
         sb.AppendLine("FOR EACH ROW EXECUTE FUNCTION");
