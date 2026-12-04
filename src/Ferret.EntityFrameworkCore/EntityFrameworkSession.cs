@@ -9,11 +9,11 @@ public sealed class EntityFrameworkSession : IFerretSession
     private readonly DbContext _context;
     private bool _connectionOpened;
 
-    public EntityFrameworkSession(DbContext context, ISqlDialect dialect)
+    public EntityFrameworkSession(DbContext context, ISqlDialect dialect, EfHydrationOptions? hydration = null)
     {
         _context = context;
         Dialect = dialect;
-        Hydrator = new EntityFrameworkHydrator(context);
+        Hydrator = new EntityFrameworkHydrator(context, hydration);
     }
 
     public ISqlDialect Dialect { get; }

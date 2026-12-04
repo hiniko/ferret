@@ -52,14 +52,13 @@ public static class FerretEntityFrameworkExtensions
         // AddFerretEntityFrameworkCore<TContext> also runs.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IEntityKeyOverrideSource, EntityFrameworkKeyOverrideSource<TContext>>());
-        if (configure is not null)
-        {
-            var options = new FerretEntityFrameworkOptions();
-            configure(options);
-            if (options.EfModelNamingEnabled)
-                services.TryAddEnumerable(
-                    ServiceDescriptor.Singleton<IEntityNamingSource, EntityFrameworkNamingSource<TContext>>());
-        }
+        var options = new FerretEntityFrameworkOptions();
+        configure?.Invoke(options);
+        if (options.EfModelNamingEnabled)
+            services.TryAddEnumerable(
+                ServiceDescriptor.Singleton<IEntityNamingSource, EntityFrameworkNamingSource<TContext>>());
+        // The query service requires EfHydrationOptions; the first registration wins.
+        services.TryAddSingleton(options.Hydration);
         return services;
     }
 

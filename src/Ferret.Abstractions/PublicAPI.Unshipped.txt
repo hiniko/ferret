@@ -28,3 +28,5 @@ Ferret.Abstractions.Models.PagedQuery<T, TKey>.DisabledBaseFilters.get -> System
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.DisabledBaseFilters.init -> void
 Ferret.Abstractions.Querying.IFerretBaseFilterProvider.GetBaseFilters(System.Type! entityType) -> System.Collections.Generic.IEnumerable<Ferret.Abstractions.Models.BaseFilter!>!
 Ferret.Abstractions.Querying.IFerretBaseFilterProvider
+Ferret.Abstractions.Hydration.HydrationRequest.IgnoredQueryFilters.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+Ferret.Abstractions.Hydration.HydrationRequest.IgnoredQueryFilters.init -> void
