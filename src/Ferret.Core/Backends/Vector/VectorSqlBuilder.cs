@@ -28,6 +28,12 @@ internal sealed record VectorSqlContext
     /// </summary>
     public string? CandidatePredicateSql { get; init; }
 
+    /// <summary>
+    /// The <see cref="CandidatePredicateSql"/> of an unfiltered source scope: restrict the
+    /// sidecar to rows visible in the base table, nothing more.
+    /// </summary>
+    public const string UnfilteredScope = "TRUE";
+
     /// <summary>Base table, already quoted and schema-qualified by the caller.</summary>
     public string? QuotedBaseTable { get; init; }
 }
@@ -55,7 +61,21 @@ internal sealed class VectorSqlBuilder
 
         var where = $"s.{col} IS NOT NULL";
         var preSql = "";
-        if (ctx.CandidatePredicateSql is { } predicate)
+        if (ctx.CandidatePredicateSql == VectorSqlContext.UnfilteredScope && ctx.CandidateIdsParameterName is null)
+        {
+            // Unfiltered source scope (SourceScoping.Always): a correlated EXISTS, not the CTE
+            // below. That CTE is referenced twice (KNN and total_count), so Postgres
+            // materialises it and hash-joins the whole sidecar, losing the HNSW index; EXISTS
+            // keeps the KNN an index-ordered scan with key lookups on the base table, whose
+            // RLS policies still apply.
+            var keyMatch = string.Join(" AND ", keyColumns.Select(k =>
+            {
+                var q = _dialect.QuoteIdentifier(k);
+                return $"e.{q} = s.{q}";
+            }));
+            where += $" AND EXISTS (SELECT 1 FROM {ctx.QuotedBaseTable!} e WHERE {keyMatch})";
+        }
+        else if (ctx.CandidatePredicateSql is { } predicate)
         {
             // Filterable columns live on the base table, not the sidecar: join the sidecar to
             // a candidates_ids CTE selecting from the base table with the predicate, instead of

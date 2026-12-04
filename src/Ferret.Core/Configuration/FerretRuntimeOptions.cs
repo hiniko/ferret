@@ -8,4 +8,7 @@ public sealed class FerretRuntimeOptions
 
     /// <summary>Schema holding Ferret's own objects (reindex jobs, vector registry). Defaults to <c>public</c>.</summary>
     public string FerretSchema { get; init; } = "public";
+
+    /// <summary>When full-text and vector search join the source table. Defaults to <see cref="SourceScoping.Always"/>.</summary>
+    public SourceScoping SourceScoping { get; init; } = SourceScoping.Always;
 }

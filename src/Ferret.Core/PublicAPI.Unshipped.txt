@@ -32,3 +32,9 @@ static Ferret.Core.Engine.EntityNaming.operator !=(Ferret.Core.Engine.EntityNami
 static Ferret.Core.Engine.EntityNaming.operator ==(Ferret.Core.Engine.EntityNaming? left, Ferret.Core.Engine.EntityNaming? right) -> bool
 Ferret.Core.Engine.EntityNaming.ForeignKeyColumnByNavigation.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
 Ferret.Core.Engine.EntityNaming.ForeignKeyColumnByNavigation.init -> void
+Ferret.Core.Configuration.FerretOptions.UseSourceScoping(Ferret.Core.Configuration.SourceScoping mode) -> Ferret.Core.Configuration.FerretOptions!
+Ferret.Core.Configuration.FerretRuntimeOptions.SourceScoping.get -> Ferret.Core.Configuration.SourceScoping
+Ferret.Core.Configuration.FerretRuntimeOptions.SourceScoping.init -> void
+Ferret.Core.Configuration.SourceScoping
+Ferret.Core.Configuration.SourceScoping.Always = 0 -> Ferret.Core.Configuration.SourceScoping
+Ferret.Core.Configuration.SourceScoping.WhenFiltered = 1 -> Ferret.Core.Configuration.SourceScoping
