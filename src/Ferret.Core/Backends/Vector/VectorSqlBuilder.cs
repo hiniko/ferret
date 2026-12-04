@@ -28,12 +28,6 @@ internal sealed record VectorSqlContext
     /// </summary>
     public string? CandidatePredicateSql { get; init; }
 
-    /// <summary>
-    /// The <see cref="CandidatePredicateSql"/> of an unfiltered source scope: restrict the
-    /// sidecar to rows visible in the base table, nothing more.
-    /// </summary>
-    public const string UnfilteredScope = "TRUE";
-
     /// <summary>Base table, already quoted and schema-qualified by the caller.</summary>
     public string? QuotedBaseTable { get; init; }
 }
@@ -61,7 +55,7 @@ internal sealed class VectorSqlBuilder
 
         var where = $"s.{col} IS NOT NULL";
         var preSql = "";
-        if (ctx.CandidatePredicateSql == VectorSqlContext.UnfilteredScope && ctx.CandidateIdsParameterName is null)
+        if (ctx.CandidatePredicateSql == PagedSqlBuilder.UnfilteredScope && ctx.CandidateIdsParameterName is null)
         {
             // Unfiltered source scope (SourceScoping.Always): a correlated EXISTS, not the CTE
             // below. That CTE is referenced twice (KNN and total_count), so Postgres
@@ -169,6 +163,18 @@ internal sealed class VectorSqlBuilder
         var where = $"s.{col} IS NOT NULL";
         if (req.ConfidenceThreshold is { } threshold)
             where += $" AND {distanceExpr} <= {threshold.ToString(CultureInfo.InvariantCulture)}";
+        if (req.ScopePredicateSql is { } scope)
+        {
+            // Source scope as a correlated EXISTS inside the KNN WHERE, the shape BuildRanking
+            // uses for its unfiltered scope: keeps the KNN an HNSW index-ordered scan with key
+            // lookups on the source table, whose RLS policies apply.
+            var keyMatch = string.Join(" AND ", req.KeyColumns.Select(k =>
+            {
+                var q = _dialect.QuoteIdentifier(k);
+                return $"e.{q} = s.{q}";
+            }));
+            where += $" AND EXISTS (SELECT 1 FROM {req.QuotedSourceTable!} e WHERE {keyMatch} AND ({scope}))";
+        }
 
         // Inner ORDER BY <=> LIMIT is required so Postgres uses the HNSW index scan.
         var sql = $"""

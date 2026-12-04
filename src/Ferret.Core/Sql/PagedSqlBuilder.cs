@@ -5,6 +5,12 @@ namespace Ferret.Core.Sql;
 
 internal static class PagedSqlBuilder
 {
+    /// <summary>
+    /// The scope predicate of an unfiltered source scope (<see cref="SourceScoping.Always"/>, no
+    /// filters): restrict side-table candidates to rows visible in the source table, nothing more.
+    /// </summary>
+    public const string UnfilteredScope = "TRUE";
+
     public static SqlFragment CompileFilter(
         FilterClause filter, EntityMetadata meta, int parameterIndex,
         string? tableAlias = null, string parameterPrefix = "p")
