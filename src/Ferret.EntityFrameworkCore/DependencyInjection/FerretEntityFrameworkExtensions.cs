@@ -38,7 +38,9 @@ public static class FerretEntityFrameworkExtensions
     }
 
 
-    public static IServiceCollection AddFerretEntityFrameworkQueryService<TContext>(this IServiceCollection services)
+    public static IServiceCollection AddFerretEntityFrameworkQueryService<TContext>(
+        this IServiceCollection services,
+        Action<FerretEntityFrameworkOptions>? configure = null)
         where TContext : DbContext
     {
         // Replace (not Add) so calling this twice, or after another adapter, leaves
@@ -50,6 +52,14 @@ public static class FerretEntityFrameworkExtensions
         // AddFerretEntityFrameworkCore<TContext> also runs.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IEntityKeyOverrideSource, EntityFrameworkKeyOverrideSource<TContext>>());
+        if (configure is not null)
+        {
+            var options = new FerretEntityFrameworkOptions();
+            configure(options);
+            if (options.EfModelNamingEnabled)
+                services.TryAddEnumerable(
+                    ServiceDescriptor.Singleton<IEntityNamingSource, EntityFrameworkNamingSource<TContext>>());
+        }
         return services;
     }
 
@@ -60,10 +70,12 @@ public static class FerretEntityFrameworkExtensions
     /// not name their key via <c>[SearchableEntity(KeyProperties = ...)]</c>.
     /// Call after <c>AddFerret(...)</c> and <c>AddDbContext&lt;TContext&gt;</c>.
     /// </summary>
-    public static IServiceCollection AddFerretEntityFrameworkCore<TContext>(this IServiceCollection services)
+    public static IServiceCollection AddFerretEntityFrameworkCore<TContext>(
+        this IServiceCollection services,
+        Action<FerretEntityFrameworkOptions>? configure = null)
         where TContext : DbContext
     {
-        services.AddFerretEntityFrameworkQueryService<TContext>();
+        services.AddFerretEntityFrameworkQueryService<TContext>(configure);
         return services;
     }
 }
