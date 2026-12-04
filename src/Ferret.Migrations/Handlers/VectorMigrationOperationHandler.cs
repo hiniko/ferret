@@ -144,7 +144,7 @@ public sealed class VectorMigrationOperationHandler : IMigrationOperationHandler
             var annotation = entityType.FindAnnotation(SearchableAnnotationKeys.VectorGroupsV1);
             if (annotation?.Value is not string json) continue;
             var dto = JsonSerializer.Deserialize<VectorEntityGroupsDto>(json);
-            if (dto is not null) result[entityType.ClrType.FullName ?? entityType.Name] = dto;
+            if (dto is not null) result[entityType.Name] = dto;
         }
         return result;
     }

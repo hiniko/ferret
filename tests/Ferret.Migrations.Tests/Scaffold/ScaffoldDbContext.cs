@@ -1,0 +1,46 @@
+using Microsoft.EntityFrameworkCore;
+
+namespace Ferret.Migrations.Tests.Scaffold;
+
+[SearchableEntity(Table = "scaffold_articles")]
+[SearchGroup("content", FullTextConfig = "english")]
+public sealed class ScaffoldArticle
+{
+    public Guid Id { get; init; }
+
+    [Searchable]
+    public string Sku { get; init; } = "";
+
+    [Searchable(Backend = SearchBackend.FullText, Group = "content")]
+    public string Title { get; init; } = "";
+}
+
+[SearchableEntity(Table = "scaffold_notes")]
+[SearchGroup("content", FullTextConfig = "english")]
+public sealed class ScaffoldNote
+{
+    public Guid Id { get; init; }
+
+    [Searchable(Backend = SearchBackend.FullText, Group = "content")]
+    public string Body { get; init; } = "";
+}
+
+[SearchableEntity(Table = "scaffold_docs")]
+public sealed class ScaffoldDoc
+{
+    public Guid Id { get; init; }
+
+    [Searchable(Backend = SearchBackend.Vector, Group = "emb", EmbeddingDimensions = 8)]
+    public string Body { get; init; } = "";
+}
+
+public sealed class ScaffoldDbContext(DbContextOptions<ScaffoldDbContext> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder mb)
+    {
+        mb.Entity<ScaffoldArticle>().ToTable("scaffold_articles").HasKey(e => e.Id);
+        mb.Entity<ScaffoldNote>().ToTable("scaffold_notes").HasKey(e => e.Id);
+        mb.Entity<ScaffoldDoc>().ToTable("scaffold_docs").HasKey(e => e.Id);
+        mb.UseFerretSearchableAnnotations(typeof(ScaffoldDbContext).Assembly);
+    }
+}

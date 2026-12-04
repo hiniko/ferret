@@ -365,7 +365,7 @@ public sealed class SearchableMigrationOperationHandler : IMigrationOperationHan
             if (annotation?.Value is not string json) continue;
             var dto = JsonSerializer.Deserialize<FullTextEntityGroupsDto>(json);
             if (dto is null) continue;
-            var entityKey = entityType.ClrType.FullName ?? entityType.Name;
+            var entityKey = entityType.Name;
             result[entityKey] = dto;
         }
         return result;
