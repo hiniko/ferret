@@ -38,11 +38,37 @@ public sealed class EfModelNamingTests
         public string Body { get; init; } = "";
     }
 
+    [SearchableEntity(Schema = "public")]
+    private sealed class PublicSchemaDoc
+    {
+        public Guid Id { get; init; }
+    }
+
+    [SearchableEntity]
+    private sealed class Owner
+    {
+        public Guid Id { get; init; }
+        [Searchable(Backend = SearchBackend.FullText, Group = "content")]
+        public string Name { get; init; } = "";
+    }
+
+    [SearchableEntity]
+    [SearchGroup("content", FullTextConfig = "simple")]
+    private sealed class Child
+    {
+        public Guid Id { get; init; }
+        [SearchJoin]
+        public Owner? Owner { get; init; }
+    }
+
     private sealed class Ctx(DbContextOptions<Ctx> options) : DbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder b)
         {
             b.Entity<Campaign>().ToTable("Campaigns", "traffic");
+            b.Entity<PublicSchemaDoc>().ToTable("PublicSchemaDocs");
+            // Shadow FK: no CLR "OwnerId" property, EF names the column.
+            b.Entity<Child>().HasOne(c => c.Owner).WithMany().HasForeignKey("OwnerRef");
             b.Entity<WrongTableCampaign>().ToTable("CampaignsB", "traffic");
             b.Entity<WrongColumnCampaign>().ToTable("Campaigns2", "traffic");
         }
@@ -93,5 +119,21 @@ public sealed class EfModelNamingTests
 
         var column = () => Registry(true, typeof(WrongColumnCampaign));
         column.Should().Throw<InvalidOperationException>().WithMessage("*body_text*Body*");
+    }
+
+    [Fact]
+    public void Explicit_public_schema_agrees_with_EF_default_schema()
+    {
+        var m = Registry(true, typeof(PublicSchemaDoc)).Get<PublicSchemaDoc>();
+
+        m.TableName.Should().Be("PublicSchemaDocs");
+    }
+
+    [Fact]
+    public void Join_hop_takes_shadow_foreign_key_column_from_EF()
+    {
+        var m = Registry(true, typeof(Child), typeof(Owner)).Get<Child>();
+
+        m.FullTextGroups.Single().Properties.Single().Join!.Hops.Single().ForeignKeyColumn.Should().Be("OwnerRef");
     }
 }

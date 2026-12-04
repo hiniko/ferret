@@ -43,7 +43,10 @@ public class EfModelNamingMigrationTests(PostgresFixture fx)
     {
         await using var conn = new NpgsqlConnection(fx.ConnectionString);
         await conn.OpenAsync();
-        await conn.ExecuteAsync("""DROP TABLE IF EXISTS "EfIdDocs_search", "EfIdDocs" CASCADE""");
+        await conn.ExecuteAsync("""
+            DROP TABLE IF EXISTS "EfIdDocs_search", "EfIdDocs" CASCADE;
+            DROP FUNCTION IF EXISTS public."EfIdDocs_search_sync"() CASCADE;
+            """);
 
         var csb = new NpgsqlConnectionStringBuilder(fx.ConnectionString) { PersistSecurityInfo = true };
         var services = new ServiceCollection()
@@ -65,15 +68,16 @@ public class EfModelNamingMigrationTests(PostgresFixture fx)
 
         var sideKey = (await conn.QueryAsync<string>("""
             SELECT column_name FROM information_schema.key_column_usage
-            WHERE table_name = 'EfIdDocs_search' AND constraint_name IN
-              (SELECT constraint_name FROM information_schema.table_constraints WHERE constraint_type = 'PRIMARY KEY')
+            WHERE table_schema = 'public' AND table_name = 'EfIdDocs_search' AND constraint_name IN
+              (SELECT constraint_name FROM information_schema.table_constraints
+               WHERE table_schema = 'public' AND constraint_type = 'PRIMARY KEY')
             """)).ToList();
         sideKey.Should().Equal("Id");
 
         var fkTarget = await conn.ExecuteScalarAsync<string>("""
             SELECT ccu.column_name FROM information_schema.table_constraints tc
             JOIN information_schema.constraint_column_usage ccu USING (constraint_name, constraint_schema)
-            WHERE tc.table_name = 'EfIdDocs_search' AND tc.constraint_type = 'FOREIGN KEY'
+            WHERE tc.table_schema = 'public' AND tc.table_name = 'EfIdDocs_search' AND tc.constraint_type = 'FOREIGN KEY'
             """);
         fkTarget.Should().Be("Id");
 

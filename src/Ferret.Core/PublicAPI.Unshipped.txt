@@ -30,3 +30,5 @@ override Ferret.Core.Engine.EntityNaming.GetHashCode() -> int
 override Ferret.Core.Engine.EntityNaming.ToString() -> string!
 static Ferret.Core.Engine.EntityNaming.operator !=(Ferret.Core.Engine.EntityNaming? left, Ferret.Core.Engine.EntityNaming? right) -> bool
 static Ferret.Core.Engine.EntityNaming.operator ==(Ferret.Core.Engine.EntityNaming? left, Ferret.Core.Engine.EntityNaming? right) -> bool
+Ferret.Core.Engine.EntityNaming.ForeignKeyColumnByNavigation.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
+Ferret.Core.Engine.EntityNaming.ForeignKeyColumnByNavigation.init -> void
