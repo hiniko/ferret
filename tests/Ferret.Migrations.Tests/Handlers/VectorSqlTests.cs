@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Ferret.Migrations.Tests.Handlers;
 
-public class VectorCSharpHandlerTests
+public class VectorSqlTests
 {
     private static string Emit(MigrationOperation op) => string.Concat(FerretSql.Render(op).Select(s => s.Sql));
 

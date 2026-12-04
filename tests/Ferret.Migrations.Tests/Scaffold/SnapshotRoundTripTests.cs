@@ -14,14 +14,34 @@ public class SnapshotRoundTripTests
             .UseNpgsql("Host=localhost;Database=ferret_test").Options);
 
     [Fact]
-    public void First_snapshot_carries_every_ferret_annotation()
+    public void First_snapshot_has_each_annotation_once_per_owner()
     {
         using var ctx = NewContext();
         var code = ScaffoldHarness.Scaffold(ScaffoldHarness.DesignServices(ctx)).SnapshotCode;
-        code.Should().Contain("Ferret:SearchableIndex:v1")
-            .And.Contain("Ferret:FullText:Groups:v1")
-            .And.Contain("Ferret:Vector:Groups:v1")
-            .And.Contain("Ferret:RequiredExtensions:v1");
+        // Owners: SearchableIndex 1 (ScaffoldArticle.Sku); FullText 2 (Article, Note); Vector 1 (Doc); extensions 1 (model-level).
+        Count(code, "Ferret:SearchableIndex:v1").Should().Be(1);
+        Count(code, "Ferret:FullText:Groups:v1").Should().Be(2);
+        Count(code, "Ferret:Vector:Groups:v1").Should().Be(1);
+        Count(code, "Ferret:RequiredExtensions:v1").Should().Be(1);
+    }
+
+    private static int Count(string haystack, string needle) =>
+        haystack.Split(needle).Length - 1;
+
+    // EF entity names for nested CLR types use '.', ClrType.FullName uses '+': the snapshot must still diff empty.
+    [Fact]
+    public void Second_migration_with_nested_entities_is_empty()
+    {
+        using var ctx = new NestedScaffoldDbContext(
+            new DbContextOptionsBuilder<NestedScaffoldDbContext>().UseNpgsql("Host=localhost;Database=ferret_test").Options);
+        var design = ScaffoldHarness.DesignServices(ctx);
+        var snapshotModel = ScaffoldHarness.CompileSnapshot(design, ScaffoldHarness.Scaffold(design));
+        var differ = design.GetRequiredService<IMigrationsModelDiffer>();
+        var source = snapshotModel.GetRelationalModel();
+        var target = ctx.GetService<IDesignTimeModel>().Model.GetRelationalModel();
+
+        differ.GetDifferences(source, target).Should().BeEmpty();
+        differ.HasDifferences(source, target).Should().BeFalse();
     }
 
     [Fact]

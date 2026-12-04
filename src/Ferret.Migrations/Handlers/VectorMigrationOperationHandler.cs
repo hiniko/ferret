@@ -1,12 +1,10 @@
 using System.Text.Json;
-using EntityFrameworkCore.ExtensibleMigrations;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace Ferret.Migrations.Handlers;
 
-[CustomMigrationHandler(Order = 100)]
-public sealed class VectorMigrationOperationHandler : IMigrationOperationHandler
+internal sealed class VectorMigrationOperationHandler
 {
     public IReadOnlyList<MigrationOperation> GetOperations(
         IRelationalModel? source,
@@ -106,29 +104,6 @@ public sealed class VectorMigrationOperationHandler : IMigrationOperationHandler
         }
 
         return ops;
-    }
-
-    public bool HasDifferences(
-        IRelationalModel? source,
-        IRelationalModel? target,
-        bool defaultHasDifferences)
-    {
-        if (defaultHasDifferences) return true;
-        var sourceGroups = ReadGroups(source);
-        var targetGroups = ReadGroups(target);
-        if (sourceGroups.Count != targetGroups.Count) return true;
-        foreach (var (entity, targetDto) in targetGroups)
-        {
-            if (!sourceGroups.TryGetValue(entity, out var sourceDto)) return true;
-            if (sourceDto.Groups.Count != targetDto.Groups.Count) return true;
-            var sourceByName = sourceDto.Groups.ToDictionary(g => g.Name, StringComparer.Ordinal);
-            foreach (var g in targetDto.Groups)
-            {
-                if (!sourceByName.TryGetValue(g.Name, out var prev)) return true;
-                if (JsonSerializer.Serialize(prev) != JsonSerializer.Serialize(g)) return true;
-            }
-        }
-        return false;
     }
 
     private static Dictionary<string, VectorEntityGroupsDto> ReadGroups(IRelationalModel? model)

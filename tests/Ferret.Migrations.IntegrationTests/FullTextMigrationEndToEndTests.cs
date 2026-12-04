@@ -1,14 +1,12 @@
 using Dapper;
 using Ferret.Abstractions;
-using Ferret.Core.Backends.FullText;
 using Ferret.Core.IntegrationTests.Fixtures;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
-using Microsoft.EntityFrameworkCore.Migrations;
-using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Npgsql;
 using Xunit;
 
@@ -118,36 +116,15 @@ public class FullTextMigrationEndToEndTests
             .Options;
         await using var ctx = new FullTextMigDbContext(dbOpts);
 
-        var designServices = new ServiceCollection();
-        designServices.AddEntityFrameworkDesignTimeServices();
-        designServices.AddDbContextDesignTimeServices(ctx);
-        new MigDesignTimeServices().ConfigureDesignTimeServices(designServices);
-        var designProvider = designServices.BuildServiceProvider();
+        var designModel = ctx.GetService<IDesignTimeModel>().Model;
+        var ops = MigrationApply.Differ(ctx)
+            .GetDifferences(source: null, target: designModel.GetRelationalModel())
+            .OfType<SqlOperation>().ToList();
 
-        var differ = designProvider.GetRequiredService<IMigrationsModelDiffer>();
-        var ops = differ.GetDifferences(
-            source: null,
-            target: ctx.GetService<IDesignTimeModel>().Model.GetRelationalModel());
+        ops.Should().ContainSingle(o => o.Sql.Contains("CREATE TABLE IF NOT EXISTS \"ft_products_search\"", StringComparison.Ordinal));
+        ops.Should().NotContain(o => o.Sql.Contains("CREATE TABLE IF NOT EXISTS \"ferret_reindex_jobs\"", StringComparison.Ordinal));
 
-        ops.OfType<EnsureSidecarTableOperation>().Should().HaveCount(1);
-        ops.OfType<CreateFullTextGroupOperation>().Should().HaveCount(1)
-            .And.Subject.Single().Group.Name.Should().Be("content");
-        ops.OfType<EnsureReindexJobsTableOperation>().Should().BeEmpty();
-
-        foreach (var op in ops)
-        {
-            string? sql = op switch
-            {
-                EnsureSidecarTableOperation s => FullTextDdlBuilder.CreateSidecarTable(
-                    s.SidecarTable, s.SidecarSchema, s.SourceTable, s.SourceSchema, s.IdColumn, s.IdColumnType),
-                CreateFullTextGroupOperation c => BuildCreateGroupSql(c),
-                _ => null,
-            };
-            if (sql is null) continue;
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = sql;
-            await cmd.ExecuteNonQueryAsync();
-        }
+        await MigrationApply.ApplyAsync(ctx, ops, designModel);
 
         var id = Guid.NewGuid();
         await conn.ExecuteAsync(
@@ -193,48 +170,19 @@ public class FullTextMigrationEndToEndTests
             .Options;
         await using var ctx = new FtJoinedMigDbContext(dbOpts);
 
-        var designServices = new ServiceCollection();
-        designServices.AddEntityFrameworkDesignTimeServices();
-        designServices.AddDbContextDesignTimeServices(ctx);
-        new MigDesignTimeServices().ConfigureDesignTimeServices(designServices);
-        var designProvider = designServices.BuildServiceProvider();
-
-        var differ = designProvider.GetRequiredService<IMigrationsModelDiffer>();
-        var ops = differ.GetDifferences(
-            source: null,
-            target: ctx.GetService<IDesignTimeModel>().Model.GetRelationalModel()).ToList();
+        var designModel = ctx.GetService<IDesignTimeModel>().Model;
+        var ops = MigrationApply.Differ(ctx)
+            .GetDifferences(source: null, target: designModel.GetRelationalModel())
+            .OfType<SqlOperation>().ToList();
 
         // The group is default-Inline, yet a joined-table trigger is emitted, so the
         // jobs table MUST be ensured and ordered before the trigger that references it.
-        var createGroup = ops.OfType<CreateFullTextGroupOperation>().Should().ContainSingle().Subject;
-        createGroup.ReindexMode.Should().Be(ReindexMode.Inline);
-        ops.OfType<CreateJoinedTableTriggerOperation>().Should().ContainSingle()
-            .Which.JoinedTable.Should().Be("ft_reviews");
-        ops.OfType<EnsureReindexJobsTableOperation>().Should().ContainSingle();
-        ops.FindIndex(o => o is EnsureReindexJobsTableOperation)
-            .Should().BeLessThan(ops.FindIndex(o => o is CreateJoinedTableTriggerOperation));
+        var jobs = ops.FindIndex(o => o.Sql.Contains("CREATE TABLE IF NOT EXISTS \"ferret_reindex_jobs\"", StringComparison.Ordinal));
+        var trigger = ops.FindIndex(o => o.Sql.Contains("ft_jorders__ft_reviews_ct", StringComparison.Ordinal));
+        jobs.Should().BeGreaterThanOrEqualTo(0);
+        trigger.Should().BeGreaterThan(jobs);
 
-        foreach (var op in ops)
-        {
-            string? sql = op switch
-            {
-                EnsureReindexJobsTableOperation => FullTextDdlBuilder.EnsureReindexJobsTable(),
-                EnsureSidecarTableOperation s => FullTextDdlBuilder.CreateSidecarTable(
-                    s.SidecarTable, s.SidecarSchema, s.SourceTable, s.SourceSchema, s.IdColumn, s.IdColumnType),
-                CreateFullTextGroupOperation c => BuildCreateGroupSql(c),
-                CreateJoinedTableTriggerOperation j => FullTextDdlBuilder.CreateChangeTrackingFunctionAndTrigger(
-                    j.JoinedTable, j.JoinedSchema, j.SourceTable, j.SourceSchema,
-                    new[] { j.IdColumn }, j.JoinPath,
-                    FullTextSidecarNaming.ChangeTrackingFunctionName(j.SourceTable, j.JoinedTable, j.JoinedSchema),
-                    FullTextSidecarNaming.ChangeTrackingTriggerName(j.SourceTable, j.JoinedTable, j.JoinedSchema),
-                    j.Entity, j.GroupName),
-                _ => null,
-            };
-            if (sql is null) continue;
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = sql;
-            await cmd.ExecuteNonQueryAsync();
-        }
+        await MigrationApply.ApplyAsync(ctx, ops, designModel);
 
         // Jobs table exists (would not without the fix → the INSERT below would fail).
         (await conn.QuerySingleAsync<bool>(
@@ -254,26 +202,5 @@ public class FullTextMigrationEndToEndTests
         (await conn.QuerySingleAsync<long>(
             "SELECT count(*) FROM ferret_reindex_jobs WHERE group_name = 'content' AND status = 'pending'"))
             .Should().BeGreaterThan(0);
-    }
-
-    private static string BuildCreateGroupSql(CreateFullTextGroupOperation c)
-    {
-        var column = c.Group.Name + c.ColumnSuffix;
-        var sb = new System.Text.StringBuilder();
-        sb.Append(FullTextDdlBuilder.AddGroupColumn(c.SidecarTable, c.SidecarSchema, column));
-        sb.Append(FullTextDdlBuilder.CreateGroupIndex(c.SidecarTable, c.SidecarSchema,
-            FullTextSidecarNaming.IndexName(c.SidecarTable, column), column));
-        sb.Append(FullTextDdlBuilder.CreateSyncFunctionAndTrigger(
-            c.SidecarTable, c.SidecarSchema, c.SourceTable, c.SourceSchema, c.IdColumn,
-            FullTextSidecarNaming.SyncFunctionName(c.SourceTable),
-            FullTextSidecarNaming.SyncTriggerName(c.SourceTable),
-            c.ColumnSuffix, c.AllGroupsAfter));
-        if (c.ReindexMode == ReindexMode.Inline)
-        {
-            sb.Append(FullTextDdlBuilder.Backfill(
-                c.SidecarTable, c.SidecarSchema, c.SourceTable, c.SourceSchema,
-                c.IdColumn, c.ColumnSuffix, c.AllGroupsAfter));
-        }
-        return sb.ToString();
     }
 }

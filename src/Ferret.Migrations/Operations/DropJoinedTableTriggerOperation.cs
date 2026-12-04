@@ -2,7 +2,7 @@ using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace Ferret.Migrations.Operations;
 
-public sealed class DropJoinedTableTriggerOperation : MigrationOperation
+internal sealed class DropJoinedTableTriggerOperation : MigrationOperation
 {
     public required string Entity { get; init; }
     public required string SidecarTable { get; init; }

@@ -38,4 +38,16 @@ public class AddFerretMigrationsTests
 
         services.Should().BeEmpty();
     }
+
+    // AddFerretMigrations only wraps non-keyed differs, so the design-time guard must ignore keyed ones too.
+    [Fact]
+    public void FerretDesignTimeServices_skips_when_only_a_keyed_differ_registered()
+    {
+        var services = new ServiceCollection();
+        services.AddKeyedSingleton<IMigrationsModelDiffer>("k", new NoopDiffer());
+
+        new FerretDesignTimeServices().ConfigureDesignTimeServices(services);
+
+        services.Should().ContainSingle();
+    }
 }

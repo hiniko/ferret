@@ -6,7 +6,7 @@ namespace Ferret.Migrations.Operations;
 /// Ensures the fulltext sidecar table exists for a source entity table.
 /// Idempotent — emits <c>CREATE TABLE IF NOT EXISTS</c>.
 /// </summary>
-public sealed class EnsureSidecarTableOperation : MigrationOperation
+internal sealed class EnsureSidecarTableOperation : MigrationOperation
 {
     public required string SidecarTable { get; init; }
     public string? SidecarSchema { get; init; }

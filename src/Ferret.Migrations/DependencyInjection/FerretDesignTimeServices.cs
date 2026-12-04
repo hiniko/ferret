@@ -17,7 +17,7 @@ public sealed class FerretDesignTimeServices : IDesignTimeServices
         ArgumentNullException.ThrowIfNull(services);
         // EF runs referenced design-time services before the provider's. On the provider-only path
         // (dotnet ef dbcontext scaffold) no differ is registered yet and nothing is diffed: skip, don't throw.
-        if (services.Any(d => d.ServiceType == typeof(IMigrationsModelDiffer)))
+        if (services.Any(d => d.ServiceType == typeof(IMigrationsModelDiffer) && !d.IsKeyedService))
             services.AddFerretMigrations();
     }
 }

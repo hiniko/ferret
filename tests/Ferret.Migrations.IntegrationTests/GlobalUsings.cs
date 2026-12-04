@@ -8,5 +8,3 @@ global using Ferret.Abstractions.Session;
 global using Ferret.Abstractions.Sql;
 global using Ferret.Migrations.Annotations;
 global using Ferret.Migrations.DependencyInjection;
-global using Ferret.Migrations.Handlers;
-global using Ferret.Migrations.Operations;

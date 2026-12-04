@@ -44,3 +44,35 @@ public sealed class ScaffoldDbContext(DbContextOptions<ScaffoldDbContext> option
         mb.UseFerretSearchableAnnotations(typeof(ScaffoldDbContext).Assembly);
     }
 }
+
+public static class NestedScaffold
+{
+    [SearchableEntity(Table = "nested_articles")]
+    [SearchGroup("content", FullTextConfig = "english")]
+    public sealed class Article
+    {
+        public Guid Id { get; init; }
+
+        [Searchable(Backend = SearchBackend.FullText, Group = "content")]
+        public string Title { get; init; } = "";
+    }
+
+    [SearchableEntity(Table = "nested_docs")]
+    public sealed class Doc
+    {
+        public Guid Id { get; init; }
+
+        [Searchable(Backend = SearchBackend.Vector, Group = "emb", EmbeddingDimensions = 8)]
+        public string Body { get; init; } = "";
+    }
+}
+
+public sealed class NestedScaffoldDbContext(DbContextOptions<NestedScaffoldDbContext> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder mb)
+    {
+        mb.Entity<NestedScaffold.Article>().ToTable("nested_articles").HasKey(e => e.Id);
+        mb.Entity<NestedScaffold.Doc>().ToTable("nested_docs").HasKey(e => e.Id);
+        mb.UseFerretSearchableAnnotations(typeof(NestedScaffold.Article).Assembly);
+    }
+}

@@ -69,7 +69,7 @@ internal static class FerretSql
                 keyColumns, op.ColumnSuffix, op.AllGroupsAfter)),
         };
         AddReindex(ops, op.ReindexMode, op.SidecarTable, op.SidecarSchema, op.SourceTable, op.SourceSchema,
-            keyColumns, op.ColumnSuffix, op.AllGroupsAfter, op.SourceTable, op.Group.Name, op.ConcurrentBatchSize);
+            keyColumns, op.ColumnSuffix, op.AllGroupsAfter, op.Group.Name, op.ConcurrentBatchSize);
         return ops;
     }
 
@@ -82,7 +82,7 @@ internal static class FerretSql
                 keyColumns, op.ColumnSuffix, op.AllGroupsAfter)),
         };
         AddReindex(ops, op.ReindexMode, op.SidecarTable, op.SidecarSchema, op.SourceTable, op.SourceSchema,
-            keyColumns, op.ColumnSuffix, op.AllGroupsAfter, op.SourceTable, op.Group.Name, op.ConcurrentBatchSize);
+            keyColumns, op.ColumnSuffix, op.AllGroupsAfter, op.Group.Name, op.ConcurrentBatchSize);
         return ops;
     }
 
@@ -148,7 +148,7 @@ internal static class FerretSql
         List<SqlOperation> ops, ReindexMode mode,
         string sidecarTable, string? sidecarSchema, string sourceTable, string? sourceSchema,
         IReadOnlyList<string> keyColumns, string columnSuffix, IReadOnlyList<FullTextGroup> allGroupsAfter,
-        string entity, string groupName, int batchSize)
+        string groupName, int batchSize)
     {
         switch (mode)
         {
@@ -158,7 +158,7 @@ internal static class FerretSql
                     keyColumns, columnSuffix, allGroupsAfter)));
                 break;
             case ReindexMode.Concurrent:
-                ops.Add(Sql(FullTextDdlBuilder.EnqueueReindexJob(entity, groupName, batchSize)));
+                ops.Add(Sql(FullTextDdlBuilder.EnqueueReindexJob(sourceTable, groupName, batchSize)));
                 break;
         }
     }

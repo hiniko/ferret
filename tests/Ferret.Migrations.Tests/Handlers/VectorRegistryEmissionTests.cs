@@ -1,4 +1,3 @@
-using EntityFrameworkCore.ExtensibleMigrations;
 using FluentAssertions;
 using Xunit;
 
@@ -9,10 +8,7 @@ public class VectorRegistryEmissionTests
     [Fact]
     public void CSharp_handler_emits_registry_table_sql()
     {
-        var handler = new VectorCSharpHandler();
         var op = new EnsureVectorVersionRegistryOperation { Schema = null };
-
-        handler.CanHandle(op).Should().BeTrue();
 
         string.Concat(FerretSql.Render(op).Select(s => s.Sql)).Should().Contain("ferret_vector_versions");
     }
@@ -20,7 +16,6 @@ public class VectorRegistryEmissionTests
     [Fact]
     public void CSharp_handler_versions_the_created_column()
     {
-        var handler = new VectorCSharpHandler();
         var op = new CreateVectorIndexOperation
         {
             Entity = "Doc",

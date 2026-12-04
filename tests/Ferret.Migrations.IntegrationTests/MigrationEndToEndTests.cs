@@ -7,7 +7,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
-using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
 
@@ -42,38 +41,15 @@ public class MigrationEndToEndTests
             .Options;
         await using var ctx = new MigDbContext(dbOpts);
 
-        var designServices = new ServiceCollection();
-        designServices.AddEntityFrameworkDesignTimeServices();
-        designServices.AddDbContextDesignTimeServices(ctx);
-        new MigDesignTimeServices().ConfigureDesignTimeServices(designServices);
-        var designProvider = designServices.BuildServiceProvider();
+        var designModel = ctx.GetService<IDesignTimeModel>().Model;
+        var ops = MigrationApply.Differ(ctx).GetDifferences(source: null, target: designModel.GetRelationalModel());
 
-        // 3. Run the wrapped differ — source is empty, target is the model
-        var differ = designProvider.GetRequiredService<IMigrationsModelDiffer>();
-        var ops = differ.GetDifferences(
-            source: null,
-            target: ctx.GetService<IDesignTimeModel>().Model.GetRelationalModel());
+        var sql = ops.OfType<SqlOperation>().ToList();
+        sql.Where(o => o.Sql.Contains("CREATE EXTENSION IF NOT EXISTS \"pg_trgm\"", StringComparison.Ordinal)).Should().HaveCount(1);
+        sql.Where(o => o.Sql.Contains("gist_trgm_ops", StringComparison.Ordinal)).Should().HaveCount(2);
 
-        ops.OfType<EnsurePgTrgmExtensionOperation>().Should().HaveCount(1);
-        ops.OfType<CreateSearchableIndexOperation>().Should().HaveCount(2);
-
-        // 4. Apply the operations directly. CREATE INDEX CONCURRENTLY can't run inside
-        //    a transaction, so we issue each statement on its own command (no NpgsqlBatch
-        //    which wraps in a transaction by default).
-        foreach (var op in ops)
-        {
-            string? sql = op switch
-            {
-                EnsurePgTrgmExtensionOperation ext => $"CREATE EXTENSION IF NOT EXISTS \"{ext.ExtensionName}\";",
-                CreateSearchableIndexOperation create => create.IndexSql,
-                DropSearchableIndexOperation drop => $"DROP INDEX CONCURRENTLY IF EXISTS \"{drop.IndexName}\";",
-                _ => null,
-            };
-            if (sql is null) continue;
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = sql;
-            await cmd.ExecuteNonQueryAsync();
-        }
+        // The source table already exists, so apply only Ferret's SQL (CONCURRENTLY indexes run outside a transaction).
+        await MigrationApply.ApplyAsync(ctx, sql, designModel);
 
         // 5. Verify in Postgres
         var hasExtension = await conn.QuerySingleAsync<int>(

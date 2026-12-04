@@ -7,7 +7,7 @@ namespace Ferret.Migrations.Operations;
 /// default <c>pg_trgm</c>, but the operation is generic so future backends (full-text,
 /// pgvector) can reuse it.
 /// </summary>
-public sealed class EnsurePgTrgmExtensionOperation : MigrationOperation
+internal sealed class EnsurePgTrgmExtensionOperation : MigrationOperation
 {
     public string ExtensionName { get; init; } = "pg_trgm";
 }

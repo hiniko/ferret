@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Ferret.Migrations.Tests.Handlers;
 
-public class FullTextCSharpHandlerTests
+public class FullTextSqlTests
 {
     private static FullTextGroup Group(string name = "default") => new()
     {
@@ -65,21 +65,6 @@ public class FullTextCSharpHandlerTests
         GroupName = "content",
         JoinPath = DirectOneToMany(),
     };
-
-    [Fact]
-    public void CanHandle_returns_true_for_joined_table_trigger_operations()
-    {
-        var handler = new SearchableCSharpHandler();
-        handler.CanHandle(CreateJoinedOp()).Should().BeTrue();
-        handler.CanHandle(new DropJoinedTableTriggerOperation
-        {
-            Entity = "Article",
-            SidecarTable = "articles_search", SidecarSchema = null,
-            SourceTable = "articles", SourceSchema = null,
-            IdColumn = "id",
-            JoinedTable = "comments", JoinedSchema = null,
-        }).Should().BeTrue();
-    }
 
     [Fact]
     public void CreateJoinedTableTrigger_emits_enqueue_trigger_sql()

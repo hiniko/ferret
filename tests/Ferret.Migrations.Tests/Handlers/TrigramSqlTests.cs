@@ -2,21 +2,8 @@ using FluentAssertions;
 
 namespace Ferret.Migrations.Tests.Handlers;
 
-public class SearchableCSharpHandlerTests
+public class TrigramSqlTests
 {
-    [Fact]
-    public void CanHandle_returns_true_only_for_known_operations()
-    {
-        var handler = new SearchableCSharpHandler();
-        handler.CanHandle(new EnsurePgTrgmExtensionOperation()).Should().BeTrue();
-        handler.CanHandle(new CreateSearchableIndexOperation
-        {
-            IndexName = "i", TableName = "t", ColumnName = "c", IndexSql = "x"
-        }).Should().BeTrue();
-        handler.CanHandle(new DropSearchableIndexOperation { IndexName = "i" }).Should().BeTrue();
-        handler.CanHandle(new Microsoft.EntityFrameworkCore.Migrations.Operations.CreateTableOperation()).Should().BeFalse();
-    }
-
     [Fact]
     public void Generate_create_emits_Sql_call_with_suppressTransaction()
     {

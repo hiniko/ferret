@@ -1,4 +1,4 @@
-using EntityFrameworkCore.ExtensibleMigrations;
+using Ferret.Migrations.DependencyInjection;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -8,6 +8,6 @@ public sealed class MigrationsDesignTimeServices : IDesignTimeServices
 {
     public void ConfigureDesignTimeServices(IServiceCollection services)
     {
-        new ExtensibleMigrationsDesignTimeServices().ConfigureDesignTimeServices(services);
+        new FerretDesignTimeServices().ConfigureDesignTimeServices(services);
     }
 }

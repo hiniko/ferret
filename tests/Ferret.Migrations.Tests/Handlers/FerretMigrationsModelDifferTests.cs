@@ -135,6 +135,65 @@ public class FerretMigrationsModelDifferTests
     }
 
     [Fact]
+    public void All_buckets_keep_relative_order_in_one_merge()
+    {
+        var core = new MigrationOperation[]
+        {
+            new DropTableOperation { Name = "old" },
+            new CreateTableOperation { Name = "articles" },
+            new AddColumnOperation { Table = "articles", Name = "x", ClrType = typeof(int) },
+        };
+        var ferret = new MigrationOperation[]
+        {
+            new CreateSearchableIndexOperation
+            {
+                IndexName = "ix_articles_sku_gist_trgm", TableName = "articles", ColumnName = "sku", IndexSql = "-- create-index",
+            },
+            Sidecar(),
+            new OrphanSidecar().Op,
+            new EnsurePgTrgmExtensionOperation { ExtensionName = "pg_trgm" },
+            new DropSidecarTableOperation { SidecarTable = "gone_search", SourceTable = "gone" },
+        };
+
+        var merged = FerretMigrationsModelDiffer.Merge(core, ferret).ToList();
+
+        var order = new[]
+        {
+            IndexOfSql(merged, "gone_search"),                       // drops
+            IndexOfSql(merged, "pg_trgm\""),                         // setup
+            IndexOfSql(merged, "orphans_search"),                    // side table whose source is not created here
+            merged.FindIndex(o => o is DropTableOperation),          // core
+            merged.FindIndex(o => o is CreateTableOperation),
+            IndexOfSql(merged, "articles_search"),                   // side table spliced after its CreateTable
+            merged.FindIndex(o => o is AddColumnOperation),
+            IndexOfSql(merged, "-- create-index"),                   // creates
+        };
+        order.Should().NotContain(-1).And.BeInAscendingOrder().And.OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public void Sidecar_in_other_schema_than_created_table_goes_to_orphan_bucket()
+    {
+        var core = new MigrationOperation[]
+        {
+            new CreateTableOperation { Name = "articles" },
+            new AddColumnOperation { Table = "articles", Name = "x", ClrType = typeof(int) },
+        };
+
+        var merged = FerretMigrationsModelDiffer.Merge(core, [Sidecar("traffic")]).ToList();
+
+        IndexOfSql(merged, "articles_search").Should().Be(0);
+    }
+
+    private sealed class OrphanSidecar
+    {
+        public EnsureSidecarTableOperation Op { get; } = new()
+        {
+            SidecarTable = "orphans_search", SourceTable = "orphans", IdColumn = "id", IdColumnType = "uuid",
+        };
+    }
+
+    [Fact]
     public void Other_wrapper_registered_before_ferret_still_runs() =>
         AssertBothWrappersRun(s =>
         {
