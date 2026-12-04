@@ -10,6 +10,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 ### Added
 
 - `UseFerretSchema(schema)` (`FerretRuntimeOptions.FerretSchema`, default `public`): the schema holding Ferret's own tables. A non-`public` schema is created by the Ferret DDL. CLI: `--ferret-schema` on `reindex` and `reindex-status`.
+- Migrations read `FerretSchema` from the `AddFerret(...)` configuration: `UseFerretSearchableAnnotations(this, assembly)` (or the `IServiceProvider` overload) writes the model annotation `SearchableAnnotationKeys.FerretSchemaV1` (`Ferret:FerretSchema:v1`) when it is not `public`, and the generated DDL creates the jobs / vector registry tables there and enqueues into them. `SearchIndexDefinition.Schema` records the indexed table's schema.
 
 ### Changed
 
@@ -22,6 +23,10 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 - Full-text, vector, hybrid and multi-search queries, and full-text reindex, now read side tables in `SidecarSchema ?? entity schema` and the source table by its schema-qualified name. Entities outside `public` previously returned empty results or failed.
 - Trigram joined-table hops are schema-qualified when the joined entity has a schema.
+- Migrations: trigram indexes, sync and change-tracking functions are created in the entity / side-table schema; migration side-table placement and diff keys agree when a model default schema is set. Trigram index diffs are keyed by `schema.index`, so the same table in two schemas no longer collides. Reindex jobs enqueued by migrations and by change-tracking triggers carry the `schema.table` identity the runtime resolves.
+- **Breaking:** entities with a schema (explicit `ToTable(name, schema)` or a model `HasDefaultSchema` set before `UseFerretSearchableAnnotations`) get a drop/create of their trigram index on the next `migrations add`, because the index SQL is now qualified (`ON "schema"."table"`). Review the generated migration; the drop is unqualified as before and the create is `IF NOT EXISTS`. Default-schema entities are unchanged.
+- **Upgrade note:** on a pre-0.3.0 database whose sync or change-tracking functions live in `public` (they were created unqualified) while the side table is in another schema, those functions are orphaned: migrations now create and drop them in the side-table schema, so a later drop leaves the `public` copy behind. Drop the old ones once no trigger uses them (without `CASCADE`, `DROP FUNCTION` refuses while one does): `DROP FUNCTION IF EXISTS public."<table>_search_sync"();`, `DROP FUNCTION IF EXISTS public."<owner>__<joined>_ct"();` (find them with `\df public.*_sync` / `\df public.*_ct`).
+- **Upgrade note:** changing `FerretSchema` emits no Ferret operation for already-migrated tables: `ferret_reindex_jobs` / `ferret_vector_versions` are not recreated in the new schema. Move them manually (`ALTER TABLE public.ferret_reindex_jobs SET SCHEMA <new>`) and recreate existing change-tracking functions, whose bodies name the old table; the runtime fails loudly on a missing table otherwise.
 
 ## [0.2.0] - Unreleased
 

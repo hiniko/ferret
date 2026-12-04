@@ -6,7 +6,7 @@ namespace Ferret.Migrations.Tests.Handlers;
 
 public class VectorSqlTests
 {
-    private static string Emit(MigrationOperation op) => string.Concat(FerretSql.Render(op).Select(s => s.Sql));
+    private static string Emit(MigrationOperation op) => string.Concat(FerretSql.Render(op, "public").Select(s => s.Sql));
 
     [Fact]
     public void Ensure_extension_emits_create_extension()

@@ -8,9 +8,9 @@ public class VectorRegistryEmissionTests
     [Fact]
     public void CSharp_handler_emits_registry_table_sql()
     {
-        var op = new EnsureVectorVersionRegistryOperation { Schema = null };
+        var op = new EnsureVectorVersionRegistryOperation();
 
-        string.Concat(FerretSql.Render(op).Select(s => s.Sql)).Should().Contain("ferret_vector_versions");
+        string.Concat(FerretSql.Render(op, "public").Select(s => s.Sql)).Should().Contain("ferret_vector_versions");
     }
 
     [Fact]
@@ -42,6 +42,6 @@ public class VectorRegistryEmissionTests
             ConcurrentBatchSize = 1000,
         };
 
-        string.Concat(FerretSql.Render(op).Select(s => s.Sql)).Should().Contain("title_embedding_v1");
+        string.Concat(FerretSql.Render(op, "public").Select(s => s.Sql)).Should().Contain("title_embedding_v1");
     }
 }
