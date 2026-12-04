@@ -1,5 +1,4 @@
 using System.Reflection;
-using EntityFrameworkCore.ExtensibleMigrations;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.EntityFrameworkCore;
@@ -31,7 +30,7 @@ internal static class ScaffoldHarness
     }
 
     private static void WireFerret(IServiceCollection s) =>
-        new ExtensibleMigrationsDesignTimeServices().ConfigureDesignTimeServices(s);
+        new FerretDesignTimeServices().ConfigureDesignTimeServices(s);
 
     public static ScaffoldedMigration Scaffold(IServiceProvider design) =>
         design.GetRequiredService<IMigrationsScaffolder>()

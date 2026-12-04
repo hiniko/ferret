@@ -1,1 +1,4 @@
 #nullable enable
+Ferret.Migrations.DependencyInjection.FerretDesignTimeServices
+Ferret.Migrations.DependencyInjection.FerretDesignTimeServices.ConfigureDesignTimeServices(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> void
+Ferret.Migrations.DependencyInjection.FerretDesignTimeServices.FerretDesignTimeServices() -> void

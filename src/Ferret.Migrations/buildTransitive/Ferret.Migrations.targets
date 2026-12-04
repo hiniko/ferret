@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    Registers FerretDesignTimeServices with `dotnet ef`, so migrations carry Ferret's DDL with no
+    consumer code. EF reads [DesignTimeServicesReference] from the startup and DbContext assemblies.
+    Opt out with <FerretAutoDesignTimeServices>false</FerretAutoDesignTimeServices> and call
+    services.AddFerretMigrations() from your own IDesignTimeServices instead.
+  -->
+  <ItemGroup Condition="'$(FerretAutoDesignTimeServices)' != 'false'">
+    <AssemblyAttribute Include="Microsoft.EntityFrameworkCore.Design.DesignTimeServicesReferenceAttribute">
+      <_Parameter1>Ferret.Migrations.DependencyInjection.FerretDesignTimeServices, Ferret.Migrations</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>
