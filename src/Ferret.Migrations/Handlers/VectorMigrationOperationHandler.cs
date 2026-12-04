@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
@@ -115,7 +116,8 @@ internal sealed class VectorMigrationOperationHandler
             var annotation = entityType.FindAnnotation(SearchableAnnotationKeys.VectorGroupsV1);
             if (annotation?.Value is not string json) continue;
             var dto = JsonSerializer.Deserialize<VectorEntityGroupsDto>(json);
-            if (dto is not null) result[entityType.Name] = dto;
+            // Keyed by source table, like EF matches tables: renaming or moving the CLR class keeps the side table.
+            if (dto is not null) result[$"{dto.SourceSchema ?? model.Model.GetDefaultSchema()}.{dto.SourceTable}"] = dto;
         }
         return result;
     }

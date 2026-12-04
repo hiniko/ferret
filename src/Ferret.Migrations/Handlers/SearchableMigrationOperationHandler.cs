@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Ferret.Abstractions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
@@ -318,8 +319,8 @@ internal sealed class SearchableMigrationOperationHandler
             if (annotation?.Value is not string json) continue;
             var dto = JsonSerializer.Deserialize<FullTextEntityGroupsDto>(json);
             if (dto is null) continue;
-            var entityKey = entityType.Name;
-            result[entityKey] = dto;
+            // Keyed by source table, like EF matches tables: renaming or moving the CLR class keeps the side table.
+            result[$"{dto.SourceSchema ?? model.Model.GetDefaultSchema()}.{dto.SourceTable}"] = dto;
         }
         return result;
     }

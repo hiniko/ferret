@@ -76,3 +76,36 @@ public sealed class NestedScaffoldDbContext(DbContextOptions<NestedScaffoldDbCon
         mb.UseFerretSearchableAnnotations(typeof(NestedScaffold.Article).Assembly);
     }
 }
+
+// NestedScaffold's entities renamed and moved to another declaring type, mapped to the same tables.
+public static class RenamedScaffold
+{
+    [SearchableEntity(Table = "nested_articles")]
+    [SearchGroup("content", FullTextConfig = "english")]
+    public sealed class Story
+    {
+        public Guid Id { get; init; }
+
+        [Searchable(Backend = SearchBackend.FullText, Group = "content")]
+        public string Title { get; init; } = "";
+    }
+
+    [SearchableEntity(Table = "nested_docs")]
+    public sealed class Passage
+    {
+        public Guid Id { get; init; }
+
+        [Searchable(Backend = SearchBackend.Vector, Group = "emb", EmbeddingDimensions = 8)]
+        public string Body { get; init; } = "";
+    }
+}
+
+public sealed class RenamedScaffoldDbContext(DbContextOptions<RenamedScaffoldDbContext> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder mb)
+    {
+        mb.Entity<RenamedScaffold.Story>().ToTable("nested_articles").HasKey(e => e.Id);
+        mb.Entity<RenamedScaffold.Passage>().ToTable("nested_docs").HasKey(e => e.Id);
+        mb.UseFerretSearchableAnnotations(typeof(RenamedScaffold.Story).Assembly);
+    }
+}

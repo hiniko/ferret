@@ -49,6 +49,28 @@ public class SnapshotRoundTripTests
         differ.HasDifferences(source, target).Should().BeFalse();
     }
 
+    // Renaming or moving a searchable class keeps its table, so the side table must survive:
+    // a drop + recreate would lose embeddings and force a full-text rebuild.
+    [Fact]
+    public void Renaming_entity_classes_on_the_same_tables_is_empty()
+    {
+        using var before = new NestedScaffoldDbContext(
+            new DbContextOptionsBuilder<NestedScaffoldDbContext>().UseNpgsql("Host=localhost;Database=ferret_test").Options);
+        var beforeDesign = ScaffoldHarness.DesignServices(before);
+        var snapshotModel = ScaffoldHarness.CompileSnapshot(beforeDesign, ScaffoldHarness.Scaffold(beforeDesign));
+
+        using var after = new RenamedScaffoldDbContext(
+            new DbContextOptionsBuilder<RenamedScaffoldDbContext>().UseNpgsql("Host=localhost;Database=ferret_test").Options);
+        var design = ScaffoldHarness.DesignServices(after);
+        var differ = design.GetRequiredService<IMigrationsModelDiffer>();
+        var source = snapshotModel.GetRelationalModel();
+        var target = after.GetService<IDesignTimeModel>().Model.GetRelationalModel();
+        target.Model.GetEntityTypes().Select(e => e.Name)
+            .Should().NotIntersectWith(source.Model.GetEntityTypes().Select(e => e.Name));
+
+        differ.GetDifferences(source, target).Should().BeEmpty();
+    }
+
     [Fact]
     public void Second_migration_with_no_model_change_is_empty()
     {
