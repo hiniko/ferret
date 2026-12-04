@@ -36,9 +36,9 @@ public class VectorDdlBuilderTests
     [Fact]
     public void CreateVersionRegistry_emits_idempotent_table_with_expected_columns()
     {
-        var sql = VectorDdlBuilder.CreateVersionRegistry(schema: null);
+        var sql = VectorDdlBuilder.CreateVersionRegistry(schema: "public");
 
-        sql.Should().Contain("CREATE TABLE IF NOT EXISTS \"ferret_vector_versions\"");
+        sql.Should().Contain("CREATE TABLE IF NOT EXISTS \"public\".\"ferret_vector_versions\"");
         sql.Should().Contain("\"version_id\" bigserial PRIMARY KEY");
         sql.Should().Contain("\"entity\" text NOT NULL");
         sql.Should().Contain("\"group_name\" text NOT NULL");
@@ -50,5 +50,15 @@ public class VectorDdlBuilderTests
         sql.Should().Contain("CONSTRAINT \"uq_ferret_vector_versions\" UNIQUE (\"entity\", \"group_name\", \"version_id\")");
         sql.Should().Contain("CREATE UNIQUE INDEX IF NOT EXISTS \"uq_ferret_vector_versions_active\"");
         sql.Should().Contain("WHERE \"status\" = 'active'");
+    }
+
+    [Fact]
+    public void CreateVersionRegistry_is_qualified()
+    {
+        var pub = VectorDdlBuilder.CreateVersionRegistry("public");
+        pub.Should().Contain("\"public\".\"ferret_vector_versions\"");
+        pub.Should().NotContain("CREATE SCHEMA");
+        VectorDdlBuilder.CreateVersionRegistry("ferret_meta")
+            .Should().StartWith("CREATE SCHEMA IF NOT EXISTS \"ferret_meta\";");
     }
 }

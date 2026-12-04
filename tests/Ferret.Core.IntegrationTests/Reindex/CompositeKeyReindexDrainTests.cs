@@ -88,12 +88,12 @@ public class CompositeKeyReindexDrainTests
             """);
 
         await Exec(conn,
-            FullTextDdlBuilder.EnsureReindexJobsTable() +
+            FullTextDdlBuilder.EnsureReindexJobsTable("public") +
             "TRUNCATE TABLE \"ferret_reindex_jobs\" RESTART IDENTITY;" +
             "INSERT INTO \"ferret_reindex_jobs\" (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
             "VALUES ('ck_reindex_docs', 'content', 'pending', 40);");
 
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor("public");
         await using var drainConn = new NpgsqlConnection(_fx.ConnectionString);
         await drainConn.OpenAsync();
         var processed = await processor.DrainAsync(

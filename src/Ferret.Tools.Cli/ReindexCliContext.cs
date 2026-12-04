@@ -20,13 +20,16 @@ internal sealed class ReindexCliContext
         _provider = new Lazy<ServiceProvider>(BuildProvider);
     }
 
+    /// <summary>Schema of Ferret's own tables. Set before the first <see cref="Provider"/> use.</summary>
+    public string FerretSchema { get; set; } = "public";
+
     private ServiceProvider Provider => _provider.Value;
 
     public EntityRegistry Registry => Provider.GetRequiredService<EntityRegistry>();
     public IReindexRunner Runner => Provider.GetRequiredService<IReindexRunner>();
     public ISqlDialect Dialect => Provider.GetRequiredService<ISqlDialect>();
 
-    public bool TryResolveTable(string entity, out string tableName)
+    public bool TryResolveEntity(string entity, out string jobEntity)
     {
         var type = _entityAssemblies
             .SelectMany(SafeGetTypes)
@@ -38,11 +41,12 @@ internal sealed class ReindexCliContext
 
         if (type is null)
         {
-            tableName = "";
+            jobEntity = "";
             return false;
         }
 
-        tableName = Registry.Get(type).TableName;
+        var model = Registry.Get(type);
+        jobEntity = ReindexJobIdentity.For(model.Schema, model.TableName);
         return true;
     }
 
@@ -54,6 +58,7 @@ internal sealed class ReindexCliContext
         {
             foreach (var asm in _entityAssemblies)
                 opts.ScanAssembly(asm);
+            opts.UseFerretSchema(FerretSchema);
             opts.UseFullTextSearch();
         });
         return services.BuildServiceProvider();

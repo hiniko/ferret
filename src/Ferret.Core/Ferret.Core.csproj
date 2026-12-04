@@ -28,6 +28,7 @@
     <InternalsVisibleTo Include="Ferret.Core.Tests" />
     <InternalsVisibleTo Include="Ferret.Core.IntegrationTests" />
     <InternalsVisibleTo Include="Ferret.Migrations" />
+    <InternalsVisibleTo Include="ferret" />
     <InternalsVisibleTo Include="Ferret.Migrations.Tests" />
     <InternalsVisibleTo Include="Ferret.EntityFrameworkCore.Tests" />
     <InternalsVisibleTo Include="Ferret.Hydration.Dapper.Tests" />

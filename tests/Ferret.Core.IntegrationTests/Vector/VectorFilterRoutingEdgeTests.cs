@@ -320,7 +320,7 @@ public class VectorFilterRoutingEdgeTests
             DROP TABLE IF EXISTS "{sidecar}" CASCADE;
             DROP TABLE IF EXISTS vdocs_routing_edge CASCADE;
             CREATE TABLE vdocs_routing_edge (id int PRIMARY KEY, body text NOT NULL, region text NOT NULL);
-            {VectorDdlBuilder.CreateVersionRegistry(null)}
+            {VectorDdlBuilder.CreateVersionRegistry("public")}
             {VectorDdlBuilder.CreateSidecarTable(sidecar, null, "vdocs_routing_edge", null, "id", "int")}
             {VectorDdlBuilder.AddGroupColumn(sidecar, null, col, provider.Dimensions)}
             """);

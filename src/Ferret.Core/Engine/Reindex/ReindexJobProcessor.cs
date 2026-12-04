@@ -13,8 +13,10 @@ namespace Ferret.Core.Engine.Reindex;
 
 internal readonly record struct ReindexJob(long Id, string Entity, string Group, int BatchSize, string? LastId, bool Targeted = false);
 
-internal sealed class ReindexJobProcessor
+internal sealed class ReindexJobProcessor(string ferretSchema)
 {
+    private readonly string _jobsTable = FullTextDdlBuilder.ReindexJobsTableName(ferretSchema);
+
     public async Task<int> DrainAsync(
         NpgsqlConnection connection,
         TimeSpan staleAfter,
@@ -89,13 +91,13 @@ internal sealed class ReindexJobProcessor
         return processed;
     }
 
-    private static async Task<IReadOnlyList<ReindexJob>> SelectCandidatesAsync(
+    private async Task<IReadOnlyList<ReindexJob>> SelectCandidatesAsync(
         NpgsqlConnection conn, TimeSpan staleAfter, CancellationToken ct)
     {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = $"""
             SELECT "id", "entity", "group_name", "batch_size", "last_id"
-            FROM "{FullTextDdlBuilder.ReindexJobsTable}"
+            FROM {_jobsTable}
             WHERE "status" IN ('pending', 'failed')
                OR ("status" = 'running' AND "started_at" < now() - @stale)
             ORDER BY "enqueued_at";
@@ -134,7 +136,7 @@ internal sealed class ReindexJobProcessor
         await cmd.ExecuteScalarAsync(ct);
     }
 
-    private static async Task<ReindexJob?> ClaimAsync(
+    private async Task<ReindexJob?> ClaimAsync(
         NpgsqlConnection conn, string entity, string group, CancellationToken ct)
     {
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -150,7 +152,7 @@ internal sealed class ReindexJobProcessor
             pick.Transaction = tx;
             pick.CommandText = $"""
                 SELECT "id", "status", "last_id"
-                FROM "{FullTextDdlBuilder.ReindexJobsTable}"
+                FROM {_jobsTable}
                 WHERE "entity" = @entity AND "group_name" = @group
                   AND ("status" = 'pending' OR "status" = 'running' OR "status" = 'failed')
                 ORDER BY "id"
@@ -176,11 +178,11 @@ internal sealed class ReindexJobProcessor
             // full backfills, share the same NULL cursor). Distinct targeted owners
             // must each survive as their own claimable unit.
             collapse.CommandText = $"""
-                DELETE FROM "{FullTextDdlBuilder.ReindexJobsTable}"
+                DELETE FROM {_jobsTable}
                 WHERE "entity" = @entity AND "group_name" = @group
                   AND "id" <> @id
                   AND "last_id" IS NOT DISTINCT FROM
-                      (SELECT "last_id" FROM "{FullTextDdlBuilder.ReindexJobsTable}" WHERE "id" = @id)
+                      (SELECT "last_id" FROM {_jobsTable} WHERE "id" = @id)
                   AND ("status" = 'pending' OR "status" = 'running' OR "status" = 'failed');
                 """;
             collapse.Parameters.AddWithValue("entity", entity);
@@ -194,7 +196,7 @@ internal sealed class ReindexJobProcessor
         {
             mark.Transaction = tx;
             mark.CommandText = $"""
-                UPDATE "{FullTextDdlBuilder.ReindexJobsTable}"
+                UPDATE {_jobsTable}
                 SET "status" = 'running', "started_at" = now(), "error" = NULL
                 WHERE "id" = @id
                 RETURNING "id", "entity", "group_name", "batch_size", "last_id";
@@ -215,12 +217,12 @@ internal sealed class ReindexJobProcessor
         return job;
     }
 
-    private static async Task UpdateLastIdAsync(
+    private async Task UpdateLastIdAsync(
         NpgsqlConnection conn, long jobId, object maxId, CancellationToken ct)
     {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = $"""
-            UPDATE "{FullTextDdlBuilder.ReindexJobsTable}"
+            UPDATE {_jobsTable}
             SET "last_id" = @last_id WHERE "id" = @id;
             """;
         cmd.Parameters.AddWithValue("last_id", Convert.ToString(maxId)!);
@@ -228,12 +230,12 @@ internal sealed class ReindexJobProcessor
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task MarkDoneAsync(
+    private async Task MarkDoneAsync(
         NpgsqlConnection conn, long jobId, object? lastId, CancellationToken ct)
     {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = $"""
-            UPDATE "{FullTextDdlBuilder.ReindexJobsTable}"
+            UPDATE {_jobsTable}
             SET "status" = 'done', "finished_at" = now(), "last_id" = @last_id
             WHERE "id" = @id;
             """;
@@ -242,7 +244,7 @@ internal sealed class ReindexJobProcessor
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task MarkFailedAsync(
+    private async Task MarkFailedAsync(
         NpgsqlConnection conn, long jobId, Exception ex, CancellationToken ct)
     {
         var message = ex.Message;
@@ -256,7 +258,7 @@ internal sealed class ReindexJobProcessor
 
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = $"""
-            UPDATE "{FullTextDdlBuilder.ReindexJobsTable}"
+            UPDATE {_jobsTable}
             SET "status" = 'failed', "finished_at" = now(), "error" = @error
             WHERE "id" = @id;
             """;

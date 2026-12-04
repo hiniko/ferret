@@ -159,7 +159,7 @@ public class HybridCursorEndToEndTests
                 AFTER INSERT OR UPDATE OF title ON hdocs
                 FOR EACH ROW EXECUTE FUNCTION hdocs_search_sync();
 
-            {VectorDdlBuilder.CreateVersionRegistry(null)}
+            {VectorDdlBuilder.CreateVersionRegistry("public")}
             {VectorDdlBuilder.CreateSidecarTable(sidecar, null, "hdocs", null, "id", "uuid")}
             {VectorDdlBuilder.AddGroupColumn(sidecar, null, col, provider.Dimensions)}
             {VectorDdlBuilder.CreateGroupIndex(sidecar, null, idx, col, m: 16, efConstruction: 64)}

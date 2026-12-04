@@ -63,7 +63,7 @@ public class FullTextDdlBuilderTests
     [Fact]
     public void DropGroupColumn_and_DropGroupIndex_emit_safe_drops()
     {
-        FullTextDdlBuilder.DropGroupIndex(indexName: "ix_products_search_content_tsv_gin")
+        FullTextDdlBuilder.DropGroupIndex(sidecarSchema: null, indexName: "ix_products_search_content_tsv_gin")
             .Should().Be("DROP INDEX IF EXISTS \"ix_products_search_content_tsv_gin\";\n");
         FullTextDdlBuilder.DropGroupColumn(
                 sidecarTable: "products_search", sidecarSchema: null, groupColumn: "content_tsv")
@@ -124,6 +124,7 @@ public class FullTextDdlBuilderTests
         var sql = FullTextDdlBuilder.DropSyncFunctionAndTrigger(
             sourceTable: "products",
             sourceSchema: null,
+            functionSchema: null,
             functionName: "ferret_sync_products",
             triggerName: "ferret_trg_products");
 
@@ -409,8 +410,8 @@ public class FullTextDdlBuilderTests
     [Fact]
     public void EnsureReindexJobsTable_is_idempotent()
     {
-        var sql = FullTextDdlBuilder.EnsureReindexJobsTable();
-        sql.Should().Contain("CREATE TABLE IF NOT EXISTS \"ferret_reindex_jobs\"");
+        var sql = FullTextDdlBuilder.EnsureReindexJobsTable("public");
+        sql.Should().Contain("CREATE TABLE IF NOT EXISTS \"public\".\"ferret_reindex_jobs\"");
         sql.Should().Contain("\"id\" bigserial PRIMARY KEY");
         sql.Should().Contain("\"entity\" text NOT NULL");
         sql.Should().Contain("\"group_name\" text NOT NULL");
@@ -423,9 +424,44 @@ public class FullTextDdlBuilderTests
     [Fact]
     public void EnqueueReindexJob_emits_insert_with_pending_status()
     {
-        var sql = FullTextDdlBuilder.EnqueueReindexJob(entity: "Product", group: "content", batchSize: 5000);
+        var sql = FullTextDdlBuilder.EnqueueReindexJob(ferretSchema: "public", entity: "Product", group: "content", batchSize: 5000);
         sql.Should().Be(
-            "INSERT INTO \"ferret_reindex_jobs\" (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
+            "INSERT INTO \"public\".\"ferret_reindex_jobs\" (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
             "VALUES ('Product', 'content', 'pending', 5000);\n");
+    }
+
+    [Fact]
+    public void EnsureReindexJobsTable_is_qualified()
+    {
+        var pub = FullTextDdlBuilder.EnsureReindexJobsTable("public");
+        pub.Should().Contain("CREATE TABLE IF NOT EXISTS \"public\".\"ferret_reindex_jobs\"");
+        pub.Should().NotContain("CREATE SCHEMA");
+        FullTextDdlBuilder.EnsureReindexJobsTable("ferret_meta")
+            .Should().StartWith("CREATE SCHEMA IF NOT EXISTS \"ferret_meta\";");
+    }
+
+    [Fact]
+    public void Sync_function_lives_in_sidecar_schema()
+    {
+        var groups = new[]
+        {
+            new FullTextGroup
+            {
+                Name = "content", FullTextConfig = "english", Reindex = ReindexMode.Inline,
+                Properties = [ new FullTextGroupProperty { PropertyName = "Name", ColumnName = "name", Weight = FullTextWeightBucket.A } ],
+            },
+        };
+        var sql = FullTextDdlBuilder.CreateSyncFunctionAndTrigger(
+            "campaigns_search", "traffic", "campaigns", "traffic", "id",
+            "campaigns_search_sync", "campaigns_search_trg", "_tsv", groups);
+
+        sql.Should().Contain("CREATE OR REPLACE FUNCTION \"traffic\".\"campaigns_search_sync\"()");
+        sql.Should().Contain("EXECUTE FUNCTION\n\"traffic\".\"campaigns_search_sync\"()");
+    }
+
+    [Fact]
+    public void DropGroupIndex_is_qualified()
+    {
+        FullTextDdlBuilder.DropGroupIndex("traffic", "ix_x").Should().Be("DROP INDEX IF EXISTS \"traffic\".\"ix_x\";\n");
     }
 }

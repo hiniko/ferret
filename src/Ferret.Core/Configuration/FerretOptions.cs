@@ -21,6 +21,7 @@ public sealed class FerretOptions
     internal int MaxLimit { get; private set; } = 100;
     internal int SlowQueryThresholdMs { get; private set; } = 500;
     internal bool LogStatements { get; private set; }
+    internal string FerretSchema { get; private set; } = "public";
 
     public FerretOptions WithPaginationDefaults(int defaultLimit, int maxLimit)
     {
@@ -61,6 +62,18 @@ public sealed class FerretOptions
     public FerretOptions UseNamingStrategy<T>() where T : INamingStrategy, new()
     {
         NamingStrategyType = typeof(T);
+        return this;
+    }
+
+    /// <summary>
+    /// Schema holding Ferret's own objects (<c>ferret_reindex_jobs</c>, <c>ferret_vector_versions</c>).
+    /// Default <c>public</c>. Created by the Ferret DDL when it is not <c>public</c>.
+    /// </summary>
+    public FerretOptions UseFerretSchema(string schema)
+    {
+        if (string.IsNullOrWhiteSpace(schema))
+            throw new ArgumentException("Schema must not be null or blank.", nameof(schema));
+        FerretSchema = schema;
         return this;
     }
 

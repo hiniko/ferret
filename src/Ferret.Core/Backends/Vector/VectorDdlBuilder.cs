@@ -6,9 +6,11 @@ public static class VectorDdlBuilder
 
     public static string EnsureExtension() => "CREATE EXTENSION IF NOT EXISTS \"vector\";\n";
 
-    public static string CreateVersionRegistry(string? schema) =>
-        $"""
-        CREATE TABLE IF NOT EXISTS {Qualify(schema, VersionRegistryTable)} (
+    public static string VersionRegistryTableName(string schema) => Qualify(schema, VersionRegistryTable);
+
+    public static string CreateVersionRegistry(string schema) =>
+        (schema == "public" ? "" : $"CREATE SCHEMA IF NOT EXISTS \"{Escape(schema)}\";\n") + $"""
+        CREATE TABLE IF NOT EXISTS {VersionRegistryTableName(schema)} (
             "version_id" bigserial PRIMARY KEY,
             "entity" text NOT NULL,
             "group_name" text NOT NULL,
@@ -20,7 +22,7 @@ public static class VectorDdlBuilder
             CONSTRAINT "uq_ferret_vector_versions" UNIQUE ("entity", "group_name", "version_id")
         );
         CREATE UNIQUE INDEX IF NOT EXISTS "uq_ferret_vector_versions_active"
-            ON {Qualify(schema, VersionRegistryTable)} ("entity", "group_name") WHERE "status" = 'active';
+            ON {VersionRegistryTableName(schema)} ("entity", "group_name") WHERE "status" = 'active';
         """ + "\n";
 
     public static string CreateSidecarTable(

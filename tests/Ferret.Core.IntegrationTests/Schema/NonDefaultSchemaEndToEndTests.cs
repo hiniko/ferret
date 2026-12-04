@@ -5,6 +5,7 @@ using Ferret.Abstractions;
 using Ferret.Core.Backends.FullText;
 using Ferret.Core.Backends.Vector;
 using Ferret.Core.Embeddings;
+using Ferret.Core.Engine.Reindex;
 using Ferret.Core.IntegrationTests.Fixtures;
 using Ferret.Hydration.Dapper;
 using FluentAssertions;
@@ -161,12 +162,45 @@ public class NonDefaultSchemaEndToEndTests
     private static PagedQuery<T, Guid> Query<T>(string term) where T : class =>
         new() { Mode = PaginationMode.Offset, Search = term, Limit = 10 };
 
-    private (IFerretEngine Engine, DapperSession Session) Engine()
+    [SkippableFact]
+    public async Task Vector_search_falls_back_to_bare_registry_row()
+    {
+        await SeedAsync(registry: RegistryRow.Bare);
+        var (engine, session) = Engine();
+
+        var r = await engine.SearchOffsetAsync<NsDoc, Guid>(session, Query<NsDoc>("alpha doc"));
+
+        r.Items[0].Id.Should().Be(A);
+    }
+
+    [SkippableFact]
+    public async Task Ferret_tables_honour_FerretSchema()
+    {
+        await SeedAsync("ferret_meta", RegistryRow.None);
+        var (engine, session) = Engine("ferret_meta");
+
+        await engine.ReindexAsync<NsDoc>(session, "content");
+
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        (await conn.ExecuteScalarAsync<long>(
+            "SELECT count(*) FROM ferret_meta.ferret_vector_versions WHERE entity = 'traffic.ns_docs'")).Should().Be(1);
+        (await conn.ExecuteScalarAsync<long>(
+            "SELECT count(*) FROM public.ferret_vector_versions WHERE entity IN ('traffic.ns_docs', 'ns_docs')")).Should().Be(0);
+
+        var r = await engine.SearchOffsetAsync<NsDoc, Guid>(session, Query<NsDoc>("alpha doc"));
+        r.Items[0].Id.Should().Be(A);
+    }
+
+    private enum RegistryRow { Qualified, Bare, None }
+
+    private (IFerretEngine Engine, DapperSession Session) Engine(string? ferretSchema = null)
     {
         var sc = new ServiceCollection();
         sc.AddLogging();
         sc.AddFerret(o => o.ScanAssembly(typeof(NsTag).Assembly)
             .WithStatementLogging()
+            .UseFerretSchema(ferretSchema ?? "public")
             .UseTrigramSearch()
             .UseFullTextSearch(ft => ft.DefaultConfig = "simple")
             .UseVectorSearch(v => { v.UseEmbeddingProvider(_ => new FakeEmbeddingProvider(8)); v.EfSearch = 40; })
@@ -183,7 +217,7 @@ public class NonDefaultSchemaEndToEndTests
         return (sp.GetRequiredService<IFerretEngine>(), session);
     }
 
-    private async Task SeedAsync()
+    private async Task SeedAsync(string ferretSchema = "public", RegistryRow registry = RegistryRow.Qualified)
     {
         var provider = new FakeEmbeddingProvider(8);
         var ft = new FullTextOptions { DefaultConfig = "simple" };
@@ -207,17 +241,20 @@ public class NonDefaultSchemaEndToEndTests
 
         await conn.ExecuteAsync($"""
             DROP SCHEMA IF EXISTS traffic CASCADE;
+            DROP SCHEMA IF EXISTS ferret_meta CASCADE;
             CREATE SCHEMA traffic;
             CREATE TABLE traffic.ns_tags (id uuid PRIMARY KEY, name text NOT NULL);
             CREATE TABLE traffic.ns_campaigns (id uuid PRIMARY KEY, name text NOT NULL, body text NOT NULL, status text NOT NULL);
             CREATE TABLE traffic.ns_hybrid (id uuid PRIMARY KEY, name text NOT NULL, body text NOT NULL);
             CREATE TABLE traffic.ns_docs (id uuid PRIMARY KEY, body text NOT NULL);
             {string.Join("\n", ftSql)}
-            {VectorDdlBuilder.CreateVersionRegistry(null)}
+            {VectorDdlBuilder.CreateVersionRegistry("public")}
+            {VectorDdlBuilder.CreateVersionRegistry(ferretSchema)}
+            DELETE FROM public.ferret_vector_versions WHERE entity IN ('ns_docs', 'traffic.ns_docs');
             {VectorDdlBuilder.CreateSidecarTable(vside, "traffic", "ns_docs", "traffic", "id", "uuid")}
             {VectorDdlBuilder.AddGroupColumn(vside, "traffic", vcol, provider.Dimensions)}
             {VectorDdlBuilder.CreateGroupIndex(vside, "traffic", vidx, vcol, m: 16, efConstruction: 64)}
-            {FullTextDdlBuilder.EnsureReindexJobsTable()}
+            {FullTextDdlBuilder.EnsureReindexJobsTable(ferretSchema)}
             CREATE EXTENSION IF NOT EXISTS pg_trgm;
             INSERT INTO traffic.ns_tags VALUES ('{A}', 'alpha'), ('{B}', 'omega');
             INSERT INTO traffic.ns_campaigns VALUES ('{A}', 'x', 'alpha', 'live'), ('{B}', 'y', 'omega', 'paused');
@@ -233,11 +270,20 @@ public class NonDefaultSchemaEndToEndTests
                 $"INSERT INTO traffic.\"{sidecar}\" (id, \"{col}\") SELECT id, to_tsvector('simple', body) FROM traffic.{table}");
         }
 
+        var registryTable = VectorDdlBuilder.VersionRegistryTableName(ferretSchema);
         await conn.ExecuteAsync(
-            "DELETE FROM ferret_vector_versions WHERE entity = 'ns_docs'; " +
-            "INSERT INTO ferret_vector_versions (entity, group_name, model, dimensions, column_name, status) " +
-            "VALUES ('ns_docs', 'content', @model, @dims, @col, 'active')",
-            new { model = provider.ModelId, dims = provider.Dimensions, col = vcol });
+            $"DELETE FROM {registryTable} WHERE entity IN ('ns_docs', 'traffic.ns_docs')");
+        if (registry != RegistryRow.None)
+        {
+            await conn.ExecuteAsync(
+                $"INSERT INTO {registryTable} (entity, group_name, model, dimensions, column_name, status) " +
+                "VALUES (@entity, 'content', @model, @dims, @col, 'active')",
+                new
+                {
+                    entity = registry == RegistryRow.Qualified ? ReindexJobIdentity.For("traffic", "ns_docs") : "ns_docs",
+                    model = provider.ModelId, dims = provider.Dimensions, col = vcol,
+                });
+        }
 
         foreach (var (id, body) in new[] { (A, "alpha doc"), (B, "omega doc") })
         {

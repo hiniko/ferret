@@ -37,14 +37,14 @@ public class ReindexDrainTests
 
         await using (var ddl = conn.CreateCommand())
         {
-            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable() +
+            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable("public") +
                 "TRUNCATE TABLE \"ferret_reindex_jobs\" RESTART IDENTITY;" +
                 "INSERT INTO \"ferret_reindex_jobs\" (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
                 "VALUES ('reindex_docs', 'content', 'pending', 100);";
             await ddl.ExecuteNonQueryAsync();
         }
 
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor("public");
         await using var drainConn = new NpgsqlConnection(_fx.ConnectionString);
         await drainConn.OpenAsync();
         var processed = await processor.DrainAsync(
@@ -95,14 +95,14 @@ public class ReindexDrainTests
         // enqueue fan-out shape. They must collapse to a single claimed unit.
         await using (var ddl = conn.CreateCommand())
         {
-            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable() +
+            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable("public") +
                 "TRUNCATE TABLE \"ferret_reindex_jobs\" RESTART IDENTITY;" +
                 "INSERT INTO \"ferret_reindex_jobs\" (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
                 "SELECT 'reindex_docs', 'content', 'pending', 100 FROM generate_series(1, 5);";
             await ddl.ExecuteNonQueryAsync();
         }
 
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor("public");
         await using var drainConn = new NpgsqlConnection(_fx.ConnectionString);
         await drainConn.OpenAsync();
         var processed = await processor.DrainAsync(

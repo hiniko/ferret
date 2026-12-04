@@ -177,7 +177,7 @@ public class CrossEntitySearchEndToEndTests
             FullTextSidecarNaming.SyncTriggerName(model.TableName),
             ftOptions.ColumnSuffix, model.FullTextGroups));
 
-        await Exec(conn, FullTextDdlBuilder.EnsureReindexJobsTable());
+        await Exec(conn, FullTextDdlBuilder.EnsureReindexJobsTable("public"));
 
         // One change-tracking trigger per distinct joined table.
         foreach (var (group, path) in JoinedTables(model))
@@ -192,7 +192,8 @@ public class CrossEntitySearchEndToEndTests
                 FullTextSidecarNaming.ChangeTrackingFunctionName(model.TableName, joinedTable, joinedSchema),
                 FullTextSidecarNaming.ChangeTrackingTriggerName(model.TableName, joinedTable, joinedSchema),
                 model.TableName,
-                group.Name));
+                group.Name,
+                functionSchema: null, ferretSchema: "public"));
         }
     }
 

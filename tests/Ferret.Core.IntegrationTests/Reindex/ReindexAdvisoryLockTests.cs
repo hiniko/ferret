@@ -55,14 +55,14 @@ public class ReindexAdvisoryLockTests
 
         await using (var ddl = conn.CreateCommand())
         {
-            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable() +
+            ddl.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable("public") +
                 "TRUNCATE TABLE \"ferret_reindex_jobs\" RESTART IDENTITY;" +
                 "INSERT INTO \"ferret_reindex_jobs\" (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
                 "VALUES ('reindex_docs', 'content', 'pending', 100);";
             await ddl.ExecuteNonQueryAsync();
         }
 
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor("public");
 
         var firstClaimed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
