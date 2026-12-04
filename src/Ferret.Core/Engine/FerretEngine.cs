@@ -22,6 +22,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     private readonly ILogger<FerretEngine> _logger;
     private readonly FerretRuntimeOptions _options;
     private readonly HybridOptions? _hybridOptions;
+    private readonly BaseFilterResolver? _baseFilters; // applied by the search paths in a later change
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Entity, string Group), string> _activeVectorColumns = new();
 
     // MaxExactScanRows is a safety // valve for pathological mis-routes, not a latency SLO.
@@ -36,13 +37,15 @@ internal sealed partial class FerretEngine : IFerretEngine
         IEnumerable<ISearchBackend> backends,
         FerretRuntimeOptions options,
         ILogger<FerretEngine>? logger = null,
-        HybridOptions? hybridOptions = null)
+        HybridOptions? hybridOptions = null,
+        BaseFilterResolver? baseFilters = null)
     {
         _registry = registry;
         _backends = backends.ToList();
         _logger = logger ?? NullLogger<FerretEngine>.Instance;
         _options = options;
         _hybridOptions = hybridOptions;
+        _baseFilters = baseFilters;
     }
 
     public async Task<OffsetResult<T>> SearchOffsetAsync<T, TKey>(

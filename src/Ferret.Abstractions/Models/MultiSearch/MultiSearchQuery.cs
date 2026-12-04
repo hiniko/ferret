@@ -29,6 +29,12 @@ public sealed class MultiSearchQuery
     /// the engine-side entity name (the table name). Null or empty means all. The engine validates the
     /// names — the registry that knows them is not visible at this layer.</summary>
     public IReadOnlyList<string>? Types { get; init; }
+
+    /// <summary>
+    /// Base filters to switch off for this query, by ordinal name. Server code only; no Ferret
+    /// binder sets this.
+    /// </summary>
+    public IReadOnlyCollection<string> DisabledBaseFilters { get; init; } = [];
 }
 
 /// <summary>Per-entity options within a multisearch registration.</summary>
