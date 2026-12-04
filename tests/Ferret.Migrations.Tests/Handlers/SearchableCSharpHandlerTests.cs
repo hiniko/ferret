@@ -1,5 +1,4 @@
 using FluentAssertions;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace Ferret.Migrations.Tests.Handlers;
 
@@ -21,19 +20,15 @@ public class SearchableCSharpHandlerTests
     [Fact]
     public void Generate_create_emits_Sql_call_with_suppressTransaction()
     {
-        var handler = new SearchableCSharpHandler();
-        var builder = new IndentedStringBuilder();
-        handler.Generate(new CreateSearchableIndexOperation
+        var ops = FerretSql.Render(new CreateSearchableIndexOperation
         {
             IndexName = "ix_widgets_name_gist_trgm",
             TableName = "widgets",
             ColumnName = "name",
             IndexSql = "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"ix_widgets_name_gist_trgm\" ON \"widgets\" USING gist ((\"name\"::text) gist_trgm_ops);",
-        }, builder);
-
-        var output = builder.ToString();
-        output.Should().Contain("migrationBuilder.Sql(");
-        output.Should().Contain("suppressTransaction: true");
+        });
+        var output = string.Concat(ops.Select(s => s.Sql));
+        ops.Should().OnlyContain(s => s.SuppressTransaction);
         output.Should().Contain("CREATE INDEX CONCURRENTLY IF NOT EXISTS");
         output.Should().Contain("gist_trgm_ops");
     }
@@ -41,26 +36,19 @@ public class SearchableCSharpHandlerTests
     [Fact]
     public void Generate_drop_emits_DROP_INDEX_CONCURRENTLY()
     {
-        var handler = new SearchableCSharpHandler();
-        var builder = new IndentedStringBuilder();
-        handler.Generate(new DropSearchableIndexOperation { IndexName = "ix_widgets_name_gist_trgm" }, builder);
-
-        var output = builder.ToString();
-        output.Should().Contain("migrationBuilder.Sql(");
+        var ops = FerretSql.Render(new DropSearchableIndexOperation { IndexName = "ix_widgets_name_gist_trgm" });
+        var output = string.Concat(ops.Select(s => s.Sql));
         output.Should().Contain("DROP INDEX CONCURRENTLY IF EXISTS");
         output.Should().Contain("\"ix_widgets_name_gist_trgm\"");
-        output.Should().Contain("suppressTransaction: true");
+        ops.Should().OnlyContain(s => s.SuppressTransaction);
     }
 
     [Fact]
     public void Generate_extension_emits_CREATE_EXTENSION()
     {
-        var handler = new SearchableCSharpHandler();
-        var builder = new IndentedStringBuilder();
-        handler.Generate(new EnsurePgTrgmExtensionOperation(), builder);
-
-        var output = builder.ToString();
-        output.Should().Contain("migrationBuilder.Sql(");
+        var ops = FerretSql.Render(new EnsurePgTrgmExtensionOperation());
+        var output = string.Concat(ops.Select(s => s.Sql));
         output.Should().Contain("CREATE EXTENSION IF NOT EXISTS \"pg_trgm\"");
+        ops.Should().ContainSingle().Which.SuppressTransaction.Should().BeFalse();
     }
 }

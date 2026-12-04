@@ -1,6 +1,5 @@
 using EntityFrameworkCore.ExtensibleMigrations;
 using FluentAssertions;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Xunit;
 
 namespace Ferret.Migrations.Tests.Handlers;
@@ -15,10 +14,7 @@ public class VectorRegistryEmissionTests
 
         handler.CanHandle(op).Should().BeTrue();
 
-        var sb = new IndentedStringBuilder();
-        handler.Generate(op, sb);
-
-        sb.ToString().Should().Contain("ferret_vector_versions");
+        string.Concat(FerretSql.Render(op).Select(s => s.Sql)).Should().Contain("ferret_vector_versions");
     }
 
     [Fact]
@@ -51,9 +47,6 @@ public class VectorRegistryEmissionTests
             ConcurrentBatchSize = 1000,
         };
 
-        var sb = new IndentedStringBuilder();
-        handler.Generate(op, sb);
-
-        sb.ToString().Should().Contain("title_embedding_v1");
+        string.Concat(FerretSql.Render(op).Select(s => s.Sql)).Should().Contain("title_embedding_v1");
     }
 }

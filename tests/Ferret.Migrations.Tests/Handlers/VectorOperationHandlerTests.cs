@@ -24,12 +24,14 @@ public class VectorOperationHandlerTests
     }
 
     [Fact]
-    public void Removed_group_emits_drop()
+    public void Removed_entity_emits_DropSidecarTable()
     {
         var source = VectorModelFixtures.ModelWithGroup(dims: 8);
         var target = VectorModelFixtures.EmptyModel();
         var ops = new VectorMigrationOperationHandler().GetOperations(source, target, Array.Empty<MigrationOperation>());
-        ops.OfType<DropVectorIndexOperation>().Should().ContainSingle();
+        var drop = ops.Should().ContainSingle().Which.Should().BeOfType<DropSidecarTableOperation>().Subject;
+        drop.SidecarTable.Should().Be("varticles_vec");
+        drop.SourceTable.Should().BeNull();
     }
 
     [Fact]

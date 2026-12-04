@@ -83,23 +83,14 @@ public sealed class SearchableMigrationOperationHandler : IMigrationOperationHan
         {
             if (!targetGroups.ContainsKey(entityKey))
             {
-                // Entity removed — drop all its groups
-                var allGroupsAfter = Array.Empty<FullTextGroup>();
-                foreach (var g in sourceDto.Groups)
+                // Entity removed — drop its sync trigger/function and the whole side table
+                ftOps.Add(new DropSidecarTableOperation
                 {
-                    ftOps.Add(new DropFullTextGroupOperation
-                    {
-                        SidecarTable = sourceDto.SidecarTable,
-                        SidecarSchema = sourceDto.SidecarSchema,
-                        SourceTable = sourceDto.SourceTable,
-                        SourceSchema = sourceDto.SourceSchema,
-                        IdColumn = sourceDto.IdColumn,
-                        KeyColumns = KeyColumnsOf(sourceDto),
-                        ColumnSuffix = sourceDto.ColumnSuffix,
-                        GroupName = g.Name,
-                        AllGroupsAfter = allGroupsAfter,
-                    });
-                }
+                    SidecarTable = sourceDto.SidecarTable,
+                    SidecarSchema = sourceDto.SidecarSchema,
+                    SourceTable = sourceDto.SourceTable,
+                    SourceSchema = sourceDto.SourceSchema,
+                });
             }
         }
 

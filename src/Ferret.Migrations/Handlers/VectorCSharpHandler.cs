@@ -1,5 +1,4 @@
 using EntityFrameworkCore.ExtensibleMigrations;
-using Ferret.Core.Backends.Vector;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
@@ -27,37 +26,9 @@ public sealed class VectorCSharpHandler : ICSharpMigrationOperationHandler
 
     public void Generate(MigrationOperation operation, IndentedStringBuilder builder)
     {
-        switch (operation)
+        foreach (var s in FerretSql.Render(operation))
         {
-            case EnsurePgvectorExtensionOperation:
-                EmitSql(builder, VectorDdlBuilder.EnsureExtension(), suppressTransaction: false);
-                break;
-            case EnsureVectorVersionRegistryOperation regOp:
-                EmitSql(builder, VectorDdlBuilder.CreateVersionRegistry(regOp.Schema), suppressTransaction: false);
-                break;
-            case EnsureVectorSidecarTableOperation op:
-                EmitSql(builder, VectorDdlBuilder.CreateSidecarTable(
-                    op.SidecarTable, op.SidecarSchema, op.SourceTable, op.SourceSchema, op.IdColumn, op.IdColumnType),
-                    suppressTransaction: false);
-                break;
-            case CreateVectorIndexOperation op:
-            {
-                var column = VectorSidecarNaming.ColumnName(op.Group.Name, op.ColumnSuffix, VectorSidecarNaming.CurrentVersion);
-                EmitSql(builder, VectorDdlBuilder.AddGroupColumn(op.SidecarTable, op.SidecarSchema, column, op.Group.Dimensions), suppressTransaction: false);
-                EmitSql(builder, VectorDdlBuilder.CreateGroupIndex(
-                    op.SidecarTable, op.SidecarSchema, VectorSidecarNaming.IndexName(op.SidecarTable, column), column, op.HnswM, op.HnswEfConstruction),
-                    suppressTransaction: false);
-                // Vector backfill is explicit-only in v1 (call engine.ReindexAsync<T>); embeddings
-                // require an out-of-process provider the queued worker does not carry, so no enqueue here.
-                break;
-            }
-            case DropVectorIndexOperation op:
-            {
-                var column = VectorSidecarNaming.ColumnName(op.Group.Name, op.ColumnSuffix, VectorSidecarNaming.CurrentVersion);
-                EmitSql(builder, VectorDdlBuilder.DropGroupIndex(op.SidecarSchema, VectorSidecarNaming.IndexName(op.SidecarTable, column)), suppressTransaction: false);
-                EmitSql(builder, VectorDdlBuilder.DropGroupColumn(op.SidecarTable, op.SidecarSchema, column), suppressTransaction: false);
-                break;
-            }
+            EmitSql(builder, s.Sql, s.SuppressTransaction);
         }
     }
 

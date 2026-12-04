@@ -75,15 +75,11 @@ public sealed class VectorMigrationOperationHandler : IMigrationOperationHandler
         foreach (var (entity, sourceDto) in sourceGroups)
         {
             if (targetGroups.ContainsKey(entity)) continue;
-            foreach (var group in sourceDto.Groups)
-                ops.Add(new DropVectorIndexOperation
-                {
-                    Entity = entity,
-                    SidecarTable = sourceDto.SidecarTable,
-                    SidecarSchema = sourceDto.SidecarSchema,
-                    ColumnSuffix = sourceDto.ColumnSuffix,
-                    Group = group.ToDomain(),
-                });
+            ops.Add(new DropSidecarTableOperation
+            {
+                SidecarTable = sourceDto.SidecarTable,
+                SidecarSchema = sourceDto.SidecarSchema,
+            });
         }
 
         if (needsExtension
