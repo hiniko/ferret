@@ -45,8 +45,16 @@ public static class FerretServiceCollectionExtensions
                     overrides[type] = keys;
             }
 
+            var efNaming = new Dictionary<Type, EntityNaming>();
+            foreach (var source in sp.GetServices<IEntityNamingSource>())
+            {
+                foreach (var (type, names) in source.GetNaming(entityTypes))
+                    efNaming[type] = names;
+            }
+
             return EntityRegistry.Build(entityTypes, naming, ftDefaults,
-                overrides.Count > 0 ? overrides : null);
+                overrides.Count > 0 ? overrides : null,
+                efNaming.Count > 0 ? efNaming : null);
         }
 
         services.AddSingleton(BuildRegistry);
