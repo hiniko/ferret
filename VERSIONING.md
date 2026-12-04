@@ -13,11 +13,11 @@ While on `0.x`:
 
 - **Minor** bump (`0.1.0` → `0.2.0`) — may include **breaking** API changes.
 - **Patch** bump (`0.1.0` → `0.1.1`) — bug fixes and non-breaking additions only.
+- Changing the target framework (e.g. `net10.0` to `net11.0`) is at least a **minor** bump:
+  consumers on the old framework can no longer install the package.
 
 This is the standard pre-1.0 convention: it gives us room to fix design problems that only
 surface under real use, without pretending the API is frozen.
-- Changing the target framework (e.g. `net10.0` -> `net11.0`) is at least a **minor** bump:
-  consumers on the old framework can no longer install the package.
 
 ## Road to 1.0
 
