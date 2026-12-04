@@ -3,7 +3,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
-using Microsoft.EntityFrameworkCore.Design.Internal;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations.Design;
@@ -36,7 +35,7 @@ internal static class ScaffoldHarness
         design.GetRequiredService<IMigrationsScaffolder>()
             .ScaffoldMigration("Initial", "Ferret.Migrations.Tests.Scaffolded", null, "C#", dryRun: true);
 
-    public static IModel CompileSnapshot(IServiceProvider design, ScaffoldedMigration m)
+    public static IModel CompileSnapshot(IServiceProvider design, ScaffoldedMigration m, string? snapshotCode = null)
     {
         var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
@@ -45,7 +44,7 @@ internal static class ScaffoldHarness
             .Select(p => MetadataReference.CreateFromFile(p));
         var compilation = CSharpCompilation.Create(
             "ScaffoldedSnapshot_" + Guid.NewGuid().ToString("N"),
-            new[] { m.SnapshotCode, m.MigrationCode, m.MetadataCode }.Select(c => CSharpSyntaxTree.ParseText(c)),
+            new[] { snapshotCode ?? m.SnapshotCode, m.MigrationCode, m.MetadataCode }.Select(c => CSharpSyntaxTree.ParseText(c)),
             refs,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         using var ms = new MemoryStream();

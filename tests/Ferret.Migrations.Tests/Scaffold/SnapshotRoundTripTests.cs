@@ -71,6 +71,42 @@ public class SnapshotRoundTripTests
         differ.GetDifferences(source, target).Should().BeEmpty();
     }
 
+    // 0.1.x's SearchableSnapshotHandler (ExtensibleMigrations) appended a second copy of every Ferret
+    // annotation to BuildModel, keyed by ClrType.FullName. Upgrading must not turn that into a diff.
+    [Fact]
+    public void Snapshot_from_0_1_x_with_duplicate_annotation_lines_is_empty()
+    {
+        using var ctx = NewContext();
+        var design = ScaffoldHarness.DesignServices(ctx);
+        var scaffolded = ScaffoldHarness.Scaffold(design);
+        var model = ctx.GetService<IDesignTimeModel>().Model;
+        const string end = "#pragma warning restore 612, 618";
+        scaffolded.SnapshotCode.Should().Contain(end);
+        var legacy = scaffolded.SnapshotCode.Replace(end, string.Join("\n", LegacyLines(model)) + "\n" + end);
+        legacy.Should().Contain("modelBuilder.Entity(\"Ferret.Migrations.Tests.Scaffold.ScaffoldArticle\", b => b.HasAnnotation(");
+
+        var snapshotModel = ScaffoldHarness.CompileSnapshot(design, scaffolded, legacy);
+        var differ = design.GetRequiredService<IMigrationsModelDiffer>();
+
+        differ.GetDifferences(snapshotModel.GetRelationalModel(), model.GetRelationalModel()).Should().BeEmpty();
+    }
+
+    // Mirrors the lines 0.1.x's SearchableSnapshotHandler.GenerateSnapshot wrote (git 4230316).
+    private static IEnumerable<string> LegacyLines(IModel model)
+    {
+        static string Raw(object? v) => "\"\"\"" + v + "\"\"\"";
+        yield return $"modelBuilder.HasAnnotation(\"{SearchableAnnotationKeys.RequiredExtensionsV1}\", "
+            + $"{Raw(model.FindAnnotation(SearchableAnnotationKeys.RequiredExtensionsV1)!.Value)});";
+        foreach (var e in model.GetEntityTypes())
+            foreach (var p in e.GetProperties())
+                if (p.FindAnnotation(SearchableAnnotationKeys.SearchableIndexV1) is { } a)
+                    yield return $"modelBuilder.Entity(\"{e.ClrType.FullName}\", b => b.Property<{p.ClrType.FullName}>(\"{p.Name}\")"
+                        + $".HasAnnotation(\"{a.Name}\", {Raw(a.Value)}));";
+        foreach (var e in model.GetEntityTypes())
+            if (e.FindAnnotation(SearchableAnnotationKeys.FullTextGroupsV1) is { } a)
+                yield return $"modelBuilder.Entity(\"{e.ClrType.FullName}\", b => b.HasAnnotation(\"{a.Name}\", {Raw(a.Value)}));";
+    }
+
     [Fact]
     public void Second_migration_with_no_model_change_is_empty()
     {
