@@ -33,9 +33,11 @@ public enum ScopingVariant
 }
 
 /// <summary>
+/// Source tables are narrow (id + one text column), which likely understates the cost of joining them
+/// under Always; wide real-world tables will be worse.
 /// Cost of SourceScoping.Always (default) versus WhenFiltered for unfiltered, RLS-free full-text and
-/// vector search. Full-text routing is identical across the Always variants, so FullTextOffset is only
-/// meaningful for WhenFiltered vs AlwaysAuto; AlwaysIndex only differs on vector.
+/// vector search. Full-text routing is identical across the Always variants, so the
+/// AlwaysIndex FullTextOffset case is filtered out in BenchmarkConfig.
 /// RowCount 10_000 sits at ExactScanThreshold, so AlwaysAuto takes the exact-scan path there and the
 /// HNSW path at 100_000.
 /// </summary>
@@ -150,6 +152,8 @@ public class SourceScopingBenchmark
 
         // Server-side seed (no embedding round trips): ~1% of full-text rows contain the term; vectors are random,
         // one row is overwritten to exactly match the query embedding so the nearest neighbour is defined.
+        // Fixed seed so every run (and every variant's container) gets the same vectors.
+        await conn.ExecuteAsync("SELECT setseed(0.42)");
         await conn.ExecuteAsync($"""
             INSERT INTO bench_scope_ft (id, body)
             SELECT g, CASE WHEN g % 100 = 0 THEN 'quarterly {Term} report ' || g ELSE 'ordinary filler text ' || g END
@@ -168,7 +172,11 @@ public class SourceScopingBenchmark
         await conn.ExecuteAsync($"""
             UPDATE "{vSide}" SET "{vCol}" = @vec::vector WHERE id = 1;
             {VectorDdlBuilder.CreateGroupIndex(vSide, null, VectorSidecarNaming.IndexName(vSide, vCol), vCol, m: 16, efConstruction: 64)}
-            ANALYZE bench_scope_ft; ANALYZE "{ftSide}"; ANALYZE bench_scope_vec; ANALYZE "{vSide}";
             """, new { vec = lit }, commandTimeout: 300);
+
+        // VACUUM (ANALYZE) after the bulk load: sets visibility maps (index-only scans) and fresh stats.
+        // Separate statements; VACUUM cannot run inside a transaction block or a multi-statement command.
+        foreach (var table in new[] { "bench_scope_ft", ftSide, "bench_scope_vec", vSide })
+            await conn.ExecuteAsync($"VACUUM (ANALYZE) \"{table}\"", commandTimeout: 300);
     }
 }

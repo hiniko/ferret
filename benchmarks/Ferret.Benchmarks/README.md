@@ -39,11 +39,14 @@ for results and the `HopBudget` recommendation.
 rows), at 10k and 100k rows. The vector side splits `Always` into `AlwaysAuto` (default
 `VectorFilterStrategy.Auto`: adds an EXPLAIN-estimate round trip, and tables estimated at or below
 `ExactScanThreshold` = 10k exact-scan instead of using HNSW) and `AlwaysIndex` (no estimate), so the
-routing cost is visible separately from the scoping cost. It needs the pgvector image
-(`pgvector/pgvector:pg17`, set in the benchmark).
+routing cost is visible separately from the scoping cost. Source tables are narrow (id + one text
+column), which likely makes `Always` look better than it will on wide real-world tables. It needs the pgvector image
+(`pgvector/pgvector:pg17`, set in the benchmark). Setup runs `VACUUM (ANALYZE)` after the bulk load;
+without it the planner has no visibility map and the source-table probe is much slower (full-text
+100k read 3.1x instead of 1.3x).
 
 ```bash
-dotnet run -c Release --project benchmarks/Ferret.Benchmarks -- --filter "*SourceScoping*" --job short --inProcess
+dotnet run -c Release --project benchmarks/Ferret.Benchmarks -- --filter "*SourceScoping*" --job medium --inProcess
 ```
 
 `--inProcess` is needed while BenchmarkDotNet does not recognise the net11 runtime moniker. Compute
