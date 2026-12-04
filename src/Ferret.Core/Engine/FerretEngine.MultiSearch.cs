@@ -107,6 +107,10 @@ internal sealed partial class FerretEngine
         var backend = ResolveBackend(model);
         var keyColumns = model.Key.Select(k => k.ColumnName).ToList();
 
+        // Scope rule as in single-entity search: the full-text arm takes the scope, trigram
+        // (already reading the source table) the bare predicate. Both restrict before top-k.
+        var (predicate, scope) = BuildScope(definition.Filters, [], meta, "e", "f", 0);
+
         var request = new RankedCandidateRequest
         {
             SourceTable = model.TableName,
@@ -133,6 +137,7 @@ internal sealed partial class FerretEngine
                     Offset = 0,
                     SidecarSchema = ftSchema,
                     KeyColumns = meta.IsComposite ? keyColumns : null,
+                    CandidatePredicateSql = scope?.Sql,
                 });
                 break;
             }
@@ -146,6 +151,7 @@ internal sealed partial class FerretEngine
                     QuotedTable = model.QuotedTable(dialect),
                     HasCandidateIds = false,
                     KeyColumns = meta.IsComposite ? keyColumns : null,
+                    CandidatePredicateSql = predicate?.Sql,
                 });
                 break;
             }
@@ -155,18 +161,10 @@ internal sealed partial class FerretEngine
         }
 
         var parameters = new List<KeyValuePair<string, object?>>(fragment.Parameters);
-
-        var filterSql = new List<string>();
-        var filterParamIndex = 0;
-        foreach (var filter in definition.Filters)
+        if (scope is { } sc)
         {
-            var frag = PagedSqlBuilder.CompileFilter(filter, meta, filterParamIndex, tableAlias: "e", parameterPrefix: "f");
-            filterSql.Add(frag.Sql);
-            for (var j = 0; j < frag.Parameters.Count; j++)
-            {
-                parameters.Add(new KeyValuePair<string, object?>($"@f{filterParamIndex + j}", frag.Parameters[j]));
-            }
-            filterParamIndex += frag.Parameters.Count;
+            for (var j = 0; j < sc.Parameters.Count; j++)
+                parameters.Add(new KeyValuePair<string, object?>($"@f{j}", sc.Parameters[j]));
         }
 
         var quotedKeyCols = model.Key.Select(k => dialect.QuoteIdentifier(k.ColumnName)).ToList();
@@ -180,13 +178,11 @@ internal sealed partial class FerretEngine
         var slotSelects = projection.ColumnNames.Count > 0
             ? string.Join(", ", projection.ColumnNames.Select(col => $"e.{dialect.QuoteIdentifier(col)}"))
             : "1";
-        var where = filterSql.Count > 0 ? $"WHERE {string.Join(" AND ", filterSql)}\n" : "";
-
         var sql =
             $"SELECT {slotSelects}\n" +
             $"FROM (\n{fragment.Sql}\n) r\n" +
             $"JOIN {model.QuotedTable(dialect)} e ON {joinConditions}\n" +
-            $"{where}ORDER BY r.rnk";
+            "ORDER BY r.rnk";
 
         return new MultiSearchArm(model, projection, sql, parameters);
     }

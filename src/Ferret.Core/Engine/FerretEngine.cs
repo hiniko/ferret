@@ -660,7 +660,8 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private (SearchSqlFragment Fragment, bool VectorParticipates) BuildHybridFragment(
         EntityModel model, HybridConfig config, HybridOptions opts, ISqlDialect dialect,
-        string term, int limit, int offset, EntityMetadata meta, string? resolvedVectorColumn)
+        string term, int limit, int offset, EntityMetadata meta, string? resolvedVectorColumn,
+        SqlFragment? predicate, SqlFragment? scope)
     {
         var keyColumns = meta.IsComposite
             ? meta.Key.Select(k => k.ColumnName).ToList()
@@ -722,6 +723,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                         Offset = offset,
                         SidecarSchema = ftSchema,
                         KeyColumns = meta.IsComposite ? keyColumns : null,
+                        CandidatePredicateSql = scope?.Sql,
                     };
                     body = ft.BuildRankedCandidate(req with { SidecarSchema = ftSchema }, ftCtx);
                     break;
@@ -733,7 +735,13 @@ internal sealed partial class FerretEngine : IFerretEngine
                     var sidecarTable = VectorSidecarNaming.TableName(model.TableName, vb.Options);
                     var groupColumn = resolvedVectorColumn!;
                     body = vb.BuildRankedCandidate(
-                        req with { SidecarSchema = SidecarSchemaOf(vb.SidecarSchema, model) }, sidecarTable, groupColumn);
+                        req with
+                        {
+                            SidecarSchema = SidecarSchemaOf(vb.SidecarSchema, model),
+                            ScopePredicateSql = scope?.Sql,
+                            QuotedSourceTable = model.QuotedTable(dialect),
+                        },
+                        sidecarTable, groupColumn);
                     break;
                 }
                 case SearchBackend.Trigram:
@@ -747,6 +755,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                         QuotedTable = model.QuotedTable(dialect),
                         HasCandidateIds = false,
                         KeyColumns = meta.IsComposite ? keyColumns : null,
+                        CandidatePredicateSql = predicate?.Sql,
                     };
                     body = tg.BuildRankedCandidate(req, sctx);
                     break;
@@ -804,7 +813,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         string alias, string paramPrefix, int parameterIndex)
     {
         var predicate = PagedSqlBuilder.CompileFilters(filters, trusted, meta, parameterIndex, alias, paramPrefix);
-        var scope = predicate ?? (_options.SourceScoping == SourceScoping.Always ? new SqlFragment(VectorSqlContext.UnfilteredScope, []) : null);
+        var scope = predicate ?? (_options.SourceScoping == SourceScoping.Always ? new SqlFragment(PagedSqlBuilder.UnfilteredScope, []) : null);
         return (predicate, scope);
     }
 
@@ -1041,14 +1050,6 @@ internal sealed partial class FerretEngine : IFerretEngine
             ?? throw new InvalidOperationException(
                 "Hybrid entity searched but UseHybridSearch() was not called.");
 
-        // v1 limitation: filter + hybrid fusion is not supported. The per-backend ranked
-        // candidate fragments do not accept candidate-id restriction, so a pre-pass filter
-        // cannot be intersected with the fused result. Use a per-query Backend override to
-        // search a single backend with filters.
-        if (query.Filter.Count > 0)
-            throw new NotSupportedException(
-                "Filter + hybrid search is not supported in v1; use a per-query Backend override.");
-
         using var backendActivity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.candidates", ActivityKind.Client);
         backendActivity?.SetTag(Tags.Backend, "hybrid");
         backendActivity?.SetTag(Tags.Entity, meta.TableName);
@@ -1064,10 +1065,21 @@ internal sealed partial class FerretEngine : IFerretEngine
                 (NpgsqlConnection)connection, model, model.VectorGroups[0] /* single-group v1 */, vb, ct);
         }
 
+        // Same scope rule as single-backend search: side-table arms (full-text, vector) take the
+        // scope, trigram (already reading the source table) the bare predicate. Every arm is
+        // restricted before its own top-k, so fusion only ever sees in-scope candidates.
+        var (predicate, scope) = BuildScope(query.Filter, [], meta, "e", "f", 0);
+        if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
+
         var (fragment, vectorParticipates) = BuildHybridFragment(
-            model, config, opts, session.Dialect, term, limit, offset, meta, resolvedVectorColumn);
+            model, config, opts, session.Dialect, term, limit, offset, meta, resolvedVectorColumn, predicate, scope);
 
         var executionParams = fragment.Parameters.ToList();
+        if (scope is { } sc)
+        {
+            for (var i = 0; i < sc.Parameters.Count; i++)
+                executionParams.Add(new KeyValuePair<string, object?>($"f{i}", sc.Parameters[i]));
+        }
         VectorSearchBackend? vectorBackend = null;
         if (vectorParticipates)
         {
@@ -1077,9 +1089,14 @@ internal sealed partial class FerretEngine : IFerretEngine
                 executionParams.Add(new KeyValuePair<string, object?>("qvec", FormatVector(searchVector)));
         }
 
-        var (rankedIds, totalCount) = await ExecuteIdsAndCountNamedAsync<TKey>(
-            connection, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
-            efSearch: vectorParticipates ? vectorBackend!.Options.EfSearch : null);
+        // A scoped vector arm routes like single-backend vector search (exact scan vs HNSW).
+        var (rankedIds, totalCount) = vectorParticipates && scope is { } routingScope
+            ? await ExecuteVectorFilteredRankingAsync<TKey>(
+                connection, vectorBackend!, model, session.Dialect, routingScope,
+                fragment.Sql, executionParams, meta, limit, ct)
+            : await ExecuteIdsAndCountNamedAsync<TKey>(
+                connection, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
+                efSearch: vectorParticipates ? vectorBackend!.Options.EfSearch : null);
         backendActivity?.SetTag(Tags.RowCount, rankedIds.Count);
 
         if (rankedIds.Count == 0)

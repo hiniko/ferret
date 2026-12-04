@@ -183,12 +183,20 @@ internal sealed class FullTextSqlBuilder
             : "id";
 
         var sb = new StringBuilder();
+        // Source scope: the same candidates_ids CTE BuildRanking uses, so the source table (and
+        // its RLS policies) bounds the ranked candidates before the LIMIT.
+        if (ctx.CandidatePredicateSql is not null)
+            sb.Append("WITH candidates_ids AS (")
+              .Append(BuildCandidatesSelect(ctx, composite, arrayComposite: false, hasCandidateIds: false))
+              .AppendLine(")");
         sb.Append("SELECT ").Append(candProjection).Append(", row_number() OVER (ORDER BY rank DESC, ").Append(candProjection).AppendLine(") AS rnk");
         sb.AppendLine("FROM (");
         sb.Append("    SELECT ").Append(innerProjection).Append(", ");
         EmitRankExpr(sb, ctx, configAliases);
         sb.AppendLine(" AS rank");
         sb.Append("    FROM ").Append(sidecarQ).AppendLine(" s");
+        if (ctx.CandidatePredicateSql is not null)
+            sb.Append("    INNER JOIN candidates_ids c ON ").Append(BuildCandidateJoin(ctx, composite, idQuoted)).AppendLine();
         foreach (var (cfg, alias) in configAliases)
         {
             sb.Append("    CROSS JOIN (SELECT ").Append(parserFn).Append('(')

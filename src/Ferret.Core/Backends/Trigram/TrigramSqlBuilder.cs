@@ -97,6 +97,9 @@ internal sealed class TrigramSqlBuilder
         var sql = new StringBuilder();
         var parameters = new List<KeyValuePair<string, object?>>();
 
+        // Filter pushdown, as in BuildRanking: EmitPropertyQuery joins this CTE.
+        if (ctx.CandidatePredicateSql is not null)
+            sql.AppendLine($"WITH candidates AS ({BuildCandidatesSelect(ctx, _dialect.QuoteIdentifier(ctx.IdColumn))})");
         sql.AppendLine($"SELECT {keyProjection}, row_number() OVER (ORDER BY distance ASC, {keyProjection}) AS rnk");
         sql.AppendLine("FROM (");
         sql.AppendLine($"  SELECT {srKeyProjection}, sr.distance FROM (");
