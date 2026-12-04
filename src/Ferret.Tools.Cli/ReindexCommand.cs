@@ -47,13 +47,13 @@ internal static class ReindexCommand
                 return 2;
             }
 
-            if (!context.TryResolveEntity(entity, out var jobEntity))
+            if (!context.TryResolveEntity(entity, out var jobEntity, out var table))
             {
                 error.WriteLine($"Unknown entity '{entity}'. No [SearchableEntity] type with that name was found.");
                 return 1;
             }
 
-            await EnqueueIfMissingAsync(connectionString, ferretSchema, jobEntity, group, batchSize, ct);
+            await EnqueueIfMissingAsync(connectionString, ferretSchema, jobEntity, table, group, batchSize, ct);
 
             var options = new ReindexDrainOptions
             {
@@ -72,7 +72,7 @@ internal static class ReindexCommand
     }
 
     private static async Task EnqueueIfMissingAsync(
-        string connectionString, string ferretSchema, string jobEntity, string group, int batchSize, CancellationToken ct)
+        string connectionString, string ferretSchema, string jobEntity, string? table, string group, int batchSize, CancellationToken ct)
     {
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync(ct);
@@ -90,11 +90,11 @@ internal static class ReindexCommand
             SELECT @entity, @group, 'pending', @batch_size
             WHERE NOT EXISTS (
                 SELECT 1 FROM {jobs}
-                WHERE "entity" = @entity AND "group_name" = @group
+                WHERE {ReindexCliContext.EntityMatchSql} AND "group_name" = @group
                   AND "status" IN ('pending', 'running', 'failed')
             );
             """;
-        insert.Parameters.AddWithValue("entity", jobEntity);
+        ReindexCliContext.BindEntity(insert, jobEntity, table);
         insert.Parameters.AddWithValue("group", group);
         insert.Parameters.AddWithValue("batch_size", batchSize);
         await insert.ExecuteNonQueryAsync(ct);

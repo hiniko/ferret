@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json.Serialization;
 
 namespace Ferret.Abstractions.Models;
 
@@ -32,8 +33,10 @@ public sealed class MultiSearchQuery
 
     /// <summary>
     /// Base filters to switch off for this query, by ordinal name. Server code only; no Ferret
-    /// binder sets this.
+    /// binder sets this, and JSON never does (<see cref="JsonIgnoreAttribute"/>), so a query bound
+    /// from a request body cannot bypass a base filter.
     /// </summary>
+    [JsonIgnore]
     public IReadOnlyCollection<string> DisabledBaseFilters { get; init; } = [];
 }
 

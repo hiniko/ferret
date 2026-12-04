@@ -22,7 +22,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     private readonly ILogger<FerretEngine> _logger;
     private readonly FerretRuntimeOptions _options;
     private readonly HybridOptions? _hybridOptions;
-    private readonly BaseFilterResolver? _baseFilters;
+    private readonly BaseFilterResolver _baseFilters;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Entity, string Group), string> _activeVectorColumns = new();
 
     // MaxExactScanRows is a safety // valve for pathological mis-routes, not a latency SLO.
@@ -36,10 +36,11 @@ internal sealed partial class FerretEngine : IFerretEngine
         EntityRegistry registry,
         IEnumerable<ISearchBackend> backends,
         FerretRuntimeOptions options,
+        BaseFilterResolver baseFilters,
         ILogger<FerretEngine>? logger = null,
-        HybridOptions? hybridOptions = null,
-        BaseFilterResolver? baseFilters = null)
+        HybridOptions? hybridOptions = null)
     {
+        ArgumentNullException.ThrowIfNull(baseFilters);
         _registry = registry;
         _backends = backends.ToList();
         _logger = logger ?? NullLogger<FerretEngine>.Instance;
@@ -813,7 +814,6 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// </summary>
     private IReadOnlyList<FilterClause> ResolveBaseClauses(EntityModel model, IReadOnlyCollection<string> disabled)
     {
-        if (_baseFilters is null) return [];
         var clauses = new List<FilterClause>();
         foreach (var filter in _baseFilters.Resolve(model.ClrType, disabled))
         {

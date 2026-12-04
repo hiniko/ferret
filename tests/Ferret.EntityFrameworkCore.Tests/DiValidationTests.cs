@@ -95,4 +95,21 @@ public sealed class DiValidationTests
         var svc = scope.ServiceProvider.GetRequiredService<IFerretQueryService>();
         svc.Should().BeOfType<EntityFrameworkQueryService<DiTestContext>>();
     }
+
+    [Fact]
+    public void Last_registration_options_win()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddDbContext<DiTestContext>(o => o.UseInMemoryDatabase("ferret_di_test"));
+        services.AddFerret(opts => opts
+            .ScanAssembly(typeof(DiTestDoc).Assembly)
+            .UseTrigramSearch());
+        services.AddFerretEntityFrameworkCore<DiTestContext>(o => o.Hydration.QueryFilters = QueryFilterMode.Respect);
+        services.AddFerretEntityFrameworkCore<DiTestContext>(o => o.Hydration.QueryFilters = QueryFilterMode.Ignore);
+
+        services.Where(d => d.ServiceType == typeof(EfHydrationOptions)).Should().ContainSingle();
+        using var sp = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+        sp.GetRequiredService<EfHydrationOptions>().QueryFilters.Should().Be(QueryFilterMode.Ignore);
+    }
 }

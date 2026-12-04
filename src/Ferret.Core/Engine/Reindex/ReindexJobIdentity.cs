@@ -7,4 +7,11 @@ namespace Ferret.Core.Engine.Reindex;
 internal static class ReindexJobIdentity
 {
     public static string For(string? schema, string table) => $"{schema ?? "public"}.{table}";
+
+    /// <summary>
+    /// Fallback when no registered identity equals <paramref name="jobEntity"/>: a bare table name, or
+    /// <c>anyschema.table</c>. Callers accept it only when exactly one registered model has the table.
+    /// </summary>
+    public static bool MatchesTable(string jobEntity, string table) =>
+        jobEntity == table || jobEntity.EndsWith("." + table, StringComparison.Ordinal);
 }

@@ -6,6 +6,8 @@ using Ferret.Core.DependencyInjection;
 using Ferret.Core.Engine;
 using Ferret.Core.Engine.Reindex;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace Ferret.Tools.Cli;
 
@@ -29,7 +31,23 @@ internal sealed class ReindexCliContext
     public IReindexRunner Runner => Provider.GetRequiredService<IReindexRunner>();
     public ISqlDialect Dialect => Provider.GetRequiredService<ISqlDialect>();
 
-    public bool TryResolveEntity(string entity, out string jobEntity)
+    /// <summary>
+    /// Job rows belonging to the resolved entity: its <c>schema.table</c> identity, or, when it is the
+    /// only registered model with its table, a bare or otherwise-qualified name with that table. This is
+    /// how <c>ReindexRunner</c> resolves jobs, so a job enqueued under an EF-only schema still matches.
+    /// Bind with <see cref="BindEntity"/>.
+    /// </summary>
+    public const string EntityMatchSql = """
+        ("entity" = @entity OR (@table::text IS NOT NULL AND ("entity" = @table OR right("entity", length(@table) + 1) = '.' || @table)))
+        """;
+
+    public static void BindEntity(NpgsqlCommand command, string jobEntity, string? table)
+    {
+        command.Parameters.AddWithValue("entity", jobEntity);
+        command.Parameters.Add(new NpgsqlParameter("table", NpgsqlDbType.Text) { Value = (object?)table ?? DBNull.Value });
+    }
+
+    public bool TryResolveEntity(string entity, out string jobEntity, out string? table)
     {
         var type = _entityAssemblies
             .SelectMany(SafeGetTypes)
@@ -42,11 +60,13 @@ internal sealed class ReindexCliContext
         if (type is null)
         {
             jobEntity = "";
+            table = null;
             return false;
         }
 
         var model = Registry.Get(type);
         jobEntity = ReindexJobIdentity.For(model.Schema, model.TableName);
+        table = Registry.All.Count(m => m.TableName == model.TableName) == 1 ? model.TableName : null;
         return true;
     }
 
