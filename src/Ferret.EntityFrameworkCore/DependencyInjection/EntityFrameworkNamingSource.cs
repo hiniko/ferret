@@ -30,7 +30,16 @@ internal sealed class EntityFrameworkNamingSource<TContext>(IServiceProvider ser
                 if (p.PropertyInfo is null) continue;
                 if (p.GetColumnName(store) is { } col) columns[p.Name] = col;
             }
-            result[et.ClrType] = new EntityNaming { Table = table, Schema = schema, ColumnByProperty = columns };
+            var fks = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var nav in et.GetNavigations())
+            {
+                if (!nav.IsOnDependent || nav.ForeignKey.Properties.Count != 1) continue;
+                if (nav.ForeignKey.Properties[0].GetColumnName(store) is { } fk) fks[nav.Name] = fk;
+            }
+            result[et.ClrType] = new EntityNaming
+            {
+                Table = table, Schema = schema, ColumnByProperty = columns, ForeignKeyColumnByNavigation = fks,
+            };
         }
         return result;
     }

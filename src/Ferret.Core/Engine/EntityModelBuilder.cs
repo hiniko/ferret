@@ -237,6 +237,7 @@ internal static class EntityModelBuilder
 
     private static string ReferenceForeignKeyColumn(Type ownerType, PropertyInfo navProp, NamingContext ctx)
     {
+        if (ctx.EfForeignKeyColumn(ownerType, navProp) is { } efFk) return efFk;
         var fkProp = ownerType.GetProperty(navProp.Name + "Id", BindingFlags.Public | BindingFlags.Instance);
         return fkProp is not null
             ? ctx.EfColumn(ownerType, fkProp) ?? ctx.Naming.ColumnName(fkProp)
@@ -426,6 +427,10 @@ internal sealed class NamingContext(INamingStrategy naming, IReadOnlyDictionary<
     public string? EfColumn(Type owner, PropertyInfo prop) =>
         ef is not null && ef.TryGetValue(owner, out var n) && n.ColumnByProperty.TryGetValue(prop.Name, out var c) ? c : null;
 
+    public string? EfForeignKeyColumn(Type owner, PropertyInfo nav) =>
+        ef is not null && ef.TryGetValue(owner, out var n)
+            && n.ForeignKeyColumnByNavigation is { } m && m.TryGetValue(nav.Name, out var c) ? c : null;
+
     public string ColumnOf(Type owner, PropertyInfo prop)
     {
         var attr = prop.GetCustomAttribute<SearchColumnAttribute>()?.Name;
@@ -448,7 +453,8 @@ internal sealed class NamingContext(INamingStrategy naming, IReadOnlyDictionary<
             throw new InvalidOperationException(
                 $"Entity {type.Name}: [SearchableEntity(Table = \"{t}\")] disagrees with the EF model table \"{n.Table}\". " +
                 "Remove the attribute value or fix the EF mapping (UseEfModelNaming is on).");
-        if (attr?.Schema is { } s && s != n.Schema)
+        // EF reports no schema for the default one, so an explicit "public" agrees with null.
+        if (attr?.Schema is { } s && s != (n.Schema ?? "public"))
             throw new InvalidOperationException(
                 $"Entity {type.Name}: [SearchableEntity(Schema = \"{s}\")] disagrees with the EF model schema \"{n.Schema ?? "(none)"}\". " +
                 "Remove the attribute value or fix the EF mapping (UseEfModelNaming is on).");
