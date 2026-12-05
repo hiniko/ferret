@@ -121,15 +121,17 @@ internal sealed partial class FerretEngine
         {
             case FullTextSearchBackend ft:
             {
-                fragment = ft.BuildRankedCandidate(request with { SidecarSchema = ft.SidecarSchema }, new FullTextSqlContext
+                var ftSchema = SidecarSchemaOf(ft.SidecarSchema, model);
+                fragment = ft.BuildRankedCandidate(request with { SidecarSchema = ftSchema }, new FullTextSqlContext
                 {
                     SourceTable = model.TableName,
+                    QuotedSourceTable = model.QuotedTable(dialect),
                     IdColumn = model.KeyColumnName,
                     SearchTerm = term,
                     Groups = model.FullTextGroups,
                     Limit = perEntityLimit,
                     Offset = 0,
-                    SidecarSchema = ft.SidecarSchema,
+                    SidecarSchema = ftSchema,
                     KeyColumns = meta.IsComposite ? keyColumns : null,
                 });
                 break;

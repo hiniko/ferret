@@ -1,4 +1,5 @@
 using Ferret.Abstractions;
+using Ferret.Core.Backends.FullText;
 using Ferret.Migrations.Tests.Scaffold;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -45,7 +46,7 @@ public class FerretMigrationsModelDifferTests
             new DropSidecarTableOperation { SidecarTable = "articles_search", SourceTable = "articles" },
         };
 
-        var merged = FerretMigrationsModelDiffer.Merge(core, ferret).ToList();
+        var merged = FerretMigrationsModelDiffer.Merge(core, ferret, "public", null).ToList();
 
         var dropTable = merged.FindIndex(o => o is DropTableOperation);
         var sqlIndices = merged.Select((o, i) => (o, i)).Where(x => x.o is SqlOperation).Select(x => x.i).ToList();
@@ -62,7 +63,7 @@ public class FerretMigrationsModelDifferTests
             new EnsureReindexJobsTableOperation(),
         };
 
-        var merged = FerretMigrationsModelDiffer.Merge(core, ferret).ToList();
+        var merged = FerretMigrationsModelDiffer.Merge(core, ferret, "public", null).ToList();
 
         var createTable = merged.FindIndex(o => o is CreateTableOperation);
         IndexOfSql(merged, "pg_trgm").Should().BeInRange(0, createTable - 1);
@@ -81,7 +82,7 @@ public class FerretMigrationsModelDifferTests
             new AddColumnOperation { Table = "widgets", Name = "x", ClrType = typeof(int) },
         };
 
-        var merged = FerretMigrationsModelDiffer.Merge(core, [Sidecar(schema)]).ToList();
+        var merged = FerretMigrationsModelDiffer.Merge(core, [Sidecar(schema)], "public", null).ToList();
 
         var articles = merged.FindIndex(o => o is CreateTableOperation { Name: "articles" });
         IndexOfSql(merged, "articles_search").Should().Be(articles + 1);
@@ -92,7 +93,7 @@ public class FerretMigrationsModelDifferTests
     {
         var core = new MigrationOperation[] { new AddColumnOperation { Table = "articles", Name = "x", ClrType = typeof(int) } };
 
-        var merged = FerretMigrationsModelDiffer.Merge(core, [Sidecar()]);
+        var merged = FerretMigrationsModelDiffer.Merge(core, [Sidecar()], "public", null);
 
         IndexOfSql(merged, "articles_search").Should().Be(0);
     }
@@ -125,7 +126,7 @@ public class FerretMigrationsModelDifferTests
             },
         };
 
-        var merged = FerretMigrationsModelDiffer.Merge(core, ferret).ToList();
+        var merged = FerretMigrationsModelDiffer.Merge(core, ferret, "public", null).ToList();
 
         var lastCore = merged.FindIndex(o => o is AddColumnOperation);
         IndexOfSql(merged, "gist_trgm_ops").Should().BeGreaterThan(lastCore);
@@ -155,7 +156,7 @@ public class FerretMigrationsModelDifferTests
             new DropSidecarTableOperation { SidecarTable = "gone_search", SourceTable = "gone" },
         };
 
-        var merged = FerretMigrationsModelDiffer.Merge(core, ferret).ToList();
+        var merged = FerretMigrationsModelDiffer.Merge(core, ferret, "public", null).ToList();
 
         var order = new[]
         {
@@ -180,9 +181,47 @@ public class FerretMigrationsModelDifferTests
             new AddColumnOperation { Table = "articles", Name = "x", ClrType = typeof(int) },
         };
 
-        var merged = FerretMigrationsModelDiffer.Merge(core, [Sidecar("traffic")]).ToList();
+        var merged = FerretMigrationsModelDiffer.Merge(core, [Sidecar("traffic")], "public", null).ToList();
 
         IndexOfSql(merged, "articles_search").Should().Be(0);
+    }
+
+    [Fact]
+    public void Sidecar_follows_CreateTable_under_model_default_schema()
+    {
+        using var ctx = new DefaultSchemaContext(new DbContextOptionsBuilder<DefaultSchemaContext>()
+            .UseNpgsql("Host=localhost;Database=ferret_test").Options);
+        var differ = ScaffoldHarness.DesignServices(ctx).GetRequiredService<IMigrationsModelDiffer>();
+
+        var ops = differ.GetDifferences(null, ctx.GetService<IDesignTimeModel>().Model.GetRelationalModel());
+
+        var created = ops.ToList().FindIndex(o => o is CreateTableOperation { Name: "ds_articles" });
+        created.Should().BeGreaterThanOrEqualTo(0);
+        IndexOfSql(ops, "CREATE TABLE IF NOT EXISTS").Should().Be(created + 1);
+    }
+
+    [SearchableEntity(Table = "ds_articles")]
+    [SearchGroup("content", FullTextConfig = "english")]
+    public sealed class DefaultSchemaArticle
+    {
+        public Guid Id { get; init; }
+
+        [Searchable(Backend = SearchBackend.FullText, Group = "content")]
+        public string Title { get; init; } = "";
+    }
+
+    private sealed class DefaultSchemaContext(DbContextOptions<DefaultSchemaContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder mb)
+        {
+            mb.Entity<DefaultSchemaArticle>().ToTable("ds_articles").HasKey(e => e.Id);
+            mb.UseFerretSearchableAnnotations(
+                EntityRegistry.Build([typeof(DefaultSchemaArticle)], new SnakeCaseNamingStrategy()),
+                [new FullTextSearchBackend(new PostgresDialect(), new FullTextOptions())],
+                new FullTextOptions());
+            // After the annotation writer, as a consumer may: the side-table annotation then carries no schema.
+            mb.HasDefaultSchema("traffic");
+        }
     }
 
     private sealed class OrphanSidecar

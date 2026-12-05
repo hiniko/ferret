@@ -1,6 +1,5 @@
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -23,7 +22,7 @@ internal sealed class EntityFrameworkKeyOverrideSource<TContext> : IEntityKeyOve
     {
         using var scope = _services.CreateScope();
         var options = scope.ServiceProvider.GetRequiredService<DbContextOptions<TContext>>();
-        using var isolated = BuildIsolatedContext(scope.ServiceProvider, options);
+        using var isolated = IsolatedContext.Build<TContext>(scope.ServiceProvider, options);
         var model = isolated.Model;
 
         var result = new Dictionary<Type, IReadOnlyList<string>>();
@@ -41,15 +40,5 @@ internal sealed class EntityFrameworkKeyOverrideSource<TContext> : IEntityKeyOve
         }
 
         return result;
-    }
-
-    // Same options minus the application service provider, so OnModelCreating cannot re-enter DI;
-    // ActivatorUtilities still resolves any extra constructor dependencies from services.
-    private static TContext BuildIsolatedContext(IServiceProvider services, DbContextOptions<TContext> options)
-    {
-        var coreExtension = ((DbContextOptions)options).FindExtension<CoreOptionsExtension>()
-            ?? new CoreOptionsExtension();
-        var strippedOptions = ((DbContextOptions)options).WithExtension(coreExtension.WithApplicationServiceProvider(null));
-        return ActivatorUtilities.CreateInstance<TContext>(services, strippedOptions);
     }
 }

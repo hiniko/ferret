@@ -6,7 +6,10 @@ namespace Ferret.Core.Backends.FullText;
 
 internal sealed record FullTextSqlContext
 {
+    /// <summary>Bare source table name; used for side-table naming.</summary>
     public required string SourceTable { get; init; }
+    /// <summary>Source table, already quoted and schema-qualified.</summary>
+    public required string QuotedSourceTable { get; init; }
     public required string IdColumn { get; init; }
     public required string SearchTerm { get; init; }
     public required IReadOnlyList<FullTextGroup> Groups { get; init; }
@@ -45,7 +48,7 @@ internal sealed class FullTextSqlBuilder
             var emptyKeyCols = ctx.KeyColumns is { Count: > 1 } ? ctx.KeyColumns : new[] { ctx.IdColumn };
             var emptyProjection = string.Join(", ", emptyKeyCols.Select(c => _dialect.QuoteIdentifier(c)));
             return new SearchSqlFragment(
-                $"SELECT {emptyProjection}, 0 AS total_count FROM {_dialect.QuoteIdentifier(ctx.SourceTable)} WHERE 1 = 0",
+                $"SELECT {emptyProjection}, 0 AS total_count FROM {ctx.QuotedSourceTable} WHERE 1 = 0",
                 []);
         }
 
@@ -149,7 +152,7 @@ internal sealed class FullTextSqlBuilder
             var emptyProjection = string.Join(", ", keyCols.Select(c => _dialect.QuoteIdentifier(c)));
             return new SearchSqlFragment(
                 $"SELECT {emptyProjection}, row_number() OVER (ORDER BY 1) AS rnk " +
-                $"FROM {_dialect.QuoteIdentifier(ctx.SourceTable)} WHERE 1 = 0",
+                $"FROM {ctx.QuotedSourceTable} WHERE 1 = 0",
                 []);
         }
 
@@ -249,7 +252,7 @@ internal sealed class FullTextSqlBuilder
                 where += arrayComposite
                     ? $" AND {BuildCompositeKeyMembership(ctx, "e")}"
                     : $" AND e.{_dialect.QuoteIdentifier(ctx.IdColumn)} = ANY({ctx.CandidateIdsParameterName})";
-            return $"SELECT {keyProjection} FROM {_dialect.QuoteIdentifier(ctx.SourceTable)} e WHERE {where}";
+            return $"SELECT {keyProjection} FROM {ctx.QuotedSourceTable} e WHERE {where}";
         }
 
         if (!arrayComposite)

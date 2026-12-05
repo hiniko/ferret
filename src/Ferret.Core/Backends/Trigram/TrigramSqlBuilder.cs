@@ -164,7 +164,9 @@ internal sealed class TrigramSqlBuilder
         for (var i = 0; i < hops.Count; i++)
         {
             var h = hops[i];
-            var hopTbl = _dialect.QuoteIdentifier(h.TableName);
+            var hopTbl = h.Schema is null
+                ? _dialect.QuoteIdentifier(h.TableName)
+                : $"{_dialect.QuoteIdentifier(h.Schema)}.{_dialect.QuoteIdentifier(h.TableName)}";
             var fkCol = _dialect.QuoteIdentifier(h.ForeignKeyColumn);
             var refKey = _dialect.QuoteIdentifier(h.ReferencedKeyColumn);
 

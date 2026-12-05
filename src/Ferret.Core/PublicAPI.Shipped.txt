@@ -313,18 +313,12 @@ static Ferret.Core.Backends.FullText.FullTextDdlBuilder.Backfill(string! sidecar
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.Backfill(string! sidecarTable, string? sidecarSchema, string! sourceTable, string? sourceSchema, string! idColumn, string! columnSuffix, System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Search.FullTextGroup!>! groups) -> string!
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.BackfillBatch(string! sidecarTable, string? sidecarSchema, string! sourceTable, string? sourceSchema, System.Collections.Generic.IReadOnlyList<string!>! keyColumns, string! columnSuffix, System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Search.FullTextGroup!>! groups, bool greaterThan) -> string!
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.BackfillBatch(string! sidecarTable, string? sidecarSchema, string! sourceTable, string? sourceSchema, string! idColumn, string! columnSuffix, System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Search.FullTextGroup!>! groups, bool greaterThan = true) -> string!
-static Ferret.Core.Backends.FullText.FullTextDdlBuilder.CreateChangeTrackingFunctionAndTrigger(string! joinedTable, string? joinedSchema, string! ownerTable, string? ownerSchema, System.Collections.Generic.IReadOnlyList<string!>! ownerKeyColumns, Ferret.Abstractions.Search.JoinPath! joinPath, string! functionName, string! triggerName, string! entityName, string! groupName) -> string!
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.CreateGroupIndex(string! sidecarTable, string? sidecarSchema, string! indexName, string! groupColumn) -> string!
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.CreateSidecarTable(string! sidecarTable, string? sidecarSchema, string! sourceTable, string? sourceSchema, System.Collections.Generic.IReadOnlyList<(string! Column, string! Type)>! keyParts) -> string!
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.CreateSidecarTable(string! sidecarTable, string? sidecarSchema, string! sourceTable, string? sourceSchema, string! idColumn, string! idColumnType) -> string!
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.CreateSyncFunctionAndTrigger(string! sidecarTable, string? sidecarSchema, string! sourceTable, string? sourceSchema, System.Collections.Generic.IReadOnlyList<string!>! keyColumns, string! functionName, string! triggerName, string! columnSuffix, System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Search.FullTextGroup!>! groups) -> string!
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.CreateSyncFunctionAndTrigger(string! sidecarTable, string? sidecarSchema, string! sourceTable, string? sourceSchema, string! idColumn, string! functionName, string! triggerName, string! columnSuffix, System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Search.FullTextGroup!>! groups) -> string!
-static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropChangeTrackingFunctionAndTrigger(string! joinedTable, string? joinedSchema, string! functionName, string! triggerName) -> string!
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropGroupColumn(string! sidecarTable, string? sidecarSchema, string! groupColumn) -> string!
-static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropGroupIndex(string! indexName) -> string!
-static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropSyncFunctionAndTrigger(string! sourceTable, string? sourceSchema, string! functionName, string! triggerName) -> string!
-static Ferret.Core.Backends.FullText.FullTextDdlBuilder.EnqueueReindexJob(string! entity, string! group, int batchSize) -> string!
-static Ferret.Core.Backends.FullText.FullTextDdlBuilder.EnsureReindexJobsTable() -> string!
 static Ferret.Core.Backends.FullText.FullTextSidecarNaming.ChangeTrackingFunctionName(string! ownerTable, string! joinedTable, string? joinedSchema = null) -> string!
 static Ferret.Core.Backends.FullText.FullTextSidecarNaming.ChangeTrackingTriggerName(string! ownerTable, string! joinedTable, string? joinedSchema = null) -> string!
 static Ferret.Core.Backends.FullText.FullTextSidecarNaming.ColumnName(string! group, Ferret.Core.Backends.FullText.FullTextOptions! opts) -> string!
@@ -335,7 +329,6 @@ static Ferret.Core.Backends.FullText.FullTextSidecarNaming.TableName(string! sou
 static Ferret.Core.Backends.Vector.VectorDdlBuilder.AddGroupColumn(string! sidecarTable, string? sidecarSchema, string! column, int dimensions) -> string!
 static Ferret.Core.Backends.Vector.VectorDdlBuilder.CreateGroupIndex(string! sidecarTable, string? sidecarSchema, string! indexName, string! column, int m, int efConstruction) -> string!
 static Ferret.Core.Backends.Vector.VectorDdlBuilder.CreateSidecarTable(string! sidecarTable, string? sidecarSchema, string! sourceTable, string? sourceSchema, string! idColumn, string! idColumnType) -> string!
-static Ferret.Core.Backends.Vector.VectorDdlBuilder.CreateVersionRegistry(string? schema) -> string!
 static Ferret.Core.Backends.Vector.VectorDdlBuilder.DropGroupColumn(string! sidecarTable, string? sidecarSchema, string! column) -> string!
 static Ferret.Core.Backends.Vector.VectorDdlBuilder.DropGroupIndex(string? sidecarSchema, string! indexName) -> string!
 static Ferret.Core.Backends.Vector.VectorDdlBuilder.EnsureExtension() -> string!
@@ -346,8 +339,6 @@ static Ferret.Core.Backends.Vector.VectorSidecarNaming.SyncJobEntity(string! sou
 static Ferret.Core.Backends.Vector.VectorSidecarNaming.TableName(string! sourceTable, Ferret.Core.Backends.Vector.VectorOptions! options) -> string!
 static Ferret.Core.Backends.Vector.VectorVersionRegistry.EnsureConfigDims(int providerDims, int columnDims, string! entity, string! group) -> void
 static Ferret.Core.Backends.Vector.VectorVersionRegistry.EnsureMatch(Ferret.Core.Backends.Vector.VectorVersionRow? active, string! entity, string! group, string! configuredModel, int configuredDims) -> void
-static Ferret.Core.Backends.Vector.VectorVersionRegistry.GetActiveAsync(Npgsql.NpgsqlConnection! connection, string! entity, string! group, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Ferret.Core.Backends.Vector.VectorVersionRow?>!
-static Ferret.Core.Backends.Vector.VectorVersionRegistry.UpsertActiveAsync(Npgsql.NpgsqlConnection! connection, string! entity, string! group, string! model, int dimensions, string! columnName, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 static Ferret.Core.Backends.Vector.VectorVersionRow.operator !=(Ferret.Core.Backends.Vector.VectorVersionRow? left, Ferret.Core.Backends.Vector.VectorVersionRow? right) -> bool
 static Ferret.Core.Backends.Vector.VectorVersionRow.operator ==(Ferret.Core.Backends.Vector.VectorVersionRow? left, Ferret.Core.Backends.Vector.VectorVersionRow? right) -> bool
 static Ferret.Core.DependencyInjection.FerretServiceCollectionExtensions.AddFerret(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Ferret.Core.Configuration.FerretOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

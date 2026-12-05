@@ -122,7 +122,7 @@ public class FullTextMigrationEndToEndTests
             .OfType<SqlOperation>().ToList();
 
         ops.Should().ContainSingle(o => o.Sql.Contains("CREATE TABLE IF NOT EXISTS \"ft_products_search\"", StringComparison.Ordinal));
-        ops.Should().NotContain(o => o.Sql.Contains("CREATE TABLE IF NOT EXISTS \"ferret_reindex_jobs\"", StringComparison.Ordinal));
+        ops.Should().NotContain(o => o.Sql.Contains("CREATE TABLE IF NOT EXISTS \"public\".\"ferret_reindex_jobs\"", StringComparison.Ordinal));
 
         await MigrationApply.ApplyAsync(ctx, ops, designModel);
 
@@ -177,7 +177,7 @@ public class FullTextMigrationEndToEndTests
 
         // The group is default-Inline, yet a joined-table trigger is emitted, so the
         // jobs table MUST be ensured and ordered before the trigger that references it.
-        var jobs = ops.FindIndex(o => o.Sql.Contains("CREATE TABLE IF NOT EXISTS \"ferret_reindex_jobs\"", StringComparison.Ordinal));
+        var jobs = ops.FindIndex(o => o.Sql.Contains("CREATE TABLE IF NOT EXISTS \"public\".\"ferret_reindex_jobs\"", StringComparison.Ordinal));
         var trigger = ops.FindIndex(o => o.Sql.Contains("ft_jorders__ft_reviews_ct", StringComparison.Ordinal));
         jobs.Should().BeGreaterThanOrEqualTo(0);
         trigger.Should().BeGreaterThan(jobs);

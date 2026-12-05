@@ -49,7 +49,7 @@ public class ReindexJobProcessorTests
         };
         ActivitySource.AddActivityListener(listener);
 
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor("public");
         var lastId = await processor.RunRangeAsync(
             conn, Request(), id => { committed.Add(id); return Task.CompletedTask; }, CancellationToken.None);
 
@@ -84,7 +84,7 @@ public class ReindexJobProcessorTests
         await ReindexTestSchema.ResetAsync(conn);
 
         var committed = new List<object>();
-        var processor = new ReindexJobProcessor();
+        var processor = new ReindexJobProcessor("public");
         var lastId = await processor.RunRangeAsync(
             conn, Request(), id => { committed.Add(id); return Task.CompletedTask; }, CancellationToken.None);
 

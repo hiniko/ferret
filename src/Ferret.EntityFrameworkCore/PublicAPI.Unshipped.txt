@@ -1,1 +1,6 @@
 #nullable enable
+Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions
+Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions.FerretEntityFrameworkOptions() -> void
+Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions.UseEfModelNaming() -> Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions!
+static Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkExtensions.AddFerretEntityFrameworkCore<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkExtensions.AddFerretEntityFrameworkQueryService<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

@@ -45,8 +45,16 @@ public static class FerretServiceCollectionExtensions
                     overrides[type] = keys;
             }
 
+            var efNaming = new Dictionary<Type, EntityNaming>();
+            foreach (var source in sp.GetServices<IEntityNamingSource>())
+            {
+                foreach (var (type, names) in source.GetNaming(entityTypes))
+                    efNaming[type] = names;
+            }
+
             return EntityRegistry.Build(entityTypes, naming, ftDefaults,
-                overrides.Count > 0 ? overrides : null);
+                overrides.Count > 0 ? overrides : null,
+                efNaming.Count > 0 ? efNaming : null);
         }
 
         services.AddSingleton(BuildRegistry);
@@ -69,6 +77,7 @@ public static class FerretServiceCollectionExtensions
                 new ReindexRunner(
                     sp.GetRequiredService<EntityRegistry>(),
                     sp.GetRequiredService<FullTextOptions>(),
+                    sp.GetRequiredService<FerretRuntimeOptions>(),
                     sp.GetService<ILogger<ReindexRunner>>()));
         }
 
@@ -98,6 +107,7 @@ public static class FerretServiceCollectionExtensions
         {
             SlowQueryThresholdMs = builder.Options.SlowQueryThresholdMs,
             LogStatements = builder.Options.LogStatements,
+            FerretSchema = builder.Options.FerretSchema,
         });
 
         // No IFerretQueryService here: an IFerretSession owns a connection and is built
