@@ -115,6 +115,26 @@ public class MultiSearchEndToEndTests
     }
 
     [Fact]
+    public async Task Arm_filter_restricts_before_top_k()
+    {
+        await SeedAsync();
+        var (engine, session) = Engine();
+
+        // "Moby Hidden" ties "Moby Dickens" on distance and loses the key tie-break, so it
+        // ranks below PerEntityLimit(1); a filter applied after top-k would leave the group empty.
+        var result = await engine.MultiSearchAsync(session, q => q
+            .Search("moby")
+            .PerEntityLimit(1)
+            .Entity<Author>(a => new Author { Name = a.Name },
+                o => o.Filter(new FilterClause
+                {
+                    Field = "Email", Operator = FilterOperator.Equals, Value = "hidden@sea.org",
+                })));
+
+        result.HitsOf<Author>().Should().ContainSingle().Which.Name.Should().Be("Moby Hidden");
+    }
+
+    [Fact]
     public async Task No_matches_yields_empty_groups()
     {
         await SeedAsync();

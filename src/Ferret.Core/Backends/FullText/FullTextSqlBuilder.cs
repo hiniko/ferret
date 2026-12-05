@@ -183,12 +183,20 @@ internal sealed class FullTextSqlBuilder
             : "id";
 
         var sb = new StringBuilder();
+        // Source scope: the same candidates_ids CTE BuildRanking uses, so the source table (and
+        // its RLS policies) bounds the ranked candidates before the LIMIT.
+        if (ctx.CandidatePredicateSql is not null)
+            sb.Append("WITH candidates_ids AS (")
+              .Append(BuildCandidatesSelect(ctx, composite, arrayComposite: false, hasCandidateIds: false))
+              .AppendLine(")");
         sb.Append("SELECT ").Append(candProjection).Append(", row_number() OVER (ORDER BY rank DESC, ").Append(candProjection).AppendLine(") AS rnk");
         sb.AppendLine("FROM (");
         sb.Append("    SELECT ").Append(innerProjection).Append(", ");
         EmitRankExpr(sb, ctx, configAliases);
         sb.AppendLine(" AS rank");
         sb.Append("    FROM ").Append(sidecarQ).AppendLine(" s");
+        if (ctx.CandidatePredicateSql is not null)
+            sb.Append("    INNER JOIN candidates_ids c ON ").Append(BuildCandidateJoin(ctx, composite, idQuoted)).AppendLine();
         foreach (var (cfg, alias) in configAliases)
         {
             sb.Append("    CROSS JOIN (SELECT ").Append(parserFn).Append('(')
@@ -245,8 +253,10 @@ internal sealed class FullTextSqlBuilder
         // key column projected, even when there is no candidate array at all.
         if (ctx.CandidatePredicateSql is { } predicate)
         {
-            var keyCols = entityComposite ? ctx.KeyColumns! : new[] { ctx.IdColumn };
-            var keyProjection = string.Join(", ", keyCols.Select(c => $"e.{_dialect.QuoteIdentifier(c)}"));
+            // Single key: alias to "id", the column the join (c.id) and the unnest path use.
+            var keyProjection = entityComposite
+                ? string.Join(", ", ctx.KeyColumns!.Select(c => $"e.{_dialect.QuoteIdentifier(c)}"))
+                : $"e.{_dialect.QuoteIdentifier(ctx.IdColumn)} AS id";
             var where = predicate;
             if (hasCandidateIds)
                 where += arrayComposite

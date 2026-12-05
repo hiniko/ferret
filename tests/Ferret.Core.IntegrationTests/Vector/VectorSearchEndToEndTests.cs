@@ -194,8 +194,10 @@ public class VectorSearchEndToEndTests
         const int limit = 20;
         var searchTerm = bodies[500];
 
-        await using var spLow  = BuildServices(provider, efSearch: 1);
-        await using var spHigh = BuildServices(provider, efSearch: 1000);
+        // WhenFiltered: under Always, Auto routing sends this 1000-row table to the exact scan,
+        // which ef_search does not bound; the gate needs the unscoped HNSW path.
+        await using var spLow  = BuildServices(provider, efSearch: 1, SourceScoping.WhenFiltered);
+        await using var spHigh = BuildServices(provider, efSearch: 1000, SourceScoping.WhenFiltered);
 
         var engineLow  = spLow.GetRequiredService<IFerretEngine>();
         var engineHigh = spHigh.GetRequiredService<IFerretEngine>();
@@ -232,11 +234,13 @@ public class VectorSearchEndToEndTests
             "ef_search=1 caps the candidate list below LIMIT={0}, so fewer rows come back — proving SET LOCAL hnsw.ef_search reached the ranking SELECT", limit);
     }
 
-    private static ServiceProvider BuildServices(FakeEmbeddingProvider provider, int efSearch)
+    private static ServiceProvider BuildServices(
+        FakeEmbeddingProvider provider, int efSearch, SourceScoping scoping = SourceScoping.Always)
     {
         var sc = new ServiceCollection();
         sc.AddLogging();
         sc.AddFerret(o => o.ScanAssembly(typeof(VDoc).Assembly)
+            .UseSourceScoping(scoping)
             .UseVectorSearch(v => { v.UseEmbeddingProvider(_ => provider); v.EfSearch = efSearch; }));
         return sc.BuildServiceProvider();
     }

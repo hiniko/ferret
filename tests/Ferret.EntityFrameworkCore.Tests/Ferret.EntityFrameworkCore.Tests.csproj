@@ -12,6 +12,9 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../Ferret.Core.IntegrationTests/Tenancy/RlsHarness.cs" Link="RlsHarness.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/Ferret.EntityFrameworkCore/Ferret.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../src/Ferret.Migrations/Ferret.Migrations.csproj" />
   </ItemGroup>

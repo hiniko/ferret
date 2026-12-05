@@ -2,6 +2,7 @@ using System.Globalization;
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Exporters;
+using BenchmarkDotNet.Filters;
 using BenchmarkDotNet.Exporters.Json;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
@@ -17,7 +18,12 @@ public sealed class BenchmarkConfig : ManualConfig
     {
         AddExporter(MarkdownExporter.GitHub);
         AddExporter(JsonExporter.Full);
+        AddColumnProvider(DefaultColumnProviders.Instance);
         AddColumn(ExplainTotalCostColumn);
+        // Routing only exists for vector: AlwaysIndex full-text duplicates AlwaysAuto.
+        AddFilter(new SimpleFilter(bc =>
+            !(bc.Descriptor.WorkloadMethod.Name == nameof(SourceScopingBenchmark.FullTextOffset)
+              && bc.Parameters.Items.Any(p => p.Name == "Variant" && p.Value is ScopingVariant.AlwaysIndex))));
         WithArtifactsPath("BenchmarkArtifacts");
     }
 }

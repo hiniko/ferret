@@ -7,6 +7,7 @@ public static class BenchmarkProgram
     public static Type[] GetBenchmarkTypes() =>
     [
         typeof(SearchJoinDepthBenchmark),
+        typeof(SourceScopingBenchmark),
     ];
 
     public static int Run(string[] args)

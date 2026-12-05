@@ -66,6 +66,65 @@ public class HybridSearchEndToEndTests
         public string Body { get; init; } = "";
     }
 
+    // Variant: a filterable column, for filtered hybrid search.
+    [SearchableEntity(Table = "hdocs")]
+    [SearchGroup("content", FullTextConfig = "english")]
+    public sealed class HDocFiltered : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; init; }
+
+        [Searchable(Backend = SearchBackend.FullText, Group = "content")]
+        public string Title { get; init; } = "";
+
+        [Searchable(Backend = SearchBackend.Vector, Group = "content", EmbeddingDimensions = 8)]
+        public string Body { get; init; } = "";
+
+        [Filterable]
+        public string Category { get; init; } = "";
+    }
+
+    [SkippableFact]
+    public async Task Hybrid_with_caller_filter_returns_filtered_fused_results()
+    {
+        var provider = new FakeEmbeddingProvider(8);
+        const string term = "reindexing";
+
+        // Every doc matches both arms; only the filter separates them. Limit 2 gives each arm a
+        // depth of 10 (limit * CandidateDepth 5), and 12 dropped docs outrank the kept ones in
+        // both arms (title repeats the term; body equals it, vector distance 0), so a filter
+        // applied after top-k would leave the page empty.
+        var drops = Enumerable.Range(1, 12)
+            .Select(i => (Id: Guid.NewGuid(), Title: $"reindexing reindexing {i}", Body: term))
+            .ToList();
+        var keep1 = (Id: Guid.NewGuid(), Title: "reindexing patterns", Body: "reindexing patterns");
+        var keep2 = (Id: Guid.NewGuid(), Title: "reindexing strategies", Body: "reindexing strategies");
+
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await SeedAsync(conn, provider, [.. drops, keep1, keep2]);
+        await conn.ExecuteAsync("UPDATE hdocs SET category = 'drop' WHERE id = ANY(@ids)",
+            new { ids = drops.Select(d => d.Id).ToArray() });
+
+        // Premise: neither arm's unfiltered top 10 holds a kept doc.
+        var vec = await provider.EmbedAsync(term, default);
+        var qvec = "[" + string.Join(",", vec.Select(f => f.ToString(CultureInfo.InvariantCulture))) + "]";
+        var col = VectorSidecarNaming.ColumnName("content", new VectorOptions(), VectorSidecarNaming.CurrentVersion);
+        var topFt = await conn.QueryAsync<Guid>(
+            "SELECT id FROM hdocs_search ORDER BY ts_rank_cd(content_tsv, websearch_to_tsquery('english', @term)) DESC LIMIT 10",
+            new { term });
+        var topVec = await conn.QueryAsync<Guid>(
+            $"SELECT id FROM \"{VectorSidecarNaming.TableName("hdocs", new VectorOptions())}\" ORDER BY \"{col}\" <=> @qvec::vector LIMIT 10",
+            new { qvec });
+        topFt.Concat(topVec).Should().NotContain([keep1.Id, keep2.Id]);
+
+        await using var sp = BuildServices<HDocFiltered>(provider, efSearch: 40);
+        var result = await SearchAsync<HDocFiltered>(sp, term, limit: 2,
+            [new FilterClause { Field = "Category", Operator = FilterOperator.Equals, Value = "keep" }]);
+
+        result.TotalCount.Should().Be(2);
+        result.Items.Select(d => d.Id).Should().BeEquivalentTo([keep1.Id, keep2.Id]);
+    }
+
     [SkippableFact]
     public async Task Rrf_consensus_ranks_doc_matched_by_both_backends_first()
     {
@@ -116,8 +175,10 @@ public class HybridSearchEndToEndTests
         // the vector arm — isolating the ef_search row-count signal.
         var term = rows[500].Body;
 
-        await using var spLow  = BuildServices<HDoc>(provider, efSearch: 1);
-        await using var spHigh = BuildServices<HDoc>(provider, efSearch: 1000);
+        // WhenFiltered: under Always, Auto routing sends this 1000-row table to the exact scan,
+        // which ef_search does not bound; the gate needs the unscoped HNSW path.
+        await using var spLow  = BuildServices<HDoc>(provider, efSearch: 1, SourceScoping.WhenFiltered);
+        await using var spHigh = BuildServices<HDoc>(provider, efSearch: 1000, SourceScoping.WhenFiltered);
 
         var low  = await SearchAsync<HDoc>(spLow,  term, limit);
         var high = await SearchAsync<HDoc>(spHigh, term, limit);
@@ -180,19 +241,22 @@ public class HybridSearchEndToEndTests
             "vector Weight=10 makes the vector-only doc's RRF contribution (10/(k+1)) dominate the full-text-only doc (1/(k+1))");
     }
 
-    private static ServiceProvider BuildServices<T>(FakeEmbeddingProvider provider, int efSearch)
+    private static ServiceProvider BuildServices<T>(
+        FakeEmbeddingProvider provider, int efSearch, SourceScoping scoping = SourceScoping.Always)
         where T : class
     {
         var sc = new ServiceCollection();
         sc.AddLogging();
         sc.AddFerret(o => o.ScanAssembly(typeof(T).Assembly)
+            .UseSourceScoping(scoping)
             .UseFullTextSearch(ft => ft.DefaultConfig = "english")
             .UseVectorSearch(v => { v.UseEmbeddingProvider(_ => provider); v.EfSearch = efSearch; })
             .UseHybridSearch(_ => { }));
         return sc.BuildServiceProvider();
     }
 
-    private async Task<OffsetResult<T>> SearchAsync<T>(ServiceProvider sp, string term, int limit)
+    private async Task<OffsetResult<T>> SearchAsync<T>(
+        ServiceProvider sp, string term, int limit, IReadOnlyList<FilterClause>? filter = null)
         where T : class
     {
         var engine = sp.GetRequiredService<IFerretEngine>();
@@ -202,7 +266,7 @@ public class HybridSearchEndToEndTests
             ct => Task.FromResult<DbConnection>(new NpgsqlConnection(csb.ConnectionString)),
             dialect);
         return await engine.SearchOffsetAsync<T, Guid>(session,
-            new PagedQuery<T, Guid> { Mode = PaginationMode.Offset, Search = term, Limit = limit });
+            new PagedQuery<T, Guid> { Mode = PaginationMode.Offset, Search = term, Limit = limit, Filter = filter ?? [] });
     }
 
     private static Task SeedAsync(
@@ -225,7 +289,7 @@ public class HybridSearchEndToEndTests
             DROP TABLE IF EXISTS "{sidecar}" CASCADE;
             DROP TABLE IF EXISTS hdocs_search CASCADE;
             DROP TABLE IF EXISTS hdocs CASCADE;
-            CREATE TABLE hdocs (id uuid PRIMARY KEY, title text NOT NULL, body text NOT NULL);
+            CREATE TABLE hdocs (id uuid PRIMARY KEY, title text NOT NULL, body text NOT NULL, category text NOT NULL DEFAULT 'keep');
 
             CREATE TABLE hdocs_search (
                 id uuid PRIMARY KEY REFERENCES hdocs(id) ON DELETE CASCADE,

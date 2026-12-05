@@ -2,7 +2,6 @@ using System.Data.Common;
 using System.Globalization;
 using Dapper;
 using Ferret.Abstractions;
-using Ferret.Core.Backends.Hybrid;
 using Ferret.Core.Backends.Vector;
 using Ferret.Core.Embeddings;
 using Ferret.Core.Engine;
@@ -18,7 +17,7 @@ namespace Ferret.Core.IntegrationTests.Vector;
 
 /// <summary>
 /// Edge-path coverage for selectivity-based filter routing (docs/vector-filtering.md):
-/// the exact-scan statement-timeout fallback, the hybrid+filter v1 guard, the
+/// the exact-scan statement-timeout fallback, the
 /// <see cref="VectorFilterStrategy.Auto"/> boundary at exactly <c>ExactScanThreshold</c>, an
 /// always-false filter, and both <see cref="HnswIterativeScan"/> modes with a filter. The happy
 /// paths (50k-row selective/mild filters) are covered by
@@ -49,22 +48,6 @@ public class VectorFilterRoutingEdgeTests
 
         [Searchable(Backend = SearchBackend.Vector, Group = "content", EmbeddingDimensions = Dimensions)]
         public string Body { get; init; } = "";
-
-        [Filterable]
-        public string Region { get; init; } = "";
-    }
-
-    [SearchableEntity(Table = "vdocs_routing_edge")]
-    [SearchGroup("content", FullTextConfig = "english")]
-    public sealed class HybridDoc : ISearchableEntity<int>
-    {
-        public int Id { get; init; }
-
-        [Searchable(Backend = SearchBackend.FullText, Group = "content")]
-        public string Body { get; init; } = "";
-
-        [Searchable(Backend = SearchBackend.Vector, Group = "content", EmbeddingDimensions = Dimensions)]
-        public string Vec { get; init; } = "";
 
         [Filterable]
         public string Region { get; init; } = "";
@@ -126,28 +109,6 @@ public class VectorFilterRoutingEdgeTests
         {
             FerretEngine.ExactScanStatementTimeoutMs = original;
         }
-    }
-
-    [SkippableFact]
-    public async Task Hybrid_search_with_filter_throws_not_supported()
-    {
-        var provider = new FakeEmbeddingProvider(Dimensions);
-        await using var sp = BuildHybridServices(provider);
-        var engine = sp.GetRequiredService<IFerretEngine>();
-        var dialect = sp.GetRequiredService<ISqlDialect>();
-        await using var session = OpenSessionFor(dialect);
-
-        var act = async () => await engine.SearchOffsetAsync<HybridDoc, int>(session,
-            new PagedQuery<HybridDoc, int>
-            {
-                Mode = PaginationMode.Offset,
-                Search = SearchTerm,
-                Limit = 10,
-                Filter = [new FilterClause { Field = "Region", Operator = FilterOperator.Equals, Value = "emea" }],
-            });
-
-        var ex = await act.Should().ThrowAsync<NotSupportedException>();
-        ex.Which.Message.Should().Contain("not supported in v1");
     }
 
     [SkippableFact]
@@ -284,21 +245,6 @@ public class VectorFilterRoutingEdgeTests
                 v.UseEmbeddingProvider(_ => provider);
                 configure(v);
             }));
-        return sc.BuildServiceProvider();
-    }
-
-    private static ServiceProvider BuildHybridServices(FakeEmbeddingProvider provider)
-    {
-        var sc = new ServiceCollection();
-        sc.AddLogging();
-        sc.AddFerret(o => o.ScanAssembly(typeof(HybridDoc).Assembly)
-            .UseFullTextSearch(ft => ft.DefaultConfig = "english")
-            .UseVectorSearch(v =>
-            {
-                v.UseEmbeddingProvider(_ => provider);
-                v.EfSearch = 40;
-            })
-            .UseHybridSearch(_ => { }));
         return sc.BuildServiceProvider();
     }
 
