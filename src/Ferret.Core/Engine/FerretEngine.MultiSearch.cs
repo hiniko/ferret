@@ -92,14 +92,15 @@ internal sealed partial class FerretEngine
                     $"Entity '{model.TableName}': vector and hybrid backends are not supported in multisearch v1; trigram and fulltext only.");
             }
 
-            arms.Add(BuildArm(session, model, definitions[i], term, query.PerEntityLimit));
+            arms.Add(BuildArm(session, model, definitions[i], term, query.PerEntityLimit,
+                ResolveBaseClauses(model, query.DisabledBaseFilters)));
         }
         return arms;
     }
 
     private MultiSearchArm BuildArm(
         IFerretSession session, EntityModel model, MultiSearchEntityDefinition definition,
-        string term, int perEntityLimit)
+        string term, int perEntityLimit, IReadOnlyList<FilterClause> baseClauses)
     {
         var dialect = session.Dialect;
         var meta = EntityMetadata.From(model, dialect);
@@ -109,7 +110,7 @@ internal sealed partial class FerretEngine
 
         // Scope rule as in single-entity search: the full-text arm takes the scope, trigram
         // (already reading the source table) the bare predicate. Both restrict before top-k.
-        var (predicate, scope) = BuildScope(definition.Filters, [], meta, "e", "f", 0);
+        var (predicate, scope) = BuildScope(definition.Filters, baseClauses, meta, "e", "f", 0);
 
         var request = new RankedCandidateRequest
         {

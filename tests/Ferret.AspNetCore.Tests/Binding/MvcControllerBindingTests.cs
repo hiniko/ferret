@@ -136,6 +136,14 @@ public sealed class MvcControllerBindingTests : IAsyncLifetime
         e.SortCount.Should().Be(1);
     }
 
+    [Fact]
+    public async Task Disabled_base_filters_on_the_query_string_changes_nothing()
+    {
+        var res = await _client.GetAsync("/bind-disabled?q=a&disabled_base_filters=SoftDelete&DisabledBaseFilters=SoftDelete");
+        res.EnsureSuccessStatusCode();
+        (await res.Content.ReadFromJsonAsync<string[]>()).Should().BeEmpty();
+    }
+
     public sealed record Echo(
         string? Q, int? Limit, int SortCount, int FilterCount,
         int FieldCount, int? Page, bool Count);
@@ -151,6 +159,10 @@ public sealed class BindingProbeController : ControllerBase
     [HttpGet("/bind-collide")]
     public MvcControllerBindingTests.Echo Collide([FromQuery] OffsetApiQuery q) =>
         new(q.Q, q.Limit, q.Sort.Count, q.Filter.Count, q.Fields.Count, q.Page, q.Count);
+
+    [HttpGet("/bind-disabled")]
+    public IReadOnlyCollection<string> Disabled([FromQuery] OffsetApiQuery query) =>
+        query.ToPagedQuery<BindingProbeController, Guid>(new PaginationDefaults(25, 100)).DisabledBaseFilters;
 
     [HttpGet("/bind-cursor")]
     public MvcControllerBindingTests.Echo Cursor([FromQuery] CursorApiQuery query) =>
