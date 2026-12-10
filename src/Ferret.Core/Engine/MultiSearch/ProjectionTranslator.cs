@@ -57,6 +57,29 @@ internal static class ProjectionTranslator
         return new CompiledProjection { ColumnNames = columns, Materializer = materializer };
     }
 
+    private static readonly MethodInfo SlotMethod =
+        typeof(ProjectionTranslator).GetMethod(nameof(Slot), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    /// <summary>
+    /// Unboxes a raw Npgsql value into <typeparamref name="T"/>. Npgsql returns timestamptz/date as
+    /// <see cref="DateTime"/> and time as <see cref="TimeSpan"/> by default, so those need converting
+    /// for DateTimeOffset/DateOnly/TimeOnly properties; a plain cast would throw.
+    /// </summary>
+    internal static T Slot<T>(object? raw)
+    {
+        if (raw is null) return (T)raw!;
+        var target = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
+        object value = raw switch
+        {
+            DateTime dt when target == typeof(DateTimeOffset) =>
+                new DateTimeOffset(dt.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(dt, DateTimeKind.Utc) : dt),
+            DateTime dt when target == typeof(DateOnly) => DateOnly.FromDateTime(dt),
+            TimeSpan ts when target == typeof(TimeOnly) => TimeOnly.FromTimeSpan(ts),
+            _ => raw,
+        };
+        return (T)value;
+    }
+
     /// <summary>
     /// Replaces each entity-parameter property access with a typed read from the values array,
     /// assigning slots in visit order. Rejects any other reference to the entity parameter.
@@ -99,8 +122,9 @@ internal static class ProjectionTranslator
 
             var slot = _columns.Count;
             _columns.Add(column);
-            return Expression.Convert(
-                Expression.ArrayIndex(_valuesParam, Expression.Constant(slot)), node.Type);
+            return Expression.Call(
+                SlotMethod.MakeGenericMethod(node.Type),
+                Expression.ArrayIndex(_valuesParam, Expression.Constant(slot)));
         }
 
         protected override Expression VisitMethodCall(MethodCallExpression node)

@@ -42,6 +42,17 @@ public class MultiSearchEndToEndTests
         [Searchable] public string Label { get; set; } = "";
     }
 
+    [SearchableEntity(Table = "ms_stamps")]
+    public sealed class Stamp : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; set; }
+        [Searchable] public string Name { get; set; } = "";
+        public DateTimeOffset? DeletedAt { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
+        public DateOnly? Day { get; set; }
+        public TimeOnly? At { get; set; }
+    }
+
     [SearchableEntity(Table = "ms_vdocs")]
     public sealed class VectorDoc : ISearchableEntity<Guid>
     {
@@ -200,6 +211,50 @@ public class MultiSearchEndToEndTests
                 .Types("nope")
                 .Entity<Author>(a => new Author { Name = a.Name })))
             .Should().ThrowAsync<ArgumentException>().WithMessage("*nope*ms_authors*");
+    }
+
+    [Fact]
+    public async Task Projection_materialises_timestamptz_date_time_into_modern_clr_types()
+    {
+        await SeedAsync();
+        var deleted = new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.Zero);
+        await using (var conn = new NpgsqlConnection(_fx.ConnectionString))
+        {
+            await conn.ExecuteAsync("""
+                CREATE TABLE IF NOT EXISTS ms_stamps (
+                    id uuid PRIMARY KEY, name text NOT NULL,
+                    deleted_at timestamptz NULL, created_at timestamptz NOT NULL,
+                    day date NULL, at time NULL);
+                TRUNCATE ms_stamps;
+                """);
+            await conn.ExecuteAsync(
+                "INSERT INTO ms_stamps (id, name, deleted_at, created_at, day, at) VALUES (@Id, @Name, @D, @C, @Day, @At)",
+                new[]
+                {
+                    new { Id = Guid.NewGuid(), Name = "stampset", D = (DateTimeOffset?)deleted, C = deleted,
+                          Day = (DateTime?)new DateTime(2026, 3, 4), At = (TimeSpan?)new TimeSpan(5, 6, 7) },
+                    new { Id = Guid.NewGuid(), Name = "stampnull", D = (DateTimeOffset?)null, C = deleted,
+                          Day = (DateTime?)null, At = (TimeSpan?)null },
+                });
+        }
+        var (engine, session) = Engine();
+
+        var result = await engine.MultiSearchAsync(session, q => q
+            .Search("stamp")
+            .PerEntityLimit(5)
+            .Entity<Stamp>(s => new Stamp
+            {
+                Name = s.Name, DeletedAt = s.DeletedAt, CreatedAt = s.CreatedAt, Day = s.Day, At = s.At,
+            }));
+
+        var hits = result.HitsOf<Stamp>().ToDictionary(h => h.Name);
+        hits["stampset"].DeletedAt.Should().Be(deleted);
+        hits["stampset"].CreatedAt.Should().Be(deleted);
+        hits["stampset"].Day.Should().Be(new DateOnly(2026, 3, 4));
+        hits["stampset"].At.Should().Be(new TimeOnly(5, 6, 7));
+        hits["stampnull"].DeletedAt.Should().BeNull();
+        hits["stampnull"].Day.Should().BeNull();
+        hits["stampnull"].At.Should().BeNull();
     }
 
     [Fact]
