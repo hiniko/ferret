@@ -8,8 +8,11 @@ namespace Ferret.Core.IntegrationTests.Fixtures;
 
 public sealed class PgVectorFixture : IAsyncLifetime
 {
+    // Pinned: pgvector 1.0.0 (the floating pg17 tag) no longer lets hnsw.ef_search=1 return fewer
+    // rows than LIMIT, which the ef_search gate tests (Recall_changes_with_ef_search,
+    // Ef_search_caps_vector_arm_in_the_fused_query) rely on.
     private readonly PostgreSqlContainer _container = new PostgreSqlBuilder()
-        .WithImage(Environment.GetEnvironmentVariable("FERRET_PGVECTOR_IMAGE") ?? "pgvector/pgvector:pg17")
+        .WithImage(Environment.GetEnvironmentVariable("FERRET_PGVECTOR_IMAGE") ?? "pgvector/pgvector:0.8.2-pg17")
         .WithCleanUp(true)
         .Build();
 
