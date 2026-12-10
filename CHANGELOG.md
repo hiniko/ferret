@@ -32,6 +32,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Fixed
 
+- Multi-search projection no longer throws `InvalidCastException` when a `timestamptz` column is projected into a `DateTimeOffset`/`DateTimeOffset?` property (likewise `date` into `DateOnly` and `time` into `TimeOnly`).
 - Full-text, vector, hybrid and multi-search queries, and full-text reindex, now read side tables in `SidecarSchema ?? entity schema` and the source table by its schema-qualified name. Entities outside `public` previously returned empty results or failed.
 - Migrations: re-emitting the full-text sync trigger (altering a group, or adding a second group to an entity that has one) failed with 42710 "trigger already exists"; it (and the joined-table change-tracking trigger) is now `CREATE OR REPLACE TRIGGER`. A schema name containing the table name or `TBD` is no longer mangled in the trigram index SQL.
 - Trigram joined-table hops are schema-qualified when the joined entity has a schema.
