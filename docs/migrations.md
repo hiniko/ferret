@@ -136,8 +136,8 @@ Existing migrations are unaffected. Confirm your snapshot carries over cleanly: 
 `dotnet ef migrations remove`.
 
 Databases migrated by 0.1.x have joined-table trigger functions that enqueue the entity type
-name into `ferret_reindex_jobs.entity`; 0.2.0 enqueues the source table name (see the
-changelog). Regenerate those functions, either:
+name into `ferret_reindex_jobs.entity`; 0.2.0 enqueues the source table name (see the 0.2.0
+release notes). Regenerate those functions, either:
 
 - **Drop and re-add the group** across two migrations. This rebuilds the group's side-table
   column and GIN index from scratch (a full backfill).

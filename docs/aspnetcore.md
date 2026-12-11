@@ -104,14 +104,17 @@ would add an `IFerretQueryService` that builds a `DapperSession` per call, mirro
 | Parameter    | Applies to | Meaning |
 |--------------|------------|---------|
 | `q`          | both       | Full-text / trigram search term |
-| `fields`     | both       | Comma-separated property names to search |
+| `fields`     | both       | Property names to search: comma-separated and/or repeated (`fields=Name,Sku`) |
 | `filter`     | both       | `Field:op:value`, repeatable. Ops: `eq`, `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in`, `isnull`, `notnull` (`isnull`/`notnull` take no value: `field:isnull`) |
 | `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable |
 | `limit`      | both       | Page size; `400` if above the configured max |
 | `page`       | offset     | 1-based page number |
-| `count`      | offset     | `false` to skip the total-count query |
+| `count`      | offset     | `false` to skip the total-count query; anything other than `true`/`false` is `400` |
 | `after`      | cursor     | Token to page forward from |
 | `before`     | cursor     | Token to page backward from |
+
+Scalar parameters (`q`, `limit`, `page`, `count`, `after`, `before`) may be given once; a repeated key is `400`.
+`filter`, `sort` and `fields` may repeat.
 
 ### Responses
 

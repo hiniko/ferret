@@ -43,6 +43,10 @@ Cursor mode is `search.SearchCursorAsync<...>`, returning `CursorResult<T>`. Bot
 only query methods on `IFerretQueryService`, alongside `MultiSearchAsync` — see
 [multisearch.md](multisearch.md).
 
+Cursor and offset paging keep PostgreSQL's NULL ordering: NULL sorts after every value, so
+NULLs come last on an ascending sort and first on a descending one. Cursors over a nullable
+sort column visit every row, NULLs included, exactly once in both directions.
+
 ## Naming strategy
 
 Column and table names come from an `INamingStrategy`, default `SnakeCaseNamingStrategy`
