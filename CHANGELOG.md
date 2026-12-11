@@ -53,7 +53,9 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 ### Fixed
 
 - `q` on an entity with no `[Searchable]` property now throws `FerretQueryException` (field `q`, a 400) instead of `InvalidOperationException` (a 500). (#32)
-- An offset-less `DateTime` filter value is read as UTC (`Kind=Utc`) instead of `Unspecified`, which Npgsql rejected for `timestamptz`; values with an offset are converted to UTC. Applies to `eq`, comparisons and `in` lists. (#34)
+- `DateTime` filter values (and cursor anchors) are read as UTC when they carry no offset, and bound as UTC text that Postgres types from the column, so they work against both `timestamptz` and `timestamp` columns whatever the session time zone. `in` lists of `DateTime` expand to `IN (@p0, @p1, ...)` (an array failed to bind). (#34)
+- `in` on a native Postgres enum column binds each value the way `eq` does (it bound `enum[]` as integers, `operator does not exist: <enum> = integer`). (#49)
+- "A required PostgreSQL extension is missing" is now reported only when the Postgres error names a trigram or vector object, not for any `42883`/`42704` (such as an operator type mismatch). (#49)
 - Keyset cursors on descending or mixed-direction sorts used to re-serve earlier pages instead of advancing; they now advance.
 - A `DateTime` filter value ending in `Z` now parses as UTC (`RoundtripKind`) instead of being converted to local time.
 - Keyset cursors whose sort already contains a key column paired anchor values with the wrong columns; they now align with the effective ORDER BY.
