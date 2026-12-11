@@ -57,3 +57,5 @@ const Ferret.Core.Configuration.FerretOptions.MaxSortedSearchCandidateLimit = 10
 Ferret.Core.Configuration.FerretOptions.WithSortedSearchCandidateLimit(int limit) -> Ferret.Core.Configuration.FerretOptions!
 Ferret.Core.Configuration.FerretRuntimeOptions.SortedSearchCandidateLimit.get -> int
 Ferret.Core.Configuration.FerretRuntimeOptions.SortedSearchCandidateLimit.init -> void
+*REMOVED*Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.get -> System.Collections.Generic.IReadOnlyList<string?>!

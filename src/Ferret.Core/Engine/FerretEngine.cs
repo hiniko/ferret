@@ -74,6 +74,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (limit > 0 && index >= int.MaxValue / limit)
             throw new FerretQueryException("page", "is too large");
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
+        if (hasSearch && model.SearchableProperties.Count == 0)
+            throw new FerretQueryException("q", "this list does not support search");
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);
@@ -132,6 +134,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         query = ApplyAuthoritativeFilters(query);
         var limit = query.Limit;
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
+        if (hasSearch && model.SearchableProperties.Count == 0)
+            throw new FerretQueryException("q", "this list does not support search");
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.cursor", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);
@@ -452,9 +456,9 @@ internal sealed partial class FerretEngine : IFerretEngine
         return (next, true);
     }
 
-    internal static string FormatAnchor(object? value) => value switch
+    internal static string? FormatAnchor(object? value) => value switch
     {
-        null => "",
+        null => null,
         DateTime d => d.ToString("O", CultureInfo.InvariantCulture),
         DateTimeOffset d => d.ToString("O", CultureInfo.InvariantCulture),
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
@@ -468,7 +472,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         string fingerprint)
         where T : class
     {
-        var sortKeys = new List<string>(sortFieldProps.Count);
+        var sortKeys = new List<string?>(sortFieldProps.Count);
         foreach (var p in sortFieldProps)
         {
             var v = p.GetValue(row);
@@ -707,7 +711,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     private (SearchSqlFragment Fragment, bool VectorParticipates) BuildHybridFragment(
         EntityModel model, HybridConfig config, HybridOptions opts, ISqlDialect dialect,
         string term, int limit, int offset, EntityMetadata meta, string? resolvedVectorColumn,
-        SqlFragment? predicate, SqlFragment? scope, string? sortSql)
+        SqlFragment? predicate, SqlFragment? scope, string? sortSql = null, bool emitRank = false)
     {
         var keyColumns = meta.IsComposite
             ? meta.Key.Select(k => k.ColumnName).ToList()
@@ -817,6 +821,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 CteName = cteName,
                 Body = body,
                 Weight = weight,
+                CteKeyColumns = bc.Backend == SearchBackend.FullText && !meta.IsComposite ? ["id"] : null,
             });
         }
 
@@ -826,6 +831,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             Limit = limit,
             Offset = offset,
             RrfK = opts.RrfK,
+            EmitRank = emitRank,
             Backends = fragments,
             SortSql = sortSql,
             SortWindow = _options.SortedSearchCandidateLimit,
@@ -1501,9 +1507,15 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// failure is querying before pg_trgm/vector is installed; the raw Postgres error
     /// doesn't say that. Does not attempt to identify which extension — the same SQL
     /// state covers both, and naming both is cheap and correct either way.
+    /// The SQL state alone is not enough (an operator type mismatch such as
+    /// <c>enum = integer</c> is also 42883), so the message must name a trigram or vector object.
     /// </summary>
-    private static bool IsMissingExtensionError(PostgresException pgEx) =>
-        pgEx.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject;
+    internal static bool IsMissingExtensionError(PostgresException pgEx) =>
+        pgEx.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject
+        && ExtensionMarkers.Any(m => pgEx.MessageText.Contains(m, StringComparison.OrdinalIgnoreCase));
+
+    private static readonly string[] ExtensionMarkers =
+        ["similarity", "trgm", "vector", " % ", "<=>", "<->", "<#>"];
 
     private static InvalidOperationException MissingExtensionException(PostgresException pgEx) =>
         new(

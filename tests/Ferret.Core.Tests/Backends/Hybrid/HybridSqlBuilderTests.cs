@@ -30,6 +30,27 @@ public class HybridSqlBuilderTests
         frag.Sql.Should().Contain("LIMIT 20 OFFSET 0");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rank_column_is_emitted_only_when_requested(bool emitRank)
+    {
+        var frag = new HybridSqlBuilder(new PostgresDialect()).Build(new HybridSqlContext
+        {
+            KeyColumns = new[] { "id" },
+            Limit = 5, Offset = 0, RrfK = 60, EmitRank = emitRank,
+            Backends = new[]
+            {
+                new HybridBackendFragment { CteName = "ft", Body = new SearchSqlFragment("SELECT id, 1 AS rnk FROM t", System.Array.Empty<System.Collections.Generic.KeyValuePair<string, object?>>()), Weight = 1.0 },
+            },
+        });
+
+        if (emitRank)
+            frag.Sql.Should().Contain("ROW_NUMBER() OVER (ORDER BY rrf DESC, \"id\") AS rnk");
+        else
+            frag.Sql.Should().NotContain("ROW_NUMBER()");
+    }
+
     [Fact]
     public void Fused_order_has_key_tiebreaker_for_stable_paging()
     {

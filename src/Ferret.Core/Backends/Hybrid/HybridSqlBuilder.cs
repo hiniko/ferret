@@ -9,6 +9,9 @@ internal sealed record HybridSqlContext
     public required int Limit { get; init; }
     public required int Offset { get; init; }
     public required int RrfK { get; init; }
+
+    /// <summary>Also select the fused 1-based position as <c>rnk</c> (multi-search joins and orders on it).</summary>
+    public bool EmitRank { get; init; }
     public required IReadOnlyList<HybridBackendFragment> Backends { get; init; }
 
     /// <summary>
@@ -30,6 +33,9 @@ internal sealed record HybridBackendFragment
     public required string CteName { get; init; }
     public required SearchSqlFragment Body { get; init; }
     public required double Weight { get; init; }
+
+    /// <summary>Key columns as the CTE exposes them when they differ from the context's (full-text aliases a single key as <c>id</c>).</summary>
+    public IReadOnlyList<string>? CteKeyColumns { get; init; }
 }
 
 internal sealed class HybridSqlBuilder
@@ -60,7 +66,10 @@ internal sealed class HybridSqlBuilder
         {
             var backend = ctx.Backends[i];
             var w = backend.Weight.ToString(CultureInfo.InvariantCulture);
-            sb.Append("    SELECT ").Append(keyCols).Append(", rnk, ").Append(w).Append(" AS w FROM ").Append(backend.CteName);
+            var cteKeys = backend.CteKeyColumns is { } src
+                ? string.Join(", ", src.Select((c, k) => $"{_dialect.QuoteIdentifier(c)} AS {_dialect.QuoteIdentifier(ctx.KeyColumns[k])}"))
+                : keyCols;
+            sb.Append("    SELECT ").Append(cteKeys).Append(", rnk, ").Append(w).Append(" AS w FROM ").Append(backend.CteName);
             if (i < ctx.Backends.Count - 1)
                 sb.Append("\n    UNION ALL");
             sb.Append('\n');
@@ -87,7 +96,10 @@ internal sealed class HybridSqlBuilder
         }
         else
         {
-            sb.Append("SELECT ").Append(keyCols).Append(", total_count\n");
+            sb.Append("SELECT ").Append(keyCols).Append(", total_count");
+            if (ctx.EmitRank)
+                sb.Append(", ROW_NUMBER() OVER (ORDER BY rrf DESC, ").Append(keyCols).Append(") AS rnk");
+            sb.Append('\n');
             sb.Append("FROM fused\n");
             sb.Append("ORDER BY rrf DESC, ").Append(keyCols).Append('\n');
         }

@@ -34,3 +34,6 @@ override Ferret.AspNetCore.MultiSearchApiQuery.GetHashCode() -> int
 override Ferret.AspNetCore.MultiSearchApiQuery.ToString() -> string!
 static Ferret.AspNetCore.MultiSearchApiQuery.operator !=(Ferret.AspNetCore.MultiSearchApiQuery? left, Ferret.AspNetCore.MultiSearchApiQuery? right) -> bool
 static Ferret.AspNetCore.MultiSearchApiQuery.operator ==(Ferret.AspNetCore.MultiSearchApiQuery? left, Ferret.AspNetCore.MultiSearchApiQuery? right) -> bool
+Ferret.AspNetCore.FerretMvcOpenApiOperationTransformer
+Ferret.AspNetCore.FerretMvcOpenApiOperationTransformer.FerretMvcOpenApiOperationTransformer() -> void
+Ferret.AspNetCore.FerretMvcOpenApiOperationTransformer.TransformAsync(Microsoft.OpenApi.OpenApiOperation! operation, Microsoft.AspNetCore.OpenApi.OpenApiOperationTransformerContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
