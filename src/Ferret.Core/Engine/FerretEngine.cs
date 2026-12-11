@@ -368,7 +368,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var commandText = sb.ToString();
 
         var rankedIds = await ExecuteIdReaderAsync<TKey>(
-            connection, "ferret.db.query.ids", commandText, allParams, meta.Key.Count, ct);
+            connection, session.CurrentTransaction, "ferret.db.query.ids", commandText, allParams, meta.Key.Count, ct);
         var totalCount = 0;
 
         var fetchedExtra = rankedIds.Count > limit;
@@ -496,7 +496,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var connection = await session.OpenConnectionAsync(ct);
         var (rankedIds, totalCount) = await ExecuteIdsAndCountAsync<TKey>(
-            connection, "ferret.db.query.ids", idsAndCount.Sql, idsAndCount.Parameters, meta.Key.Count, ct);
+            connection, session.CurrentTransaction, "ferret.db.query.ids", idsAndCount.Sql, idsAndCount.Parameters, meta.Key.Count, ct);
 
         if (rankedIds.Count == 0)
         {
@@ -975,13 +975,13 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (vectorBackend is not null && candidatePredicate is { } predicateForRouting)
         {
             (rankedIds, totalCount) = await ExecuteVectorFilteredRankingAsync<TKey>(
-                connection, vectorBackend, model, session.Dialect, predicateForRouting,
+                connection, session.CurrentTransaction, vectorBackend, model, session.Dialect, predicateForRouting,
                 fragment.Sql, executionParams, meta, limit, ct);
         }
         else
         {
             (rankedIds, totalCount) = await ExecuteIdsAndCountNamedAsync<TKey>(
-                connection, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
+                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
                 efSearch: vectorBackend?.Options.EfSearch);
         }
         backendActivity?.SetTag(Tags.RowCount, rankedIds.Count);
@@ -1017,7 +1017,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// configured) per <see cref="VectorFilterStrategy"/>. See docs/vector-filtering.md.
     /// </summary>
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteVectorFilteredRankingAsync<TKey>(
-        DbConnection connection, VectorSearchBackend vectorBackend, EntityModel model, ISqlDialect dialect,
+        DbConnection connection, DbTransaction? transaction, VectorSearchBackend vectorBackend, EntityModel model, ISqlDialect dialect,
         SqlFragment candidatePredicate, string sql, List<KeyValuePair<string, object?>> executionParams,
         EntityMetadata meta, int limit, CancellationToken ct)
         where TKey : notnull
@@ -1029,14 +1029,14 @@ internal sealed partial class FerretEngine : IFerretEngine
             VectorFilterStrategy.AlwaysIndex => false,
             // Auto: estimate the filtered cardinality via the planner (never a real count —
             // see docs/vector-filtering.md) and route on ExactScanThreshold.
-            _ => await EstimateFilterRowsAsync(connection, model, dialect, candidatePredicate, ct)
+            _ => await EstimateFilterRowsAsync(connection, transaction, model, dialect, candidatePredicate, ct)
                  <= opts.ExactScanThreshold,
         };
 
         if (useExactScan)
         {
             var (ids, total, timedOut) = await ExecuteExactScanAsync<TKey>(
-                connection, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
+                connection, transaction, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
                 ExactScanStatementTimeoutMs);
             if (!timedOut)
                 return (ids, total);
@@ -1050,7 +1050,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         }
 
         var (rankedIds, totalCount) = await ExecuteIdsAndCountNamedAsync<TKey>(
-            connection, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
+            connection, transaction, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
             efSearch: opts.EfSearch,
             vectorSettings: new VectorSessionSettings(DisableIndexScan: false, opts.IterativeScan, opts.MaxScanTuples));
 
@@ -1076,13 +1076,14 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// routing hint only: never reported to the caller or used to size a buffer.
     /// </summary>
     private static async Task<long> EstimateFilterRowsAsync(
-        DbConnection connection, EntityModel model, ISqlDialect dialect,
+        DbConnection connection, DbTransaction? transaction, EntityModel model, ISqlDialect dialect,
         SqlFragment candidatePredicate, CancellationToken ct)
     {
         var explainSql =
             $"EXPLAIN (FORMAT JSON) SELECT 1 FROM {model.QuotedTable(dialect)} e WHERE {candidatePredicate.Sql}";
 
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = explainSql;
         for (var i = 0; i < candidatePredicate.Parameters.Count; i++)
             command.AddParameter($"f{i}", candidatePredicate.Parameters[i]);
@@ -1145,10 +1146,10 @@ internal sealed partial class FerretEngine : IFerretEngine
         // A scoped vector arm routes like single-backend vector search (exact scan vs HNSW).
         var (rankedIds, totalCount) = vectorParticipates && scope is { } routingScope
             ? await ExecuteVectorFilteredRankingAsync<TKey>(
-                connection, vectorBackend!, model, session.Dialect, routingScope,
+                connection, session.CurrentTransaction, vectorBackend!, model, session.Dialect, routingScope,
                 fragment.Sql, executionParams, meta, limit, ct)
             : await ExecuteIdsAndCountNamedAsync<TKey>(
-                connection, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
+                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
                 efSearch: vectorParticipates ? vectorBackend!.Options.EfSearch : null);
         backendActivity?.SetTag(Tags.RowCount, rankedIds.Count);
 
@@ -1213,7 +1214,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<List<TKey>> ExecuteIdReaderAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<object?> parameters, int keyCount, CancellationToken ct)
         where TKey : notnull
     {
@@ -1223,6 +1224,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         LogStatementDebug(sql);
 
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = sql;
         for (var i = 0; i < parameters.Count; i++)
             command.AddParameter($"@p{i}", parameters[i]);
@@ -1243,7 +1245,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteIdsAndCountAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<object?> parameters, int keyCount, CancellationToken ct)
         where TKey : notnull
     {
@@ -1253,6 +1255,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         LogStatementDebug(sql);
 
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = sql;
         for (var i = 0; i < parameters.Count; i++)
             command.AddParameter($"@p{i}", parameters[i]);
@@ -1279,12 +1282,12 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteIdsAndCountNamedAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, CancellationToken ct,
         int? efSearch = null, VectorSessionSettings? vectorSettings = null)
         where TKey : notnull
         => await ExecuteIdsAndCountNamedCoreAsync<TKey>(
-            connection, activityName, sql, parameters, keyCount, ct, efSearch, vectorSettings, statementTimeoutMs: null);
+            connection, transaction, activityName, sql, parameters, keyCount, ct, efSearch, vectorSettings, statementTimeoutMs: null);
 
     /// <summary>
     /// Runs the ranking query with the HNSW index disabled for this transaction (exact-scan
@@ -1295,7 +1298,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// slower than just running the scan; see docs/vector-filtering.md).
     /// </summary>
     private async Task<(List<TKey> Ids, int TotalCount, bool TimedOut)> ExecuteExactScanAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, CancellationToken ct,
         int statementTimeoutMs)
         where TKey : notnull
@@ -1303,7 +1306,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         try
         {
             var (ids, total) = await ExecuteIdsAndCountNamedCoreAsync<TKey>(
-                connection, activityName, sql, parameters, keyCount, ct,
+                connection, transaction, activityName, sql, parameters, keyCount, ct,
                 efSearch: null, vectorSettings: new VectorSessionSettings(DisableIndexScan: true, HnswIterativeScan.Off, 0),
                 statementTimeoutMs);
             return (ids, total, TimedOut: false);
@@ -1315,7 +1318,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteIdsAndCountNamedCoreAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, CancellationToken ct,
         int? efSearch, VectorSessionSettings? vectorSettings, int? statementTimeoutMs)
         where TKey : notnull
@@ -1330,6 +1333,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         // filter path, or a statement timeout guarding it) apply to the ranking SELECT on the
         // same connection/transaction (otherwise Npgsql may split the batch and the
         // session-local setting is lost).
+        // (Inside a caller's transaction this still opens its own: Task 9 swaps it for a savepoint.)
         DbTransaction? tx = null;
         if (efSearch is not null || vectorSettings is not null)
         {
@@ -1365,7 +1369,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         try
         {
             await using var command = connection.CreateCommand();
-            command.Transaction = tx;
+            command.Transaction = tx ?? transaction;
             command.CommandText = sql;
             foreach (var kvp in parameters)
                 command.AddParameter(kvp.Key, kvp.Value);
@@ -1405,6 +1409,10 @@ internal sealed partial class FerretEngine : IFerretEngine
             if (tx is not null) await tx.DisposeAsync();
         }
     }
+
+    /// <summary>True when the caller already owns a transaction: an open DbTransaction or an ambient TransactionScope.</summary>
+    internal static bool InTransaction(IFerretSession session) =>
+        session.CurrentTransaction is not null || System.Transactions.Transaction.Current is not null;
 
     private static string FormatVector(float[] vector) =>
         "[" + string.Join(",", vector.Select(f => f.ToString(CultureInfo.InvariantCulture))) + "]";

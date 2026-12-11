@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Ferret.Abstractions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Ferret.EntityFrameworkCore;
 
@@ -18,6 +19,8 @@ public sealed class EntityFrameworkSession : IFerretSession
 
     public ISqlDialect Dialect { get; }
     public IEntityHydrator Hydrator { get; }
+
+    public DbTransaction? CurrentTransaction => _context.Database.CurrentTransaction?.GetDbTransaction();
 
     public async Task<DbConnection> OpenConnectionAsync(CancellationToken ct)
     {
