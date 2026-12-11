@@ -93,6 +93,40 @@ public class CountOptInTests
         r.TotalCount.Should().Be(4);
     }
 
+    private static PagedQuery<CountTrgmDoc, Guid> TrgmQ(int page, bool count = false) => new()
+    {
+        Mode = PaginationMode.Offset, Search = "alpha", Limit = 2, Page = page, RequestTotalCount = count,
+    };
+
+    [Fact]
+    public async Task Trigram_is_uncounted_by_default()
+    {
+        var (r, _) = await Run(TrgmQ(1));
+
+        r.Items.Should().HaveCount(2);
+        r.TotalCount.Should().BeNull();
+        r.HasMore.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Trigram_exact_last_page_has_no_more()
+    {
+        var (r, _) = await Run(TrgmQ(2));
+
+        r.Items.Should().HaveCount(2);
+        r.HasMore.Should().BeFalse();
+        r.HasPrev.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Trigram_counts_on_request()
+    {
+        var (r, _) = await Run(TrgmQ(1, count: true));
+
+        r.TotalCount.Should().Be(4);
+        r.HasMore.Should().BeTrue();
+    }
+
     private static PagedQuery<CountFtDoc, Guid> FtQ(int page, bool count = false) => new()
     {
         Mode = PaginationMode.Offset, Search = "alpha", Limit = 2, Page = page, RequestTotalCount = count,

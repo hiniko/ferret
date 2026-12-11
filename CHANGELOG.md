@@ -7,6 +7,10 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ## [0.4.0] - Unreleased
 
+### Added
+
+- `SearchContext.IncludeTotalCount`: when true, a backend's ranking query projects `total_count` (`COUNT(*) OVER()`) after the key columns.
+
 ### Changed
 
 - **Breaking:** `OffsetResult<T>.TotalCount` is `int?`, null when no count ran. Consumer action: handle null, or set `RequestTotalCount`.
@@ -15,6 +19,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - `HasMore` on the listing path is taken from one extra fetched row (`limit + 1`), so an exact last page reports `HasMore == false`.
 - **Breaking (behaviour):** full-text search counts only with `RequestTotalCount = true`; `TotalCount` is null otherwise. Consumer action: set `RequestTotalCount` where a total is needed.
 - `HasMore` on the full-text path is taken from one extra fetched row (`limit + 1`).
+- **Breaking (behaviour):** trigram search counts only with `RequestTotalCount = true`; `TotalCount` is null otherwise. Consumer action: set `RequestTotalCount` where a total is needed.
 - A past-the-end listing page runs no probe query unless counted.
 
 ## [0.3.0] - 2026-12-11

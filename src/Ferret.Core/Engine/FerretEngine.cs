@@ -677,6 +677,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             Limit = limit,
             Offset = offset,
             CandidatePredicateSql = predicateSql,
+            IncludeTotalCount = includeCount,
         };
         return backend.BuildRankingQuery(ctx);
     }

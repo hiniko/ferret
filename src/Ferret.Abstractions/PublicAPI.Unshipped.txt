@@ -1,3 +1,5 @@
 #nullable enable
 Ferret.Abstractions.Models.OffsetResult<T>.TotalCount.get -> int?
 Ferret.Abstractions.Models.OffsetResult<T>.TotalCount.init -> void
+Ferret.Abstractions.Search.SearchContext.IncludeTotalCount.get -> bool
+Ferret.Abstractions.Search.SearchContext.IncludeTotalCount.init -> void

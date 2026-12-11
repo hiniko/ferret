@@ -28,7 +28,7 @@ internal sealed class TrigramSqlBuilder
         if (props.Count == 0)
         {
             return new SearchSqlFragment(
-                $"SELECT {keyProjection}, 0.0 AS distance, 0 AS total_count " +
+                $"SELECT {keyProjection}{(ctx.IncludeTotalCount ? ", 0 AS total_count" : "")} " +
                 $"FROM {ctx.QuotedTable} WHERE 1 = 0",
                 []);
         }
@@ -63,7 +63,7 @@ internal sealed class TrigramSqlBuilder
         sql.AppendLine("),");
         sql.AppendLine("search_results AS (");
         sql.AppendLine($"  SELECT {keyProjection}, MIN(distance) AS distance FROM field_matches GROUP BY {keyProjection})");
-        sql.AppendLine($"SELECT {srKeyProjection}, COUNT(*) OVER() AS total_count FROM search_results sr");
+        sql.AppendLine($"SELECT {srKeyProjection}{(ctx.IncludeTotalCount ? ", COUNT(*) OVER() AS total_count" : "")} FROM search_results sr");
         sql.AppendLine($"WHERE sr.distance <= {maxDistance}");
         // Key tie-break: equal distances must order deterministically or offset pages can
         // duplicate/drop rows across requests as the plan changes.

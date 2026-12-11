@@ -16,6 +16,12 @@ public sealed record SearchContext
     public int Offset { get; init; }
 
     /// <summary>
+    /// When true, the ranking query projects a <c>total_count</c> column (<c>COUNT(*) OVER()</c>)
+    /// after the key columns. Ferret sets it only for counted queries.
+    /// </summary>
+    public bool IncludeTotalCount { get; init; }
+
+    /// <summary>
     /// Parameterised SQL predicate (aliased against the base table as <c>e</c>) compiled from
     /// <see cref="Ferret.Abstractions.Models.PagedQuery{T,TKey}.Filter"/>. References its
     /// parameters by name (e.g. <c>@f0</c>); the caller binds their values separately, the same
