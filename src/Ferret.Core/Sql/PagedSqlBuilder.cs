@@ -116,7 +116,7 @@ internal static class PagedSqlBuilder
         return arr;
     }
 
-    public static SqlFragment CompileSort(SortClause sort, EntityMetadata meta)
+    public static SqlFragment CompileSort(SortClause sort, EntityMetadata meta, string? tableAlias = null)
     {
         ArgumentNullException.ThrowIfNull(sort);
         ArgumentNullException.ThrowIfNull(meta);
@@ -127,6 +127,7 @@ internal static class PagedSqlBuilder
         }
 
         var col = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sort.Field]);
+        if (tableAlias is not null) col = $"{tableAlias}.{col}";
         var dir = sort.Direction == SortDirection.Descending ? "DESC" : "ASC";
         return new SqlFragment($"{col} {dir}", []);
     }

@@ -24,6 +24,7 @@ public sealed class FerretOptions
     internal string FerretSchema { get; private set; } = "public";
     internal SourceScoping SourceScoping { get; private set; } = SourceScoping.Always;
     internal PageNumbering PageNumbering { get; private set; } = PageNumbering.OneBased;
+    internal int SortedSearchCandidateLimit { get; private set; } = 1000;
 
     /// <summary>Base-filter configuration: soft-delete convention and app-wide disables.</summary>
     public BaseFilterOptions BaseFilters { get; } = new();
@@ -101,6 +102,21 @@ public sealed class FerretOptions
     public FerretOptions UsePageNumbering(PageNumbering numbering)
     {
         PageNumbering = numbering;
+        return this;
+    }
+
+    /// <summary>
+    /// How many of the most relevant results a vector or hybrid search with an explicit
+    /// <c>sort</c> orders and pages over. Default 1000. Vector search has no match threshold, so
+    /// the sort cannot run over "every match": Ferret takes the top <paramref name="limit"/>
+    /// rows by relevance, orders them by the sort, then pages. <c>TotalCount</c> is the size of
+    /// that window and pages past it are empty. Trigram and full-text sort every match and
+    /// ignore this.
+    /// </summary>
+    public FerretOptions WithSortedSearchCandidateLimit(int limit)
+    {
+        if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
+        SortedSearchCandidateLimit = limit;
         return this;
     }
 

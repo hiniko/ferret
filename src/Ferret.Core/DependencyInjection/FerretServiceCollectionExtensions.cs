@@ -116,6 +116,7 @@ public static class FerretServiceCollectionExtensions
             FerretSchema = builder.Options.FerretSchema,
             SourceScoping = builder.Options.SourceScoping,
             PageNumbering = builder.Options.PageNumbering,
+            SortedSearchCandidateLimit = builder.Options.SortedSearchCandidateLimit,
         });
 
         // No IFerretQueryService here: an IFerretSession owns a connection and is built
