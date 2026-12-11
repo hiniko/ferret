@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 
 namespace Ferret.Core.Sql;
@@ -181,6 +183,11 @@ internal static class PagedSqlBuilder
         return result.Count == sort.Count ? sort : result;
     }
 
+    private static readonly ConcurrentDictionary<PropertyInfo, bool> NullableProps = new();
+
+    private static bool AllowsNull(PropertyInfo prop) =>
+        NullableProps.GetOrAdd(prop, static p => new NullabilityInfoContext().Create(p).ReadState != NullabilityState.NotNull);
+
     public static SqlFragment BuildCursorPredicate(
         EntityMetadata meta,
         IReadOnlyList<SortClause> sortWithTiebreaker,
@@ -223,9 +230,10 @@ internal static class PagedSqlBuilder
             {
                 raw = cursor.SortKeys[i];
                 clr = meta.ClrTypeByPropertyName[sortWithTiebreaker[i].Field];
-                // ponytail: every reference type counts as nullable, so string sorts lose the row-value
-                // form below; read NullabilityInfoContext into the metadata if a profile shows it matters.
-                nullable[i] = !clr.IsValueType || Nullable.GetUnderlyingType(clr) is not null;
+                // ponytail: a property declared non-null in C# but holding NULL in the DB is treated as
+                // non-null: paging ends early at the first NULL. Unknown (oblivious) counts as nullable.
+                nullable[i] = (!clr.IsValueType || Nullable.GetUnderlyingType(clr) is not null)
+                    && (meta.EntityType?.GetProperty(sortWithTiebreaker[i].Field) is not { } prop || AllowsNull(prop));
             }
             else
             {

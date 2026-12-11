@@ -13,6 +13,7 @@ public class PagedSqlBuilderCursorTests
         [Filterable, Sortable]
         public string Name { get; init; } = "";
         [Sortable] public int Rank { get; init; }
+        [Sortable] public string? Nick { get; init; }
     }
 
     private static EntityMetadata Build()
@@ -304,15 +305,33 @@ public class PagedSqlBuilderCursorTests
         fragment.Parameters.Should().Equal(5);
     }
 
-    [Fact]
-    public void String_sort_takes_the_null_aware_form()
+    private static string ForwardSql<T>(string field, string key) where T : class, ISearchableEntity<Guid>
     {
-        var meta = Build();
-        var sort = PagedSqlBuilder.EnsureTiebreaker(meta, [new SortClause { Field = "Name", Direction = SortDirection.Ascending }]);
-        var cursor = new CursorPayload { SortKeys = ["Brass Hammer"], PrimaryKeys = [Guid.NewGuid().ToString("N")], Fingerprint = "fp" };
-
-        var fragment = PagedSqlBuilder.BuildCursorPredicate(meta, sort, cursor, CursorDirection.Forward, 0);
-
-        fragment.Sql.Should().Be("((\"name\" > @p0 OR \"name\" IS NULL) OR (\"name\" = @p0 AND \"id\" > @p1))");
+        var meta = EntityMetadata.From(EntityRegistry.Build([typeof(T)], new SnakeCaseNamingStrategy()).Get<T>(), new PostgresDialect());
+        var sort = PagedSqlBuilder.EnsureTiebreaker(meta, [new SortClause { Field = field, Direction = SortDirection.Ascending }]);
+        var cursor = new CursorPayload { SortKeys = [key], PrimaryKeys = [Guid.NewGuid().ToString("N")], Fingerprint = "fp" };
+        return PagedSqlBuilder.BuildCursorPredicate(meta, sort, cursor, CursorDirection.Forward, 0).Sql;
     }
+
+    [Fact]
+    public void Non_nullable_string_sort_takes_the_row_value_form() =>
+        ForwardSql<Widget>("Name", "Brass Hammer").Should().Be("(\"name\", \"id\") > (@p0, @p1)");
+
+    [Fact]
+    public void Nullable_string_sort_takes_the_null_aware_form() =>
+        ForwardSql<Widget>("Nick", "Brass Hammer")
+            .Should().Be("((\"nick\" > @p0 OR \"nick\" IS NULL) OR (\"nick\" = @p0 AND \"id\" > @p1))");
+
+    [Fact]
+    public void Oblivious_string_sort_takes_the_null_aware_form() =>
+        ForwardSql<Oblivious>("Name", "Brass Hammer")
+            .Should().Be("((\"name\" > @p0 OR \"name\" IS NULL) OR (\"name\" = @p0 AND \"id\" > @p1))");
+}
+
+#nullable disable
+[SearchableEntity]
+internal sealed class Oblivious : ISearchableEntity<Guid>
+{
+    public Guid Id { get; init; }
+    [Sortable] public string Name { get; init; }
 }
