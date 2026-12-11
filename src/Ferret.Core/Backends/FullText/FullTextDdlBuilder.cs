@@ -331,22 +331,25 @@ public static class FullTextDdlBuilder
     // never waits on an owner row (it cannot deadlock with, or queue behind, a transaction that
     // holds one). A skipped owner is being written: it is re-enqueued as a targeted job, as the
     // joined-table triggers enqueue owners, and its own sync trigger also refreshes it on
-    // commit. Returns one row: the batch's row count, its max key (one column per key part) and
+    // commit.
+    //
+    // With no jobs table (jobsTable null: an Inline-only setup reindexed with
+    // engine.ReindexAsync) there is nowhere to re-enqueue a skipped owner, so the batch locks
+    // FOR SHARE and waits for a held owner instead. Its refresh then reads that owner's committed
+    // text; the cost is that it can deadlock with, or queue behind, an app transaction.
+    //
+    // Returns one row: the batch's row count, its max key (one column per key part) and
     // the locked keys as a JSON array of objects, NULL when none were locked. Binds @last_id
     // (or @last_id0..n) and @batch_size.
     internal static string LockBatch(
         string sourceTable, string? sourceSchema,
         IReadOnlyList<string> keyColumns,
         bool greaterThan,
-        string jobsTable, string entityName, string groupName)
+        string? jobsTable, string entityName, string groupName)
     {
         var source = Qualify(sourceSchema, sourceTable);
         var escapedKeys = keyColumns.Select(Escape).ToList();
         var keyColumnList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
-        var batchKeys = string.Join(", ", escapedKeys.Select(k => $"\"b\".\"{k}\""));
-        var keyText = OwnerKeyText(escapedKeys.Select(k => $"\"b\".\"{k}\"").ToList());
-        var entityLit = entityName.Replace("'", "''");
-        var groupLit  = groupName.Replace("'", "''");
 
         var sb = new StringBuilder();
         sb.AppendLine("WITH \"_batch\" AS (");
@@ -355,16 +358,15 @@ public static class FullTextDdlBuilder
         sb.Append("    SELECT ").Append(keyColumnList).Append(" FROM ").AppendLine(source);
         sb.Append("    WHERE (").Append(keyColumnList).Append(") IN (SELECT ").Append(keyColumnList).AppendLine(" FROM \"_batch\")");
         sb.Append("    ORDER BY ").Append(keyColumnList).AppendLine();
-        sb.AppendLine("    FOR SHARE SKIP LOCKED");
-        sb.AppendLine("), \"_requeued\" AS (");
-        sb.AppendLine($"    INSERT INTO {jobsTable} (\"entity\", \"group_name\", \"status\", \"batch_size\", \"last_id\")");
-        sb.AppendLine($"    SELECT '{entityLit}', '{groupLit}', 'pending', 0, {keyText}");
-        sb.AppendLine("    FROM \"_batch\" \"b\"");
-        sb.Append("    WHERE (").Append(batchKeys).Append(") NOT IN (SELECT ").Append(keyColumnList).AppendLine(" FROM \"_locked\")");
-        sb.AppendLine("      AND NOT EXISTS (");
-        sb.AppendLine($"          SELECT 1 FROM {jobsTable}");
-        sb.AppendLine($"          WHERE \"entity\" = '{entityLit}' AND \"group_name\" = '{groupLit}'");
-        sb.AppendLine($"            AND \"status\" = 'pending' AND \"last_id\" = {keyText})");
+        if (jobsTable is null)
+        {
+            sb.AppendLine("    FOR SHARE");
+        }
+        else
+        {
+            sb.AppendLine("    FOR SHARE SKIP LOCKED");
+            AppendRequeueSkipped(sb, jobsTable, entityName, groupName, escapedKeys);
+        }
         sb.AppendLine(")");
         var orderDesc = string.Join(", ", escapedKeys.Select(k => $"\"{k}\" DESC"));
         var lockedJson = "json_build_object(" +
@@ -374,6 +376,27 @@ public static class FullTextDdlBuilder
             sb.Append($"(SELECT \"{k}\" FROM \"_batch\" ORDER BY {orderDesc} LIMIT 1), ");
         sb.Append($"(SELECT json_agg({lockedJson}) FROM \"_locked\");");
         return sb.ToString();
+    }
+
+    // Inserts a pending targeted job for each owner in "_batch" that "_locked" skipped.
+    private static void AppendRequeueSkipped(
+        StringBuilder sb, string jobsTable, string entityName, string groupName, IReadOnlyList<string> escapedKeys)
+    {
+        var keyColumnList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
+        var batchKeys = string.Join(", ", escapedKeys.Select(k => $"\"b\".\"{k}\""));
+        var keyText = OwnerKeyText(escapedKeys.Select(k => $"\"b\".\"{k}\"").ToList());
+        var entityLit = entityName.Replace("'", "''");
+        var groupLit  = groupName.Replace("'", "''");
+
+        sb.AppendLine("), \"_requeued\" AS (");
+        sb.AppendLine($"    INSERT INTO {jobsTable} (\"entity\", \"group_name\", \"status\", \"batch_size\", \"last_id\")");
+        sb.AppendLine($"    SELECT '{entityLit}', '{groupLit}', 'pending', 0, {keyText}");
+        sb.AppendLine("    FROM \"_batch\" \"b\"");
+        sb.Append("    WHERE (").Append(batchKeys).Append(") NOT IN (SELECT ").Append(keyColumnList).AppendLine(" FROM \"_locked\")");
+        sb.AppendLine("      AND NOT EXISTS (");
+        sb.AppendLine($"          SELECT 1 FROM {jobsTable}");
+        sb.AppendLine($"          WHERE \"entity\" = '{entityLit}' AND \"group_name\" = '{groupLit}'");
+        sb.AppendLine($"            AND \"status\" = 'pending' AND \"last_id\" = {keyText})");
     }
 
     // The per-owner refresh for the owners LockBatch locked, bound as @owners (its JSON). A

@@ -200,7 +200,11 @@ that run no background workers should use `[SearchJoin(Sync = JoinSyncMode.Inlin
 An owner `UPDATE` that starts during the batch waits for the batch to commit. An owner that
 another transaction holds is skipped and re-enqueued as a job for that owner, which the next
 drain picks up. If that transaction changed indexed columns, its sync trigger has already
-indexed the new text. Or run it once from the CLI:
+indexed the new text. Without a `ferret_reindex_jobs` table (an `Inline`-only setup reindexed
+with `engine.ReindexAsync`) there is nowhere to re-enqueue a held owner, so
+the batch locks `FOR SHARE` and waits for it instead, then indexes its committed text. While that
+manual reindex runs, an app transaction that updates owners in a different key order can deadlock
+with it (`40P01`), and a long one stalls it. Or run it once from the CLI:
 
 ```bash
 dotnet ferret reindex --entity Product --group content

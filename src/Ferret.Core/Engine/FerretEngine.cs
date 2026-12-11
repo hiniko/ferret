@@ -246,17 +246,13 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var connection = (NpgsqlConnection)await session.OpenConnectionAsync(ct);
 
-        // A batch re-enqueues owners another transaction holds into ferret_reindex_jobs, which
-        // migrations create only for non-Inline groups and queued joins.
-        await using (var ensure = connection.CreateCommand())
+        // Migrations create ferret_reindex_jobs only for non-Inline groups and queued joins.
+        // Without it a batch cannot re-enqueue owners another transaction holds, so it waits.
+        await using (var jobsTable = connection.CreateCommand())
         {
-            ensure.CommandText = "SELECT to_regclass(@jobs) IS NULL;";
-            ensure.Parameters.AddWithValue("jobs", FullTextDdlBuilder.ReindexJobsTableName(_options.FerretSchema));
-            if ((bool)(await ensure.ExecuteScalarAsync(ct))!)
-            {
-                ensure.CommandText = FullTextDdlBuilder.EnsureReindexJobsTable(_options.FerretSchema);
-                await ensure.ExecuteNonQueryAsync(ct);
-            }
+            jobsTable.CommandText = "SELECT to_regclass(@jobs) IS NOT NULL;";
+            jobsTable.Parameters.AddWithValue("jobs", FullTextDdlBuilder.ReindexJobsTableName(_options.FerretSchema));
+            request = request with { RequeueSkipped = (bool)(await jobsTable.ExecuteScalarAsync(ct))! };
         }
 
         var processor = new ReindexJobProcessor(_options.FerretSchema);

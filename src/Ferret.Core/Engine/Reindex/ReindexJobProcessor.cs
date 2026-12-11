@@ -59,7 +59,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
                 {
                     activity?.SetTag(FerretDiagnostics.Tags.Entity, job.Entity);
 
-                    var request = resolve(job) with { StartAfterId = job.LastId, Targeted = job.Targeted, JobGroup = job.Group };
+                    var request = resolve(job) with { StartAfterId = job.LastId, Targeted = job.Targeted, JobGroup = job.Group, RequeueSkipped = true };
                     var lastId = await RunRangeAsync(
                         connection, request,
                         maxId => UpdateLastIdAsync(connection, job.Id, maxId, ct),
@@ -344,7 +344,8 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
 
     private string LockSql(ReindexRangeRequest request, IReadOnlyList<string> keyColumns, bool greaterThan) =>
         FullTextDdlBuilder.LockBatch(
-            request.SourceTable, request.SourceSchema, keyColumns, greaterThan, _jobsTable,
+            request.SourceTable, request.SourceSchema, keyColumns, greaterThan,
+            request.RequeueSkipped ? _jobsTable : null,
             ReindexJobIdentity.For(request.SourceSchema, request.SourceTable),
             request.JobGroup ?? request.Groups[0].Name);
 

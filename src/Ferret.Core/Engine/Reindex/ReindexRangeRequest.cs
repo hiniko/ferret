@@ -39,4 +39,10 @@ internal sealed record ReindexRangeRequest
     /// not a resume cursor to advance past.
     /// </summary>
     public bool Targeted { get; init; }
+
+    /// <summary>
+    /// When true (the jobs table exists), a full-text batch skips owner rows another
+    /// transaction holds and re-enqueues them as targeted jobs. When false, it waits for them.
+    /// </summary>
+    public bool RequeueSkipped { get; init; }
 }

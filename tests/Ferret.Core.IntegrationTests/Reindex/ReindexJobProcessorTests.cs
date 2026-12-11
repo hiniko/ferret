@@ -154,7 +154,7 @@ public class ReindexJobProcessorTests
 
         // The queued job for that owner runs now. Before the fix its recompute read the old
         // title, waited on the sidecar row and, once the edit committed, wrote the old title back.
-        var request = Request() with { Targeted = true, StartAfterId = 1L, JobGroup = "content" };
+        var request = Request() with { Targeted = true, StartAfterId = 1L, JobGroup = "content", RequeueSkipped = true };
         await new ReindexJobProcessor("public").RunRangeAsync(worker, request, null, CancellationToken.None)
             .WaitAsync(NoWait);
 
@@ -183,7 +183,7 @@ public class ReindexJobProcessorTests
         await using var tx = await OpenEditAsync(owner, $"UPDATE {ReindexTestSchema.SourceTable} SET title = 'zebra' WHERE id = 5;");
 
         var lastId = await new ReindexJobProcessor("public")
-            .RunRangeAsync(worker, Request() with { JobGroup = "content" }, null, CancellationToken.None)
+            .RunRangeAsync(worker, Request() with { JobGroup = "content", RequeueSkipped = true }, null, CancellationToken.None)
             .WaitAsync(NoWait);
 
         Convert.ToInt64(lastId).Should().Be(10L, "the cursor covers the skipped owner too");
@@ -221,7 +221,7 @@ public class ReindexJobProcessorTests
         await using var tx = await OpenEditAsync(app, $"UPDATE {ReindexTestSchema.SourceTable} SET note = 'x' WHERE id = 700;");
 
         await new ReindexJobProcessor("public")
-            .RunRangeAsync(worker, Request() with { BatchSize = 1000, JobGroup = "content" }, null, CancellationToken.None)
+            .RunRangeAsync(worker, Request() with { BatchSize = 1000, JobGroup = "content", RequeueSkipped = true }, null, CancellationToken.None)
             .WaitAsync(NoWait);
 
         (await PendingOwnersAsync()).Should().Equal("700");
