@@ -291,4 +291,63 @@ public sealed class FullTextSqlBuilderTests
         sql.Should().Contain("SELECT unnest(@candidate_ids) AS id")
            .And.Contain("c.id = s.\"campaign_id\"");
     }
+
+    private static List<FullTextGroup> ContentGroup() =>
+    [
+        new()
+        {
+            Name = "content", FullTextConfig = "english", Reindex = ReindexMode.Inline,
+            Properties = [ new() { PropertyName = "Name", ColumnName = "name", Weight = FullTextWeightBucket.A } ],
+        },
+    ];
+
+    [Fact]
+    public void Explicit_sort_joins_source_and_orders_by_sort_then_rank_then_key()
+    {
+        var ctx = new FullTextSqlContext
+        {
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
+            Groups = ContentGroup(), Limit = 10, Offset = 10,
+            SortSql = "e.\"name\" ASC",
+        };
+
+        var sql = new FullTextSqlBuilder(Dialect, Opts).BuildRanking(ctx).Sql;
+
+        // Issue #31: global sort over every match; the LEFT JOIN reads sort values only.
+        sql.Should().Contain("FROM candidates cand LEFT JOIN \"products\" e ON e.\"id\" = cand.id")
+           .And.Contain("ORDER BY e.\"name\" ASC, cand.rank DESC, cand.id")
+           .And.Contain("LIMIT 10 OFFSET 10");
+    }
+
+    [Fact]
+    public void Explicit_sort_on_composite_key_joins_every_key_column()
+    {
+        var ctx = new FullTextSqlContext
+        {
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
+            Groups = ContentGroup(), Limit = 10, Offset = 0,
+            KeyColumns = ["tenant_id", "id"],
+            SortSql = "e.\"name\" DESC",
+        };
+
+        var sql = new FullTextSqlBuilder(Dialect, Opts).BuildRanking(ctx).Sql;
+
+        sql.Should().Contain("SELECT cand.\"tenant_id\", cand.\"id\", COUNT(*) OVER() AS total_count")
+           .And.Contain("ON e.\"tenant_id\" = cand.\"tenant_id\" AND e.\"id\" = cand.\"id\"")
+           .And.Contain("ORDER BY e.\"name\" DESC, cand.rank DESC, cand.\"tenant_id\", cand.\"id\"");
+    }
+
+    [Fact]
+    public void No_sort_keeps_rank_order_without_source_join()
+    {
+        var ctx = new FullTextSqlContext
+        {
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
+            Groups = ContentGroup(), Limit = 10, Offset = 0,
+        };
+
+        var sql = new FullTextSqlBuilder(Dialect, Opts).BuildRanking(ctx).Sql;
+
+        sql.Should().Contain("FROM candidates ORDER BY rank DESC, id").And.NotContain("LEFT JOIN");
+    }
 }

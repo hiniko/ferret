@@ -57,6 +57,11 @@ public Task<CursorResult<Product>> Stream(
 }
 ```
 
+With `q`, results are in rank order unless `sort` is given: an explicit `sort` wins. Trigram and
+full-text sort every match; vector and hybrid sort a fixed window of the most relevant rows
+(`WithSortedSearchCandidateLimit`, default 1000), see
+[vector-search.md](vector-search.md#sorting-results).
+
 Field names in `filter` / `sort` are CLR property names (PascalCase). Filter operators: `eq`,
 `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in` (comma-separated list, e.g.
 `filter=Category:in:tools,garden`), `isnull`, `notnull` (no value, e.g. `filter=DeletedAt:isnull`).
@@ -110,7 +115,7 @@ would add an `IFerretQueryService` that builds a `DapperSession` per call, mirro
 | `q`          | both       | Full-text / trigram search term |
 | `fields`     | both       | Property names to search: comma-separated and/or repeated (`fields=Name,Sku`) |
 | `filter`     | both       | `Field:op:value`, repeatable. Ops: `eq`, `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in`, `isnull`, `notnull` (`isnull`/`notnull` take no value: `field:isnull`) |
-| `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable |
+| `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable. Wins over rank when `q` is set |
 | `limit`      | both       | Page size; `400` if above the configured max |
 | `page`       | offset     | 1-based page number |
 | `count`      | offset     | `false` to skip the total-count query; anything other than `true`/`false` is `400` |

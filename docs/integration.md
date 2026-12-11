@@ -173,8 +173,15 @@ Two properties matter here:
 - **Authoritative.** Any caller clause on the same field is *replaced*, not combined. A hostile
   `?filter=OrganisationId:eq:<other-org>` cannot widen the boundary.
 
-The properties must be `[Filterable]`. Ordinary `Filter` clauses — the ones your API binds from
-the query string — are merged on top, so callers can still narrow within the boundary you set.
+The properties need not be `[Filterable]`: authoritative clauses are trusted like base filters,
+so they may target any mapped property with any operator. `[Filterable]` governs only what
+callers may send. A nested list scoped by its parent id can filter on that id without exposing it
+as a caller filter. An authoritative clause naming an unmapped property throws
+`InvalidOperationException` (server misconfiguration). Because they bypass `[Filterable]`, set
+them in server code only and never copy caller input into them; JSON never binds
+`AuthoritativeFilter` (`[JsonIgnore]`). Ordinary `Filter` clauses — the ones your
+API binds from the query string — are merged on top, so callers can still narrow within the
+boundary you set.
 
 From a controller, the ASP.NET query types take them directly:
 

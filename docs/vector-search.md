@@ -73,6 +73,26 @@ v1 keeps a single active version per group. Zero-downtime backfill between versi
 while building v2) is a planned addition — the registry + version-stamped columns are the
 foundation for it.
 
+## Sorting results
+
+Without `sort`, vector and hybrid results come back in relevance order. An explicit `sort`
+(`PagedQuery.Sort`, `?sort=Name:asc`) wins, but vector search has no match threshold (every
+embedded row is a match), so the sort cannot run over "all matches". Instead Ferret takes a fixed
+window of the most relevant rows, the same rows an unsorted search with that page size would
+return, orders that window by the sort (then relevance, then key) and pages it:
+
+- the window is `WithSortedSearchCandidateLimit(n)` rows, default 1000, at most 100,000;
+- `TotalCount` is the window size (at most `n`), and pages past it are empty;
+- the window does not move with the page, so pages are disjoint and in sort order.
+
+```csharp
+services.AddFerret(o => o.WithSortedSearchCandidateLimit(500) /* ... */);
+```
+
+On the HNSW index path without iterative scan (`HnswIterativeScan.Off`, or
+`SourceScoping.WhenFiltered` with no filter), the index also caps the window at
+`hnsw.ef_search` rows. Trigram and full-text sort every match and ignore this option.
+
 ## Filtering and vector search
 
 Combining a filter with vector search has a caveat that does not apply to trigram or full-text:

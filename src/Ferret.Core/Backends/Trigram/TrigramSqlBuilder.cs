@@ -15,7 +15,9 @@ internal sealed class TrigramSqlBuilder
         _options = options;
     }
 
-    public SearchSqlFragment BuildRanking(SearchContext ctx, int limit, int offset)
+    // sortSql: compiled caller sort against the source table aliased "e", or null for rank
+    // order. When set, every match is ordered by it, then distance, then key (issue #31).
+    public SearchSqlFragment BuildRanking(SearchContext ctx, int limit, int offset, string? sortSql = null)
     {
         var composite = ctx.KeyColumns is { Count: > 1 };
         var keyColsList = composite
@@ -64,10 +66,16 @@ internal sealed class TrigramSqlBuilder
         sql.AppendLine("search_results AS (");
         sql.AppendLine($"  SELECT {keyProjection}, MIN(distance) AS distance FROM field_matches GROUP BY {keyProjection})");
         sql.AppendLine($"SELECT {srKeyProjection}, COUNT(*) OVER() AS total_count FROM search_results sr");
+        // An explicit sort reads its columns from the source row; LEFT JOIN so it never changes
+        // which rows match.
+        if (sortSql is not null)
+            sql.AppendLine($"LEFT JOIN {ctx.QuotedTable} e ON {string.Join(" AND ", keyColsList.Select(c => $"e.{c} = sr.{c}"))}");
         sql.AppendLine($"WHERE sr.distance <= {maxDistance}");
         // Key tie-break: equal distances must order deterministically or offset pages can
         // duplicate/drop rows across requests as the plan changes.
-        sql.AppendLine($"ORDER BY sr.distance, {srKeyProjection}");
+        sql.AppendLine(sortSql is null
+            ? $"ORDER BY sr.distance, {srKeyProjection}"
+            : $"ORDER BY {sortSql}, sr.distance, {srKeyProjection}");
         sql.Append(_dialect.PagingClause(limit, offset));
 
         return new SearchSqlFragment(sql.ToString(), parameters);

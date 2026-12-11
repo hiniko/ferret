@@ -44,6 +44,24 @@ public class AddFerretTests
         zero.GetRequiredService<IOptions<PaginationOptions>>().Value.PageNumbering.Should().Be(PageNumbering.ZeroBased);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(FerretOptions.MaxSortedSearchCandidateLimit + 1)]
+    public void WithSortedSearchCandidateLimit_rejects_out_of_range(int limit)
+    {
+        var act = () => new FerretOptions().WithSortedSearchCandidateLimit(limit);
+        act.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
+    public void WithSortedSearchCandidateLimit_accepts_max_and_flows_to_runtime()
+    {
+        var sp = Build(o => o.WithSortedSearchCandidateLimit(FerretOptions.MaxSortedSearchCandidateLimit));
+        sp.GetRequiredService<FerretRuntimeOptions>().SortedSearchCandidateLimit
+            .Should().Be(FerretOptions.MaxSortedSearchCandidateLimit);
+    }
+
     private static ServiceProvider Build(Action<FerretOptions> configure)
     {
         var sc = new ServiceCollection();
