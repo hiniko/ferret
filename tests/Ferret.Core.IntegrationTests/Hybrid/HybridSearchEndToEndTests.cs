@@ -193,6 +193,31 @@ public class HybridSearchEndToEndTests
             "the configured ef_search=1 is floored at offset + limit + 1 and reaches the fused SELECT");
         captureHigh.Texts.Should().Contain(t => t.Contains("SET LOCAL hnsw.ef_search = 1000;"),
             "an over-cap ef_search is clamped to pgvector's maximum on the unscoped arm");
+
+        // The SET LOCAL goes out before the fused SELECT, in the same capture.
+        var texts = captureLow.Texts;
+        var setAt = texts.ToList().FindIndex(t => t.Contains("SET LOCAL hnsw.ef_search = 21;"));
+        var fusedAt = texts.ToList().FindIndex(t => t.Contains("fused AS"));
+        setAt.Should().BeGreaterThanOrEqualTo(0);
+        fusedAt.Should().BeGreaterThan(setAt, "the setting precedes the fused SELECT it governs");
+
+        // And the vector CTE inside that statement runs through the HNSW index: plan the captured
+        // fused SELECT under the same SET LOCAL.
+        var fusedSql = texts[fusedAt];
+        var qvec = "[" + string.Join(",", (await provider.EmbedAsync(term, default))
+            .Select(f => f.ToString(CultureInfo.InvariantCulture))) + "]";
+        var sidecar = VectorSidecarNaming.TableName("hdocs", new VectorOptions());
+        var col = VectorSidecarNaming.ColumnName("content", new VectorOptions(), VectorSidecarNaming.CurrentVersion);
+        var hnswIndex = VectorSidecarNaming.IndexName(sidecar, col);
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var set = new NpgsqlCommand("SET LOCAL hnsw.ef_search = 21", conn, tx))
+            await set.ExecuteNonQueryAsync();
+        await using var explain = new NpgsqlCommand("EXPLAIN (FORMAT JSON) " + fusedSql, conn, tx);
+        explain.Parameters.AddWithValue("q", term);
+        explain.Parameters.AddWithValue("qvec", qvec);
+        var plan = (string)(await explain.ExecuteScalarAsync())!;
+        plan.Should().Contain($"\"Index Name\": \"{hnswIndex}\"",
+            "the vector CTE inside the fused query is served by the HNSW index");
     }
 
     [SkippableFact]

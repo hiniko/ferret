@@ -224,6 +224,10 @@ public class SourceScopingTests
         page1.Items.Should().ContainSingle().Which.TenantId.Should().Be(RlsHarness.TenantA);
         page1.HasMore.Should().BeFalse();
 
+        var exact = await engine.SearchOffsetAsync<ScopeHybrid, Guid>(session, Query<ScopeHybrid>("report") with { Limit = 3 });
+        exact.HasMore.Should().BeFalse("scoping keeps tenant B's rows out of the fused set");
+        exact.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
+
         // Contrast: unscoped, the full-text arm sees tenant B's side-table rows.
         var (unscopedEngine, unscopedSession) = Engine(RlsHarness.TenantA, SourceScoping.WhenFiltered);
         await using (unscopedSession)
@@ -238,9 +242,11 @@ public class SourceScopingTests
         var (engine, session) = Engine(RlsHarness.TenantA);
         await using var _ = session;
 
-        var r = await engine.SearchOffsetAsync<ScopeHybridVec, Guid>(session, Query<ScopeHybridVec>("report"));
+        // Limit 3: unscoped the arms see all 8 rows (HasMore true, below); scoped only the tenant's 3.
+        var r = await engine.SearchOffsetAsync<ScopeHybridVec, Guid>(session, Query<ScopeHybridVec>("report") with { Limit = 3 });
 
         r.TotalCount.Should().BeNull("hybrid never counts");
+        r.HasMore.Should().BeFalse("scoping keeps tenant B's rows out of the fused set");
         r.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
 
         var (unscopedEngine, unscopedSession) = Engine(RlsHarness.TenantA, SourceScoping.WhenFiltered);
