@@ -58,25 +58,7 @@ public class CompositeKeyReindexDrainTests
         var tenantA = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var tenantB = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 
-        await Exec(conn, $"""
-            DROP TABLE IF EXISTS {SidecarTable} CASCADE;
-            DROP TABLE IF EXISTS {SourceTable} CASCADE;
-            CREATE TABLE {SourceTable} (
-                tenant_id uuid NOT NULL,
-                id bigint NOT NULL,
-                title text NOT NULL,
-                body  text NOT NULL,
-                PRIMARY KEY (tenant_id, id)
-            );
-            CREATE TABLE {SidecarTable} (
-                tenant_id uuid NOT NULL,
-                id bigint NOT NULL,
-                content_tsv tsvector,
-                updated_at timestamptz NOT NULL DEFAULT now(),
-                PRIMARY KEY (tenant_id, id),
-                FOREIGN KEY (tenant_id, id) REFERENCES {SourceTable}(tenant_id, id) ON DELETE CASCADE
-            );
-            """);
+        await ResetTablesAsync(conn);
 
         // 100 rows per tenant: forces multiple batches (batch size 40) and exercises
         // the row-value keyset advance across the composite key boundary.
@@ -128,6 +110,82 @@ public class CompositeKeyReindexDrainTests
         await reader.ReadAsync();
         reader.GetInt64(0).Should().Be(200);
         reader.GetInt64(1).Should().Be(0);
+    }
+
+    private static async Task ResetTablesAsync(NpgsqlConnection conn)
+    {
+        await Exec(conn, $"""
+            DROP TABLE IF EXISTS {SidecarTable} CASCADE;
+            DROP TABLE IF EXISTS {SourceTable} CASCADE;
+            CREATE TABLE {SourceTable} (
+                tenant_id uuid NOT NULL,
+                id bigint NOT NULL,
+                title text NOT NULL,
+                body  text NOT NULL,
+                PRIMARY KEY (tenant_id, id)
+            );
+            CREATE TABLE {SidecarTable} (
+                tenant_id uuid NOT NULL,
+                id bigint NOT NULL,
+                content_tsv tsvector,
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (tenant_id, id),
+                FOREIGN KEY (tenant_id, id) REFERENCES {SourceTable}(tenant_id, id) ON DELETE CASCADE
+            );
+            """);
+    }
+
+    [Fact]
+    public async Task RunRange_composite_key_requeues_an_owner_being_edited_and_drain_indexes_it()
+    {
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await ResetTablesAsync(conn);
+
+        var tenant = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        await Exec(conn,
+            $"INSERT INTO {SourceTable} (tenant_id, id, title, body) " +
+            $"SELECT '{tenant}', g, 'title ' || g, 'body ' || g FROM generate_series(1, 3) AS g;" +
+            FullTextDdlBuilder.EnsureReindexJobsTable("public") +
+            "TRUNCATE TABLE \"ferret_reindex_jobs\" RESTART IDENTITY;");
+
+        // Declared before the edit so a failing test rolls the edit back first.
+        await using var worker = new NpgsqlConnection(_fx.ConnectionString);
+        await worker.OpenAsync();
+        await using var edit = new NpgsqlConnection(_fx.ConnectionString);
+        await edit.OpenAsync();
+        await using var tx = await edit.BeginTransactionAsync();
+        await using (var update = edit.CreateCommand())
+        {
+            update.Transaction = tx;
+            update.CommandText = $"UPDATE {SourceTable} SET title = 'zebra' WHERE tenant_id = '{tenant}' AND id = 2;";
+            await update.ExecuteNonQueryAsync();
+        }
+
+        var processor = new ReindexJobProcessor("public");
+        await processor.RunRangeAsync(
+                worker, Request() with { JobGroup = "content", RequeueSkipped = true }, null, CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        await using (var jobs = conn.CreateCommand())
+        {
+            jobs.CommandText = "SELECT array_agg(last_id) FROM ferret_reindex_jobs WHERE status = 'pending';";
+            ((string[])(await jobs.ExecuteScalarAsync())!).Should().Equal($"{tenant}|2");
+        }
+
+        await tx.CommitAsync();
+        (await processor.DrainAsync(worker, TimeSpan.FromMinutes(5), _ => Request(), CancellationToken.None))
+            .Should().Be(1);
+
+        await using var check = conn.CreateCommand();
+        check.CommandText = $"""
+            SELECT count(*), count(*) FILTER (WHERE id = 2 AND content_tsv @@ to_tsquery('english', 'zebra'))
+            FROM {SidecarTable};
+            """;
+        await using var reader = await check.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        reader.GetInt64(0).Should().Be(3);
+        reader.GetInt64(1).Should().Be(1);
     }
 
     private static async Task Exec(NpgsqlConnection conn, string sql)

@@ -281,9 +281,19 @@ internal sealed partial class FerretEngine : IFerretEngine
             BatchSize     = batchSize,
             BatchDelay    = batchDelay,
             StartAfterId  = options.StartAfterId,
+            JobGroup      = group,
         };
 
         var connection = (NpgsqlConnection)await session.OpenConnectionAsync(ct);
+
+        // Migrations create ferret_reindex_jobs only for non-Inline groups and queued joins.
+        // Without it a batch cannot re-enqueue owners another transaction holds, so it waits.
+        await using (var jobsTable = connection.CreateCommand())
+        {
+            jobsTable.CommandText = "SELECT to_regclass(@jobs) IS NOT NULL;";
+            jobsTable.Parameters.AddWithValue("jobs", FullTextDdlBuilder.ReindexJobsTableName(_options.FerretSchema));
+            request = request with { RequeueSkipped = (bool)(await jobsTable.ExecuteScalarAsync(ct))! };
+        }
 
         var processor = new ReindexJobProcessor(_options.FerretSchema);
         await processor.RunRangeAsync(connection, request, onBatchCommitted: null, ct);

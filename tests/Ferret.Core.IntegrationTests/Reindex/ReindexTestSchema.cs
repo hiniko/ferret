@@ -33,7 +33,8 @@ internal static class ReindexTestSchema
             CREATE TABLE {SourceTable} (
                 id bigint PRIMARY KEY,
                 title text NOT NULL,
-                body  text NOT NULL
+                body  text NOT NULL,
+                note  text
             );
             CREATE TABLE {SidecarTable} (
                 id bigint PRIMARY KEY REFERENCES {SourceTable}(id) ON DELETE CASCADE,
