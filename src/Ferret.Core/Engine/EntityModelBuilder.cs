@@ -55,6 +55,7 @@ internal static class EntityModelBuilder
         var (table, schema) = ctx.TableAndSchemaOf(clrType);
         var searchables = new List<SearchablePropertyInfo>();
         DiscoverSearchables(clrType, ignored, ctx, currentDepth: 0, currentPath: [], table, searchables);
+        ValidateInlineJoins(clrType, searchables);
 
         fullTextDefaults ??= FullTextResolverDefaults.BuiltIn;
         var fullTextGroups = ResolveFullTextGroups(clrType, searchables, fullTextDefaults, out var fullTextGroupRenames);
@@ -187,6 +188,7 @@ internal static class EntityModelBuilder
                     Schema = ctx.TableAndSchemaOf(relatedType).Schema,
                     ReferencedKeyColumn = referencedKey,
                     Where = join.Where,
+                    Sync = join.Sync,
                 }
                 : new JoinHop
                 {
@@ -199,11 +201,41 @@ internal static class EntityModelBuilder
                     Schema = ctx.TableAndSchemaOf(relatedType).Schema,
                     ReferencedKeyColumn = referencedKey,
                     Where = join.Where,
+                    Sync = join.Sync,
                 };
 
             DiscoverSearchables(
                 relatedType, ignored, ctx, newDepth,
                 [..currentPath, hop], hop.TableName, sink);
+        }
+    }
+
+    // [SearchJoin(Sync = Inline)] v1 limits: the inline trigger resolves owners from the changed
+    // row in one step, so the joined table must be one hop from the owner and reached by that
+    // join alone (one trigger set per joined table).
+    private static void ValidateInlineJoins(Type clrType, IReadOnlyList<SearchablePropertyInfo> searchables)
+    {
+        var paths = searchables.Select(s => s.JoinPath).Where(p => !p.IsDirect).ToList();
+        foreach (var path in paths.Where(p => p.Hops.Any(h => h.Sync == JoinSyncMode.Inline)))
+        {
+            if (path.Hops.Count > 1)
+            {
+                throw new InvalidOperationException(
+                    $"[SearchJoin(Sync = JoinSyncMode.Inline)] on {clrType.Name} is part of a " +
+                    $"{path.Hops.Count}-hop join chain ({string.Join(" -> ", path.Hops.Select(h => h.TableName))}). " +
+                    "Inline sync supports one-hop joins only; use the default JoinSyncMode.Queued for deeper chains.");
+            }
+
+            // Every property under one navigation shares that navigation's JoinHop instance.
+            var hop = path.Hops[0];
+            var other = paths.SelectMany(p => p.Hops).FirstOrDefault(h =>
+                h.TableName == hop.TableName && h.Schema == hop.Schema && !ReferenceEquals(h, hop));
+            if (other is not null)
+            {
+                throw new InvalidOperationException(
+                    $"{clrType.Name} reaches table '{hop.TableName}' through an inline [SearchJoin] and another " +
+                    "join. An inline-synced table must be reached by exactly one [SearchJoin].");
+            }
         }
     }
 

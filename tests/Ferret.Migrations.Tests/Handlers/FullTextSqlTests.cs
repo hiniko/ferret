@@ -370,4 +370,57 @@ public class FullTextSqlTests
         Emit(new EnsureVectorVersionRegistryOperation(), "ferret_meta")
             .Should().Contain("CREATE TABLE IF NOT EXISTS \"ferret_meta\".\"ferret_vector_versions\"");
     }
+
+    [Fact]
+    public void CreateJoinedTableTrigger_inline_emits_statement_triggers_without_jobs_insert()
+    {
+        var path = new JoinPath { Hops = [DirectOneToMany().Hops[0] with { Sync = JoinSyncMode.Inline }] };
+        var group = Group("content") with
+        {
+            Properties =
+            [
+                .. Group("content").Properties,
+                new FullTextGroupProperty
+                {
+                    PropertyName = "Body", ColumnName = "body", Weight = FullTextWeightBucket.B, Join = path,
+                },
+            ],
+        };
+        var output = Emit(new CreateJoinedTableTriggerOperation
+        {
+            Entity = "Article",
+            SidecarTable = "articles_search", SidecarSchema = null,
+            SourceTable = "articles", SourceSchema = null,
+            IdColumn = "id",
+            JoinedTable = "comments", JoinedSchema = null,
+            GroupName = "content",
+            JoinPath = path,
+            Sync = JoinSyncMode.Inline,
+            KeyColumns = ["id"],
+            ColumnSuffix = "_tsv",
+            AllGroups = [group],
+        });
+
+        output.Should().Contain("CREATE OR REPLACE FUNCTION \"articles__comments_ct\"");
+        output.Should().Contain("CREATE OR REPLACE TRIGGER \"articles__comments_ct_t_ins\"");
+        output.Should().Contain("INSERT INTO \"articles_search\"");
+        output.Should().NotContain("ferret_reindex_jobs");
+    }
+
+    [Fact]
+    public void DropJoinedTableTrigger_inline_drops_statement_triggers()
+    {
+        var output = Emit(new DropJoinedTableTriggerOperation
+        {
+            Entity = "Article",
+            SidecarTable = "articles_search", SidecarSchema = null,
+            SourceTable = "articles", SourceSchema = null,
+            IdColumn = "id",
+            JoinedTable = "comments", JoinedSchema = null,
+            Sync = JoinSyncMode.Inline,
+        });
+
+        output.Should().Contain("DROP TRIGGER IF EXISTS \"articles__comments_ct_t_del\" ON \"comments\"");
+        output.Should().Contain("DROP FUNCTION IF EXISTS \"articles__comments_ct\"()");
+    }
 }

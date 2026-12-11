@@ -66,7 +66,11 @@ internal static class ModelFixtures
         ],
     };
 
-    public static FullTextEntityGroupsDto GroupWithJoinedTables(params string[] joinedTables)
+    public static FullTextEntityGroupsDto GroupWithJoinedTables(params string[] joinedTables) =>
+        GroupWithJoinedTables(JoinSyncMode.Queued, "english", joinedTables);
+
+    public static FullTextEntityGroupsDto GroupWithJoinedTables(
+        JoinSyncMode sync, string fullTextConfig, params string[] joinedTables)
     {
         var properties = new List<FullTextGroupPropertyDto>
         {
@@ -99,6 +103,7 @@ internal static class ModelFixtures
                             Schema = null,
                             Cardinality = JoinCardinality.OneToMany,
                             ForeignKeyOwningSide = false,
+                            Sync = sync,
                         },
                     ],
                 },
@@ -119,7 +124,7 @@ internal static class ModelFixtures
                 new FullTextGroupDto
                 {
                     Name = "default",
-                    FullTextConfig = "english",
+                    FullTextConfig = fullTextConfig,
                     Reindex = ReindexMode.Inline,
                     Properties = properties,
                 },

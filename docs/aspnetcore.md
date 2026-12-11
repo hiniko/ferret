@@ -61,6 +61,10 @@ Field names in `filter` / `sort` are CLR property names (PascalCase). Filter ope
 `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in` (comma-separated list, e.g.
 `filter=Category:in:tools,garden`), `isnull`, `notnull` (no value, e.g. `filter=DeletedAt:isnull`).
 
+Timestamp values (`DateTime`, `DateTimeOffset`) are ISO 8601. A value without an offset
+(`2026-03-01T12:00:00`) is read as UTC; a value with an offset is converted to UTC. This holds for
+`timestamptz` and `timestamp` columns alike.
+
 ### Pagination defaults
 
 ```csharp
@@ -136,6 +140,17 @@ app.MapFerret<Product, Guid>("/api/products/stream",
 With `AddOpenApi()` registered, `MapFerret` documents every parameter for the chosen mode and
 the `200`/`400` responses. Customize via the `configure` callback (`o.Name`, `o.Tag`,
 `o.Summary`).
+
+### OpenAPI for MVC controllers
+
+`AddFerretMvcBinding()` also registers `FerretMvcOpenApiOperationTransformer` for every
+OpenAPI document (`Microsoft.AspNetCore.OpenApi`; inert without `AddOpenApi()`). An action taking
+`OffsetApiQuery`, `CursorApiQuery` or `MultiSearchApiQuery` gets the same query parameters and
+descriptions as `MapFerret`, with filter/sort field lists in the app's wire names. The entity
+type comes from the action's response type, so declare it:
+`ActionResult<OffsetResult<Product>>`, or `[ProducesResponseType<OffsetResult<Product>>(200)]`
+on an `IActionResult` action. Without one, the parameters are still documented but the
+field lists are omitted. The response schema itself comes from that declaration.
 
 ## Mapping into an existing response DTO
 

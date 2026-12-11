@@ -1,3 +1,5 @@
+using Ferret.Abstractions.Attributes;
+
 namespace Ferret.Abstractions.Search;
 
 /// <summary>Cardinality of a single join hop relative to the root entity.</summary>
@@ -26,6 +28,9 @@ public sealed record JoinHop
     /// <summary>Raw SQL condition on this hop's table with <c>{c}</c> as the alias placeholder.
     /// From <c>[SearchJoin(Where = ...)]</c>; applied by query-time join backends.</summary>
     public string? Where { get; init; }
+
+    /// <summary>From <c>[SearchJoin(Sync = ...)]</c>: how the full-text sidecar is refreshed when this hop's table changes.</summary>
+    public JoinSyncMode Sync { get; init; }
 }
 
 /// <summary>Ordered chain of joins from root entity to a searchable property.</summary>

@@ -83,12 +83,12 @@ internal sealed partial class FerretEngine
                 continue;
             }
 
-            if (model.HybridConfig is not null
-                || model.VectorGroups.Count > 0
-                || model.SearchableProperties.Any(p => p.Backend == SearchBackend.Vector))
+            if (model.VectorGroups.Count > 0
+                || model.SearchableProperties.Any(p => p.Backend == SearchBackend.Vector)
+                || model.HybridConfig is { } hc && hc.Backends.Any(b => b.Backend == SearchBackend.Vector))
             {
                 throw new NotSupportedException(
-                    $"Entity '{model.TableName}': vector and hybrid backends are not supported in multisearch v1; trigram and fulltext only.");
+                    $"Entity '{model.TableName}': vector backends (alone or in a hybrid) are not supported in multisearch v1; trigram, fulltext and trigram+fulltext hybrid only.");
             }
 
             // Per-entity filters are server-only (set in code, never bound from the query string),
@@ -112,13 +112,23 @@ internal sealed partial class FerretEngine
         var dialect = session.Dialect;
         var meta = EntityMetadata.From(model, dialect);
         var projection = ProjectionTranslator.Translate(definition.Projection, model);
-        var backend = ResolveBackend(model);
         var keyColumns = model.Key.Select(k => k.ColumnName).ToList();
 
         // Scope rule as in single-entity search: the full-text arm takes the scope, trigram
         // (already reading the source table) the bare predicate. Both restrict before top-k.
         var (predicate, scope) = BuildScope([], serverClauses, meta, "e", "f", 0);
 
+        if (model.HybridConfig is { } hybrid)
+        {
+            // Same fusion as a single-entity hybrid search; the arm keeps only the fused order.
+            var opts = _hybridOptions
+                ?? throw new InvalidOperationException("Hybrid entity searched but UseHybridSearch() was not called.");
+            var (hybridFragment, _) = BuildHybridFragment(
+                model, hybrid, opts, dialect, term, perEntityLimit, 0, meta, null, predicate, scope, emitRank: true);
+            return ComposeArm(model, projection, dialect, meta, hybridFragment, scope, idAliasedAsId: false);
+        }
+
+        var backend = ResolveBackend(model);
         var request = new RankedCandidateRequest
         {
             SourceTable = model.TableName,
@@ -168,6 +178,13 @@ internal sealed partial class FerretEngine
                     $"Entity '{model.TableName}': backend '{backend.Name}' is not supported in multisearch v1.");
         }
 
+        return ComposeArm(model, projection, dialect, meta, fragment, scope, backend is FullTextSearchBackend);
+    }
+
+    private static MultiSearchArm ComposeArm(
+        EntityModel model, CompiledProjection projection, ISqlDialect dialect, EntityMetadata meta,
+        SearchSqlFragment fragment, SqlFragment? scope, bool idAliasedAsId)
+    {
         var parameters = new List<KeyValuePair<string, object?>>(fragment.Parameters);
         if (scope is { } sc)
         {
@@ -179,7 +196,7 @@ internal sealed partial class FerretEngine
         // Single-key fulltext fragments alias their key output as "id"; every other shape keeps real column names.
         IReadOnlyList<string> rankedKeyCols = meta.IsComposite
             ? quotedKeyCols
-            : [backend is FullTextSearchBackend ? "id" : quotedKeyCols[0]];
+            : [idAliasedAsId ? "id" : quotedKeyCols[0]];
 
         var joinConditions = string.Join(" AND ",
             quotedKeyCols.Select((col, idx) => $"e.{col} = r.{rankedKeyCols[idx]}"));
