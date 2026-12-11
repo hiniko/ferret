@@ -12,6 +12,7 @@ using Ferret.Core.IntegrationTests.Tenancy;
 using Ferret.Hydration.Dapper.DependencyInjection;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.TestHost;
@@ -30,6 +31,8 @@ namespace Ferret.Core.IntegrationTests.AspNetCore;
 public sealed class ControllerMultiSearchEndToEndTests
 {
     private readonly PostgresFixture _fx;
+    private readonly List<Guid> _deleted = [];
+    private Exception? _unhandled;
 
     public ControllerMultiSearchEndToEndTests(PostgresFixture fx) => _fx = fx;
 
@@ -81,7 +84,12 @@ public sealed class ControllerMultiSearchEndToEndTests
         builder.Services.AddFerretDapper((_, ct) => RlsHarness.TenantConnection(cs, RlsHarness.TenantA)(ct));
 
         var app = builder.Build();
-        app.UseExceptionHandler(e => e.Run(c => { c.Response.StatusCode = 500; return Task.CompletedTask; }));
+        app.UseExceptionHandler(e => e.Run(c =>
+        {
+            _unhandled = c.Features.Get<IExceptionHandlerFeature>()?.Error;
+            c.Response.StatusCode = 500;
+            return Task.CompletedTask;
+        }));
         app.MapControllers();
         await app.StartAsync();
         return app;
@@ -145,9 +153,9 @@ public sealed class ControllerMultiSearchEndToEndTests
         var response = await app.GetTestClient().GetAsync("/ms-search-bad?q=acme");
 
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        _unhandled.Should().BeOfType<InvalidOperationException>()
+            .Which.Message.Should().ContainEquivalentOf("Name").And.ContainEquivalentOf("Filterable");
     }
-
-    private readonly List<Guid> _deleted = [];
 
     private async Task SeedAsync()
     {
