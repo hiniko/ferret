@@ -36,6 +36,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - The hybrid candidate depth no longer overflows at very large offsets.
 - The search cursor no longer reports `HasMore` (and a dead next cursor) on an exact last page.
 - Keyset cursors on nullable sort columns: NULLs sort last ascending and first descending, and paging walks through them forward and backward. Before, a nullable string column ended paging early and other nullable types failed with 400 on every next page.
+- Duplicate base-filter clauses are applied once (an attribute and the soft-delete convention declaring the same clause), and the `ferret.search.candidates` span's `ferret.filter.count` includes base filters.
 
 ## [0.3.0] - 2026-12-11
 

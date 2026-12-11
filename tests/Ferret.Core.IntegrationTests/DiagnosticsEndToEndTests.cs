@@ -21,6 +21,7 @@ public class DiagnosticsEndToEndTests
     public DiagnosticsEndToEndTests(PostgresFixture fx) => _fx = fx;
 
     [SearchableEntity(Table = "widgets")]
+    [BaseFilter("HasName", nameof(Name), FilterOperator.NotNull)]
     public sealed class Widget : ISearchableEntity<Guid>
     {
         public Guid Id { get; init; }
@@ -83,6 +84,27 @@ public class DiagnosticsEndToEndTests
             .ContainSingle(a => a.OperationName == "ferret.search.candidates").Subject;
         candidates.GetTagItem("ferret.backend").Should().Be("trigram");
         candidates.GetTagItem("ferret.entity").Should().Be("widgets");
+    }
+
+    [Fact]
+    public async Task Candidates_filter_count_includes_base_clauses()
+    {
+        await Seed();
+        var activities = new List<Activity>();
+        using var listener = StartListener(activities);
+
+        await BuildEngine().SearchOffsetAsync<Widget, Guid>(NewSession(), new PagedQuery<Widget, Guid>
+        {
+            Mode = PaginationMode.Offset,
+            Search = "BLUE",
+            Limit = 25,
+            Page = 1,
+        });
+
+        activities.Should().ContainSingle(a => a.OperationName == "ferret.search.candidates")
+            .Which.GetTagItem("ferret.filter.count").Should().Be(1);
+        activities.Should().ContainSingle(a => a.OperationName == "ferret.search.offset")
+            .Which.GetTagItem("ferret.filter.count").Should().Be(0);
     }
 
     [Fact]

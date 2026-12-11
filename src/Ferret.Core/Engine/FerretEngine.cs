@@ -935,7 +935,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         // bounds them; trigram already reads the source table and takes the bare predicate.
         var (predicate, scope) = BuildScope(query.Filter, baseClauses, meta, "e", "f", 0);
         var candidatePredicate = backend is FullTextSearchBackend or VectorSearchBackend ? scope : predicate;
-        if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
+        if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count + baseClauses.Count);
 
         if (candidateKeys is { Count: 0 })
         {
@@ -1154,7 +1154,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         // scope, trigram (already reading the source table) the bare predicate. Every arm is
         // restricted before its own top-k, so fusion only ever sees in-scope candidates.
         var (predicate, scope) = BuildScope(query.Filter, baseClauses, meta, "e", "f", 0);
-        if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
+        if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count + baseClauses.Count);
 
         var (fragment, vectorParticipates) = BuildHybridFragment(
             model, config, opts, session.Dialect, term, fetch, offset, meta, resolvedVectorColumn, predicate, scope);

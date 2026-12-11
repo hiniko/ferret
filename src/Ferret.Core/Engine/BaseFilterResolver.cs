@@ -18,7 +18,7 @@ public sealed class BaseFilterResolver(IEnumerable<IFerretBaseFilterProvider> pr
         {
             if (options.Disabled.Contains(f.Name) || disabledForQuery?.Contains(f.Name) == true) continue;
             if (!byName.TryGetValue(f.Name, out var list)) byName[f.Name] = list = [];
-            list.AddRange(f.Clauses);
+            foreach (var c in f.Clauses) if (!list.Contains(c)) list.Add(c); // record equality dedupes attribute+convention
         }
         return [.. byName.Select(kv => new BaseFilter(kv.Key, kv.Value))];
     }
