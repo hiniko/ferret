@@ -98,8 +98,10 @@ public class VectorCountFreeTests
     {
         var provider = new FakeEmbeddingProvider(Dimensions);
         await SeedAsync(provider);
-        await using var sp = BuildServices(provider, VectorFilterStrategy.Auto, efSearch: 40);
+        // AlwaysIndex: the scoped search must take the index path, the one that sets ef_search.
+        await using var sp = BuildServices(provider, VectorFilterStrategy.AlwaysIndex, efSearch: 40);
         await using var session = OpenSession(sp);
+        using var capture = new NpgsqlCommandCapture();
 
         // offset 1225 + limit 25 + 1 > 1000: unclamped, SET LOCAL hnsw.ef_search would be rejected.
         var act = async () => await sp.GetRequiredService<IFerretEngine>().SearchOffsetAsync<TiedDoc, int>(session,
@@ -109,6 +111,7 @@ public class VectorCountFreeTests
             });
 
         await act.Should().NotThrowAsync();
+        capture.Texts.Should().Contain(s => s.Contains("SET LOCAL hnsw.ef_search = 1000;"));
     }
 
     [SkippableTheory]

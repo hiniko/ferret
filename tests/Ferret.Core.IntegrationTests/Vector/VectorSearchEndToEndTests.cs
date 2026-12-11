@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Diagnostics;
 using System.Globalization;
 using Dapper;
 using Ferret.Abstractions;
@@ -245,22 +244,12 @@ public class VectorSearchEndToEndTests
 
         // Npgsql traces every command it sends; the SET LOCAL batch runs on the ranking query's
         // connection and transaction.
-        var sent = new List<string>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = src => src.Name == "Npgsql",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = a =>
-            {
-                lock (sent) sent.AddRange(a.TagObjects.Select(t => t.Value).OfType<string>());
-            },
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new NpgsqlCommandCapture();
 
         await sp.GetRequiredService<IFerretEngine>().SearchOffsetAsync<VDoc, Guid>(session,
             new PagedQuery<VDoc, Guid> { Mode = PaginationMode.Offset, Search = "alpha", Limit = 20 });
 
-        lock (sent) sent.Should().Contain(s => s.Contains($"SET LOCAL hnsw.ef_search = {expected};"));
+        capture.Texts.Should().Contain(s => s.Contains($"SET LOCAL hnsw.ef_search = {expected};"));
     }
 
     private static ServiceProvider BuildServices(
