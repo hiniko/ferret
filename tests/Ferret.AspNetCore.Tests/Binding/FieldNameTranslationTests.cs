@@ -67,6 +67,25 @@ public class FieldNameTranslationTests
         act.Should().Throw<FerretQueryException>().And.Should().BeOfType<FerretWireFieldException>();
     }
 
+    [Fact]
+    public void Cursor_path_translates_wire_names()
+    {
+        var q = QueryStringQueryBinder.BindCursor(
+                Qs("filter=campaign_type:eq:x&sort=created_at"), FerretFieldNames.SnakeCase)
+            .ToPagedQuery<Campaign, Guid>(Defaults);
+        q.Filter[0].Field.Should().Be("CampaignType");
+        q.Sort[0].Field.Should().Be("CreatedAt");
+    }
+
+    [Fact]
+    public void Indexer_properties_are_not_field_candidates()
+        => FieldNameTranslator.TryMap<Indexed>(FerretFieldNames.Identity, "Item").Should().BeNull();
+
+    public sealed class Indexed
+    {
+        public string this[int i] => "";
+    }
+
     public sealed class Campaign
     {
         public Guid Id { get; set; }

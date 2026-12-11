@@ -105,6 +105,7 @@ public class MapFerretMultiSearchTests : IClassFixture<MapFerretMultiSearchTests
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
         problem.GetProperty("detail").GetString().Should().Contain("nope");
+        problem.GetProperty("field").GetString().Should().Be("types");
     }
 
     [Fact]
@@ -164,6 +165,14 @@ public class MapFerretMultiSearchTests : IClassFixture<MapFerretMultiSearchTests
             .Should().Throw<InvalidOperationException>().WithMessage("*member-init*");
     }
 
+    [Fact]
+    public async Task Engine_ArgumentNullException_returns_500()
+    {
+        var response = await _factory.CreateClient().GetAsync("/api/search?q=x&types=boom");
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
     public sealed class FakeMultiSearchService : IFerretQueryService
     {
         public MultiSearchQuery? LastQuery { get; private set; }
@@ -176,7 +185,11 @@ public class MapFerretMultiSearchTests : IClassFixture<MapFerretMultiSearchTests
         {
             if (query.Types?.Contains("nope") == true)
             {
-                throw new ArgumentException("Unknown multisearch type(s): nope. Valid types: authors, books.");
+                throw new FerretQueryException("types", "unknown type(s): nope");
+            }
+            if (query.Types?.Contains("boom") == true)
+            {
+                throw new ArgumentNullException("boom");
             }
             LastQuery = query;
             var groups = new List<MultiSearchGroup>();
@@ -228,6 +241,7 @@ public class MapFerretMultiSearchTests : IClassFixture<MapFerretMultiSearchTests
             builder.Services.AddSingleton<IFerretQueryService>(Service);
 
             _app = builder.Build();
+            _app.UseExceptionHandler(e => e.Run(c => { c.Response.StatusCode = 500; return Task.CompletedTask; }));
             _app.MapFerretMultiSearch("/api/search", o => o
                 .WithLimits(defaultPerEntityLimit: 5, maxPerEntityLimit: 10)
                 .Entity<Author>(a => new Author { Name = a.Name, Email = a.Email })

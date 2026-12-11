@@ -80,13 +80,65 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
         problem.GetProperty("detail").GetString().Should().Contain("100");
     }
 
+    [Fact]
+    public async Task Engine_FerretQueryException_returns_400()
+    {
+        _factory.Service.Reset();
+        _factory.Service.Throw = new FerretQueryException("Name", "not filterable");
+
+        var response = await _factory.CreateClient().GetAsync("/api/products");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        problem.GetProperty("field").GetString().Should().Be("Name");
+        problem.GetProperty("title").GetString().Should().Be("Invalid query");
+    }
+
+    [Fact]
+    public async Task Engine_InvalidOperationException_returns_500()
+    {
+        _factory.Service.Reset();
+        _factory.Service.Throw = new InvalidOperationException("misconfigured");
+
+        var response = await _factory.CreateClient().GetAsync("/api/products");
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    [Fact]
+    public async Task Malformed_filter_returns_400_problem()
+    {
+        _factory.Service.Reset();
+
+        var response = await _factory.CreateClient().GetAsync("/api/products?filter=nofield");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("field").GetString().Should().Be("filter");
+    }
+
+    [Fact]
+    public async Task Malformed_sort_returns_400_problem()
+    {
+        _factory.Service.Reset();
+
+        var response = await _factory.CreateClient().GetAsync("/api/products?sort=Name:sideways");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
     public sealed class CapturingQueryService : IFerretQueryService
     {
         public object? LastQueryRaw { get; private set; }
 
         public PagedQuery<Product, int>? LastQuery => LastQueryRaw as PagedQuery<Product, int>;
 
-        public void Reset() => LastQueryRaw = null;
+        public Exception? Throw { get; set; }
+
+        public void Reset()
+        {
+            LastQueryRaw = null;
+            Throw = null;
+        }
 
         public Task<OffsetResult<T>> SearchOffsetAsync<T, TKey>(
             PagedQuery<T, TKey> query,
@@ -95,6 +147,7 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
             where TKey : notnull
         {
             LastQueryRaw = query;
+            if (Throw is not null) throw Throw;
             var items = new[] { (object)new Product { Name = "Widget" } };
             var result = new OffsetResult<T>
             {

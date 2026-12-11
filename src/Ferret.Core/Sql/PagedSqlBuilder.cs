@@ -23,8 +23,8 @@ internal static class PagedSqlBuilder
         string? tableAlias = null, string parameterPrefix = "p", bool trusted = false, bool fromWire = true)
     {
         ArgumentNullException.ThrowIfNull(filter);
-        fromWire &= !trusted;
         ArgumentNullException.ThrowIfNull(meta);
+        fromWire &= !trusted;
 
         if (trusted)
         {

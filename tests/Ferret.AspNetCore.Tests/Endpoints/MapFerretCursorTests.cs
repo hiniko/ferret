@@ -96,6 +96,41 @@ public class MapFerretCursorTests : IClassFixture<MapFerretCursorTests.Factory>
 
         var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
         problem.GetProperty("detail").GetString().Should().Contain("cursor");
+        problem.GetProperty("field").GetString().Should().Be("cursor");
+    }
+
+    [Fact]
+    public async Task Cursor_unconvertible_value_returns_400_problem()
+    {
+        _factory.Service.Reset();
+        _factory.Service.Throw = new FerretQueryException("Price", "cannot convert 'x' to Decimal");
+
+        var response = await _factory.CreateClient().GetAsync("/api/products?after=tok");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("field").GetString().Should().Be("Price");
+    }
+
+    [Fact]
+    public async Task Malformed_filter_returns_400_problem()
+    {
+        _factory.Service.Reset();
+
+        var response = await _factory.CreateClient().GetAsync("/api/products?filter=nofield");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("field").GetString().Should().Be("filter");
+    }
+
+    [Fact]
+    public async Task Engine_InvalidOperationException_returns_500()
+    {
+        _factory.Service.Reset();
+        _factory.Service.Throw = new InvalidOperationException("misconfigured");
+
+        var response = await _factory.CreateClient().GetAsync("/api/products");
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
     }
 
     public sealed class CapturingCursorService : IFerretQueryService
@@ -104,12 +139,15 @@ public class MapFerretCursorTests : IClassFixture<MapFerretCursorTests.Factory>
 
         public bool ThrowInvalidCursor { get; set; }
 
+        public Exception? Throw { get; set; }
+
         public PagedQuery<Product, int>? LastQuery => LastQueryRaw as PagedQuery<Product, int>;
 
         public void Reset()
         {
             LastQueryRaw = null;
             ThrowInvalidCursor = false;
+            Throw = null;
         }
 
         public Task<OffsetResult<T>> SearchOffsetAsync<T, TKey>(
@@ -126,6 +164,7 @@ public class MapFerretCursorTests : IClassFixture<MapFerretCursorTests.Factory>
             where TKey : notnull
         {
             LastQueryRaw = query;
+            if (Throw is not null) throw Throw;
             if (ThrowInvalidCursor)
                 throw new InvalidCursorException("cursor invalid for current sort/filter; restart without cursor");
 
@@ -166,6 +205,7 @@ public class MapFerretCursorTests : IClassFixture<MapFerretCursorTests.Factory>
             builder.Services.AddSingleton<IFerretQueryService>(Service);
 
             _app = builder.Build();
+            _app.UseExceptionHandler(e => e.Run(c => { c.Response.StatusCode = 500; return Task.CompletedTask; }));
             _app.MapFerret<Product, int>("/api/products", options =>
                 options.Pagination = FerretEndpointPaginationMode.Cursor);
 

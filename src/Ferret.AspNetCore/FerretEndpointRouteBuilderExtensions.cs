@@ -136,24 +136,19 @@ public static class FerretEndpointRouteBuilderExtensions
     {
         return endpoints.MapGet(pattern, async (HttpContext httpContext, CancellationToken ct) =>
         {
-            var apiQuery = QueryStringQueryBinder.BindOffset(httpContext.Request.Query, FieldNamesOf(httpContext));
-
-            var resolver = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>();
-            var defaults = resolver.Resolve(httpContext);
-
-            PagedQuery<T, TKey> query;
             try
             {
-                query = apiQuery.ToPagedQuery<T, TKey>(defaults);
+                var apiQuery = QueryStringQueryBinder.BindOffset(httpContext.Request.Query, FieldNamesOf(httpContext));
+                var defaults = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>().Resolve(httpContext);
+                var query = apiQuery.ToPagedQuery<T, TKey>(defaults);
+
+                var service = httpContext.RequestServices.GetRequiredService<IFerretQueryService>();
+                return Results.Ok(await service.SearchOffsetAsync(query, ct));
             }
             catch (FerretQueryException ex)
             {
-                return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                return FerretProblems.ToResult(httpContext, ex);
             }
-
-            var service = httpContext.RequestServices.GetRequiredService<IFerretQueryService>();
-            var result = await service.SearchOffsetAsync(query, ct);
-            return Results.Ok(result);
         });
     }
 
@@ -163,30 +158,18 @@ public static class FerretEndpointRouteBuilderExtensions
     {
         return endpoints.MapGet(pattern, async (HttpContext httpContext, CancellationToken ct) =>
         {
-            var apiQuery = QueryStringQueryBinder.BindCursor(httpContext.Request.Query, FieldNamesOf(httpContext));
-
-            var resolver = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>();
-            var defaults = resolver.Resolve(httpContext);
-
-            PagedQuery<T, TKey> query;
             try
             {
-                query = apiQuery.ToPagedQuery<T, TKey>(defaults);
+                var apiQuery = QueryStringQueryBinder.BindCursor(httpContext.Request.Query, FieldNamesOf(httpContext));
+                var defaults = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>().Resolve(httpContext);
+                var query = apiQuery.ToPagedQuery<T, TKey>(defaults);
+
+                var service = httpContext.RequestServices.GetRequiredService<IFerretQueryService>();
+                return Results.Ok(await service.SearchCursorAsync(query, ct));
             }
             catch (FerretQueryException ex)
             {
-                return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
-            }
-
-            var service = httpContext.RequestServices.GetRequiredService<IFerretQueryService>();
-            try
-            {
-                var result = await service.SearchCursorAsync(query, ct);
-                return Results.Ok(result);
-            }
-            catch (InvalidCursorException ex)
-            {
-                return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                return FerretProblems.ToResult(httpContext, ex);
             }
         });
     }

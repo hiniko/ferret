@@ -103,9 +103,9 @@ public static class MultiSearchEndpointRouteBuilderExtensions
                     }).ToList(),
                 });
             }
-            catch (ArgumentException ex)
+            catch (FerretQueryException ex)
             {
-                return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                return FerretProblems.ToResult(httpContext, ex);
             }
         });
 

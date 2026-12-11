@@ -10,3 +10,6 @@ static Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreExtensions.AddFerre
 static Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreExtensions.AddFerretMvcBinding(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity.get -> Ferret.AspNetCore.FieldNames.IFerretFieldNameResolver!
 static Ferret.AspNetCore.FieldNames.FerretFieldNames.SnakeCase.get -> Ferret.AspNetCore.FieldNames.IFerretFieldNameResolver!
+Ferret.AspNetCore.FerretProblemDetailsFilter
+Ferret.AspNetCore.FerretProblemDetailsFilter.FerretProblemDetailsFilter() -> void
+Ferret.AspNetCore.FerretProblemDetailsFilter.OnException(Microsoft.AspNetCore.Mvc.Filters.ExceptionContext! context) -> void

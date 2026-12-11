@@ -1150,13 +1150,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         };
     }
 
-    /// <summary>
-    /// Folds <see cref="PagedQuery{T,TKey}.AuthoritativeFilter"/> into <c>Filter</c> once, at the
-    /// entry point, so every downstream consumer (SQL builders, cursor fingerprint, diagnostics)
-    /// sees one already-merged list and cannot accidentally honour an un-enforced filter.
-    /// Authoritative clauses REPLACE any caller clause on the same field: a caller-supplied
-    /// tenant filter must not survive alongside the server's, or it could widen the result set.
-    /// </summary>
+    /// <summary>Compiles each server-supplied authoritative clause once so a misconfigured one fails fast (500).</summary>
     private static void ValidateAuthoritativeFilters<T, TKey>(PagedQuery<T, TKey> query, EntityMetadata meta)
         where T : class
         where TKey : notnull
@@ -1166,6 +1160,13 @@ internal sealed partial class FerretEngine : IFerretEngine
             PagedSqlBuilder.CompileFilter(clause, meta, 0, fromWire: false);
     }
 
+    /// <summary>
+    /// Folds <see cref="PagedQuery{T,TKey}.AuthoritativeFilter"/> into <c>Filter</c> once, at the
+    /// entry point, so every downstream consumer (SQL builders, cursor fingerprint, diagnostics)
+    /// sees one already-merged list and cannot accidentally honour an un-enforced filter.
+    /// Authoritative clauses REPLACE any caller clause on the same field: a caller-supplied
+    /// tenant filter must not survive alongside the server's, or it could widen the result set.
+    /// </summary>
     private static PagedQuery<T, TKey> ApplyAuthoritativeFilters<T, TKey>(PagedQuery<T, TKey> query)
         where T : class
         where TKey : notnull
@@ -1508,6 +1509,12 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private void RecordFailure(Activity? activity, Exception ex, string table, string mode)
     {
+        if (ex is FerretQueryException)
+        {
+            // A request fault, not a service failure: no Error status, no error log.
+            activity?.AddTag("exception.type", ex.GetType().FullName);
+            return;
+        }
         activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
         activity?.AddTag("exception.type", ex.GetType().FullName);
         _logger.LogError(ex, "Ferret query failed: table={Table} mode={Mode}", table, mode);

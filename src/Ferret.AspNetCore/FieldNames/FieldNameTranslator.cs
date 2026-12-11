@@ -17,7 +17,7 @@ internal static class FieldNameTranslator
     public static string? TryMap<T>(IFerretFieldNameResolver names, string wire)
     {
         foreach (var p in typeof(T).GetProperties())
-            if (string.Equals(names.ToWire(p.Name), wire, StringComparison.Ordinal))
+            if (p.GetIndexParameters().Length == 0 && string.Equals(names.ToWire(p.Name), wire, StringComparison.Ordinal))
                 return p.Name;
         return null;
     }

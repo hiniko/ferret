@@ -18,6 +18,7 @@ public class MapFerretTestApp
         builder.Services.AddSingleton(service);
 
         var app = builder.Build();
+        app.UseExceptionHandler(e => e.Run(c => { c.Response.StatusCode = 500; return Task.CompletedTask; }));
         app.MapFerret<MapFerretOffsetTests.Product, int>("/api/products");
         return app;
     }

@@ -38,7 +38,10 @@ public static class FerretAspNetCoreExtensions
         this IServiceCollection services, Action<FerretAspNetCoreOptions>? configure = null)
     {
         services.Configure<MvcOptions>(o =>
-            o.ModelBinderProviders.Insert(0, new FerretQueryModelBinderProvider()));
+        {
+            o.ModelBinderProviders.Insert(0, new FerretQueryModelBinderProvider());
+            o.Filters.Add<FerretProblemDetailsFilter>();
+        });
         return AddFieldNames(services, configure);
     }
 
