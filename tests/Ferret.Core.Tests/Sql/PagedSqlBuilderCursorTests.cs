@@ -207,6 +207,22 @@ public class PagedSqlBuilderCursorTests
         var mixed = PagedSqlBuilder.BuildCursorPredicate(meta,
             [S("Name", SortDirection.Ascending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
             cursor, CursorDirection.Forward, 0);
+        mixed.Sql.Should().Contain("(\"name\" = @p0 AND \"tenant_id\" = @p1 AND \"region\" < @p2)");
+
+        var back = PagedSqlBuilder.BuildCursorPredicate(meta,
+            [S("Name", SortDirection.Descending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            cursor, CursorDirection.Backward, 0);
+        back.Sql.Should().Contain(") > (");
+
+        var backMixed = PagedSqlBuilder.BuildCursorPredicate(meta,
+            [S("Name", SortDirection.Ascending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            cursor, CursorDirection.Backward, 0);
+        backMixed.Sql.Should().Contain("(\"name\" < @p0) OR (\"name\" = @p0 AND \"tenant_id\" > @p1) OR (\"name\" = @p0 AND \"tenant_id\" = @p1 AND \"region\" > @p2)");
+
+        var asc = PagedSqlBuilder.BuildCursorPredicate(meta,
+            [S("Name", SortDirection.Ascending), S("TenantId", SortDirection.Ascending), S("Region", SortDirection.Ascending)],
+            cursor, CursorDirection.Backward, 0);
+        asc.Sql.Should().Contain(") < (");
         mixed.Sql.Should().Contain("(\"name\" > @p0) OR (\"name\" = @p0 AND \"tenant_id\" < @p1)");
     }
 

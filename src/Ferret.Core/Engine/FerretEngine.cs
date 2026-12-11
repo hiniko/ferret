@@ -387,7 +387,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
 
         var sortFieldProps = sortWithTiebreaker
-            .Take(sortWithTiebreaker.Count - meta.Key.Count)
+            .Take(query.Sort.Count)
             .Select(s => typeof(T).GetProperty(s.Field) ?? throw new InvalidOperationException(
                 $"Sort field '{s.Field}' has no matching CLR property on '{typeof(T).Name}'."))
             .ToList();

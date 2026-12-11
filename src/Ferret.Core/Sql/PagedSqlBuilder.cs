@@ -198,7 +198,9 @@ internal static class PagedSqlBuilder
         var totalValues = sortWithTiebreaker.Count;
         // A forged or old cursor is user input: every fault below is an InvalidCursorException.
         const string Invalid = "cursor invalid for current sort/filter; restart without cursor";
-        if (cursor.SortKeys.Count + meta.Key.Count != totalValues || cursor.PrimaryKeys.Count != meta.Key.Count)
+        // SortKeys cover the leading (user-sort) columns; trailing columns are appended key parts,
+        // looked up by property name so a key already in the user sort is not paired twice.
+        if (cursor.SortKeys.Count > totalValues || cursor.PrimaryKeys.Count != meta.Key.Count)
             throw new InvalidCursorException(Invalid);
 
         var sb = new StringBuilder();
@@ -220,12 +222,13 @@ internal static class PagedSqlBuilder
             }
             else
             {
-                var keyIndex = i - cursor.SortKeys.Count;
+                var keyIndex = meta.Key.ToList().FindIndex(k => k.PropertyName == sortWithTiebreaker[i].Field);
+                if (keyIndex < 0) throw new InvalidCursorException(Invalid);
                 raw = cursor.PrimaryKeys[keyIndex];
                 clr = meta.Key[keyIndex].ClrType;
             }
             try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true)); }
-            catch (Exception e) when (e is FerretQueryException or FormatException)
+            catch (FerretQueryException)
             {
                 throw new InvalidCursorException(Invalid);
             }

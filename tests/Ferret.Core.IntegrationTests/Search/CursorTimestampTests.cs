@@ -33,11 +33,12 @@ public class CursorTimestampTests
     private static readonly Guid TenantB = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000000");
     private static readonly DateTimeOffset T0 = new(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
 
-    // 4 rows share one second (differ in ms), 3 others elsewhere.
+    // 4 rows share one second (differ in ms); 2 pairs of rows share an exact timestamp.
     private static readonly (int Seq, DateTimeOffset At)[] Rows =
     [
         (1, T0.AddMilliseconds(100)), (2, T0.AddMilliseconds(200)), (3, T0.AddMilliseconds(300)),
         (4, T0.AddMilliseconds(400)), (5, T0.AddSeconds(-5)), (6, T0.AddSeconds(5)), (7, T0.AddSeconds(9)),
+        (8, T0.AddSeconds(-5)), (9, T0.AddSeconds(-5)), // identical created_at: the tie-breaker decides
     ];
 
     private static Guid IdOf(int seq) => Guid.Parse($"00000000-0000-0000-0000-00000000000{seq}");
@@ -68,6 +69,51 @@ public class CursorTimestampTests
     }
 
     [Fact]
+    public async Task Cursor_walk_backward_from_the_end_returns_the_same_order()
+    {
+        var (engine, session) = await Setup();
+        await using var _ = session;
+        var page = await engine.SearchCursorAsync<CursorEvent, Guid>(session, Q(null));
+        while (page.HasMore)
+            page = await engine.SearchCursorAsync<CursorEvent, Guid>(session, Q(page.NextCursor));
+
+        var seen = page.Items.Select(i => i.Id).ToList();
+        while (page.HasPrev)
+        {
+            page = await engine.SearchCursorAsync<CursorEvent, Guid>(session, Q(page.PrevCursor, back: true));
+            seen.InsertRange(0, page.Items.Select(i => i.Id));
+        }
+
+        seen.Should().Equal(Rows.OrderByDescending(x => x.At).ThenByDescending(x => x.Seq).Select(x => IdOf(x.Seq)));
+    }
+
+    [Fact]
+    public async Task Cursor_walk_with_key_column_in_sort_returns_every_row_once()
+    {
+        var (engine, session) = await Setup();
+        await using var _ = session;
+        var seen = new List<Guid>();
+        string? cursor = null;
+        for (var guard = 0; guard < 20; guard++)
+        {
+            var q = Q(cursor) with
+            {
+                Sort =
+                [
+                    new SortClause { Field = nameof(CursorEvent.Id), Direction = SortDirection.Ascending },
+                    new SortClause { Field = nameof(CursorEvent.CreatedAt), Direction = SortDirection.Ascending },
+                ],
+            };
+            var r = await engine.SearchCursorAsync<CursorEvent, Guid>(session, q);
+            seen.AddRange(r.Items.Select(i => i.Id));
+            if (!r.HasMore) break;
+            cursor = r.NextCursor;
+        }
+
+        seen.Should().Equal(Rows.OrderBy(x => x.Seq).Select(x => IdOf(x.Seq)));
+    }
+
+    [Fact]
     public async Task Cursor_minted_for_one_filter_value_is_rejected_for_another()
     {
         var (engine, session) = await Setup();
@@ -94,8 +140,9 @@ public class CursorTimestampTests
         await act.Should().ThrowAsync<InvalidCursorException>();
     }
 
-    private static PagedQuery<CursorEvent, Guid> Q(string? cursor, Guid? tenant = null) => new()
+    private static PagedQuery<CursorEvent, Guid> Q(string? cursor, Guid? tenant = null, bool back = false) => new()
     {
+        CursorDirection = back ? CursorDirection.Backward : CursorDirection.None,
         Mode = PaginationMode.Cursor,
         Limit = 2,
         Cursor = cursor,

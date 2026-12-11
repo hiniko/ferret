@@ -44,6 +44,9 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Fixed
 
+- Keyset cursors on descending or mixed-direction sorts used to re-serve earlier pages instead of advancing; they now advance.
+- A `DateTime` filter value ending in `Z` now parses as UTC (`RoundtripKind`) instead of being converted to local time.
+- Keyset cursors whose sort already contains a key column paired anchor values with the wrong columns; they now align with the effective ORDER BY.
 - Keyset cursors on `DateTime` / `DateTimeOffset` sort keys keep sub-second precision and are culture-independent (anchors use round-trip `O` format). A forged or undecodable cursor value is an `InvalidCursorException` (400), not a `FormatException`.
 - `DateTimeOffset` filter values now parse and are normalised to UTC (Npgsql rejects non-zero offsets for `timestamptz`).
 - Multi-search projection no longer throws `InvalidCastException` when a `timestamptz` column is projected into a `DateTimeOffset`/`DateTimeOffset?` property (likewise `date` into `DateOnly` and `time` into `TimeOnly`).
