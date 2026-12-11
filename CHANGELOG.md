@@ -23,6 +23,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Changed
 
+- **Breaking:** cursor fingerprints now include filter values. Cursors minted before 0.3.0, or under different filter values (for example another tenant's authoritative filter), are rejected once with `InvalidCursorException`, so in-flight cursors fail after upgrade. Clients restart without a cursor.
 - **Breaking:** `AddFerretAspNetCore` and `AddFerretMvcBinding` gain an optional `Action<FerretAspNetCoreOptions>? configure`. Source-compatible, but the compiled signature changed: recompile consumers.
 - **Breaking:** `ToPagedQuery` throws `FerretQueryException` for a filter or sort field that is not a property of `T` (previously the engine threw `InvalidOperationException`). Map it to 400; filter and sort fields must be exact property names (or their wire spelling when a resolver is configured).
 - **Breaking:** `AddFerretEntityFrameworkCore<TContext>()` and `AddFerretEntityFrameworkQueryService<TContext>()` gain an optional `Action<FerretEntityFrameworkOptions>? configure`. Source-compatible, but the compiled signature changed: recompile consumers.
@@ -43,6 +44,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Fixed
 
+- Keyset cursors on `DateTime` / `DateTimeOffset` sort keys keep sub-second precision and are culture-independent (anchors use round-trip `O` format). A forged or undecodable cursor value is an `InvalidCursorException` (400), not a `FormatException`.
 - `DateTimeOffset` filter values now parse and are normalised to UTC (Npgsql rejects non-zero offsets for `timestamptz`).
 - Multi-search projection no longer throws `InvalidCastException` when a `timestamptz` column is projected into a `DateTimeOffset`/`DateTimeOffset?` property (likewise `date` into `DateOnly` and `time` into `TimeOnly`).
 - Full-text, vector, hybrid and multi-search queries, and full-text reindex, now read side tables in `SidecarSchema ?? entity schema` and the source table by its schema-qualified name. Entities outside `public` previously returned empty results or failed.

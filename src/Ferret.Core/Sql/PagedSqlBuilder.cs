@@ -196,29 +196,21 @@ internal static class PagedSqlBuilder
             throw new InvalidOperationException("Cursor predicate requires at least one sort column (a PK tiebreaker is added by EnsureTiebreaker).");
 
         var totalValues = sortWithTiebreaker.Count;
-        if (cursor.SortKeys.Count + meta.Key.Count != totalValues)
-            throw new FerretQueryException("cursor",
-                $"sort-key count ({cursor.SortKeys.Count}) plus PK part count ({meta.Key.Count}) does not match the active sort column count ({totalValues})");
-        if (cursor.PrimaryKeys.Count != meta.Key.Count)
-            throw new FerretQueryException("cursor",
-                $"primary-key count ({cursor.PrimaryKeys.Count}) does not match the key part count ({meta.Key.Count})");
+        // A forged or old cursor is user input: every fault below is an InvalidCursorException.
+        const string Invalid = "cursor invalid for current sort/filter; restart without cursor";
+        if (cursor.SortKeys.Count + meta.Key.Count != totalValues || cursor.PrimaryKeys.Count != meta.Key.Count)
+            throw new InvalidCursorException(Invalid);
 
         var sb = new StringBuilder();
         var parameters = new List<object?>();
-        sb.Append('(');
-        for (int i = 0; i < sortWithTiebreaker.Count; i++)
+        var cols = new string[totalValues];
+        var ops = new char[totalValues];
+        for (int i = 0; i < totalValues; i++)
         {
-            if (i > 0) sb.Append(", ");
-            var col = meta.ColumnByPropertyName[sortWithTiebreaker[i].Field];
-            sb.Append(meta.Dialect.QuoteIdentifier(col));
-        }
-        sb.Append(") ");
-        sb.Append(direction == CursorDirection.Forward ? '>' : '<');
-        sb.Append(" (");
-        for (int i = 0; i < sortWithTiebreaker.Count; i++)
-        {
-            if (i > 0) sb.Append(", ");
-            sb.Append('@').Append('p').Append(parameterIndex + i);
+            cols[i] = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sortWithTiebreaker[i].Field]);
+            // Forward past a descending column means "smaller"; Backward is the mirror.
+            var desc = sortWithTiebreaker[i].Direction == SortDirection.Descending;
+            ops[i] = (direction == CursorDirection.Forward) != desc ? '>' : '<';
             string raw;
             Type clr;
             if (i < cursor.SortKeys.Count)
@@ -232,9 +224,33 @@ internal static class PagedSqlBuilder
                 raw = cursor.PrimaryKeys[keyIndex];
                 clr = meta.Key[keyIndex].ClrType;
             }
-            parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true));
+            try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true)); }
+            catch (Exception e) when (e is FerretQueryException or FormatException)
+            {
+                throw new InvalidCursorException(Invalid);
+            }
         }
-        sb.Append(')');
+
+        if (ops.All(o => o == ops[0]))
+        {
+            // Uniform direction: one row-value comparison.
+            sb.Append('(').Append(string.Join(", ", cols)).Append(") ").Append(ops[0]).Append(" (");
+            sb.Append(string.Join(", ", Enumerable.Range(0, totalValues).Select(i => $"@p{parameterIndex + i}")));
+            sb.Append(')');
+        }
+        else
+        {
+            // Mixed directions (e.g. an ascending sort plus a descending key): expand lexicographically.
+            sb.Append('(');
+            for (int i = 0; i < totalValues; i++)
+            {
+                if (i > 0) sb.Append(" OR ");
+                sb.Append('(');
+                for (int j = 0; j < i; j++) sb.Append(cols[j]).Append(" = @p").Append(parameterIndex + j).Append(" AND ");
+                sb.Append(cols[i]).Append(' ').Append(ops[i]).Append(" @p").Append(parameterIndex + i).Append(')');
+            }
+            sb.Append(')');
+        }
 
         return new SqlFragment(sb.ToString(), parameters, parameterIndex);
     }
@@ -256,7 +272,7 @@ internal static class PagedSqlBuilder
             if (u == typeof(decimal)) return decimal.Parse(raw, CultureInfo.InvariantCulture);
             if (u == typeof(double)) return double.Parse(raw, CultureInfo.InvariantCulture);
             if (u == typeof(bool)) return bool.Parse(raw);
-            if (u == typeof(DateTime)) return DateTime.Parse(raw, CultureInfo.InvariantCulture);
+            if (u == typeof(DateTime)) return DateTime.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
             // Npgsql rejects non-zero offsets for timestamptz, so normalise to UTC.
             if (u == typeof(DateTimeOffset))
                 return DateTimeOffset.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).ToUniversalTime();

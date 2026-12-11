@@ -438,6 +438,15 @@ internal sealed partial class FerretEngine : IFerretEngine
         return (next, true);
     }
 
+    internal static string FormatAnchor(object? value) => value switch
+    {
+        null => "",
+        DateTime d => d.ToString("O", CultureInfo.InvariantCulture),
+        DateTimeOffset d => d.ToString("O", CultureInfo.InvariantCulture),
+        IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? "",
+    };
+
     internal static string EncodeAnchor<T>(
         T row,
         IReadOnlyList<PropertyInfo> sortFieldProps,
@@ -449,7 +458,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         foreach (var p in sortFieldProps)
         {
             var v = p.GetValue(row);
-            sortKeys.Add(v?.ToString() ?? "");
+            sortKeys.Add(FormatAnchor(v));
         }
         var parts = new (object value, Type type)[keyProps.Count];
         for (var i = 0; i < keyProps.Count; i++)
