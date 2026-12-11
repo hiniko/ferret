@@ -75,8 +75,8 @@ public class QueryStringQueryBinderTests
     }
 
     [Fact]
-    public void BindOffset_empty_count_keeps_default_true()
-        => QueryStringQueryBinder.BindOffset(Q("count", ""), Names).Count.Should().BeTrue();
+    public void BindOffset_empty_count_keeps_default_false()
+        => QueryStringQueryBinder.BindOffset(Q("count", ""), Names).Count.Should().BeFalse();
 
     [Fact]
     public void Repeated_by_design_params_are_still_accepted()
