@@ -146,7 +146,21 @@ public sealed class ControllerMultiSearchEndToEndTests
     }
 
     [Fact]
-    public async Task Per_request_filter_on_non_filterable_field_is_a_500_not_a_400()
+    public async Task Per_request_filter_on_non_filterable_field_applies()
+    {
+        // Per-request filters are server-only, so trusted like base filters (#35).
+        await using var app = await StartAsync();
+
+        var response = await app.GetTestClient().GetAsync("/ms-search-trusted?q=acme");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var groups = Groups(await response.Content.ReadFromJsonAsync<JsonElement>());
+        groups["ms_campaigns"].Should().ContainSingle()
+            .Which.GetProperty("name").GetString().Should().Be("acme 1");
+    }
+
+    [Fact]
+    public async Task Per_request_filter_on_unmapped_property_is_a_500_not_a_400()
     {
         await using var app = await StartAsync();
 
@@ -154,7 +168,7 @@ public sealed class ControllerMultiSearchEndToEndTests
 
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         _unhandled.Should().BeOfType<InvalidOperationException>()
-            .Which.Message.Should().ContainEquivalentOf("Name").And.ContainEquivalentOf("Filterable");
+            .Which.Message.Should().Contain("Nope");
     }
 
     private async Task SeedAsync()
@@ -223,11 +237,19 @@ public sealed class MsSearchController : ControllerBase
         => Ok(await ms.SearchAsync(query, Search,
             status is null ? null : f => f.For<ControllerMultiSearchEndToEndTests.MsCampaign>(Filters.Eq("Status", status)), ct));
 
-    // Code-supplied clause on a non-[Filterable] field: a server fault, not a 400 (ruling F2).
+    // Code-supplied clause on a non-[Filterable] field: trusted, applies.
+    [HttpGet("/ms-search-trusted")]
+    public async Task<IActionResult> Trusted(
+        [FromQuery] MultiSearchApiQuery query,
+        [FromServices] FerretMultiSearch ms,
+        CancellationToken ct)
+        => Ok(await ms.SearchAsync(query, Search, f => f.For<ControllerMultiSearchEndToEndTests.MsCampaign>(Filters.Eq("Name", "acme 1")), ct));
+
+    // Code-supplied clause on an unmapped property: a server fault, not a 400.
     [HttpGet("/ms-search-bad")]
     public async Task<IActionResult> Bad(
         [FromQuery] MultiSearchApiQuery query,
         [FromServices] FerretMultiSearch ms,
         CancellationToken ct)
-        => Ok(await ms.SearchAsync(query, Search, f => f.For<ControllerMultiSearchEndToEndTests.MsCampaign>(Filters.Eq("Name", "acme")), ct));
+        => Ok(await ms.SearchAsync(query, Search, f => f.For<ControllerMultiSearchEndToEndTests.MsCampaign>(Filters.Eq("Nope", "acme")), ct));
 }

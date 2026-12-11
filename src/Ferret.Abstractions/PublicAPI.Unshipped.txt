@@ -41,3 +41,10 @@ Ferret.Abstractions.Configuration.PageNumbering.ZeroBased = 0 -> Ferret.Abstract
 Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
 Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.set -> void
 Ferret.Abstractions.Session.IFerretSession.CurrentTransaction.get -> System.Data.Common.DbTransaction?
+Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Attributes.JoinSyncMode.Inline = 1 -> Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Attributes.JoinSyncMode.Queued = 0 -> Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Attributes.SearchJoinAttribute.Sync.get -> Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Attributes.SearchJoinAttribute.Sync.init -> void
+Ferret.Abstractions.Search.JoinHop.Sync.get -> Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Search.JoinHop.Sync.init -> void

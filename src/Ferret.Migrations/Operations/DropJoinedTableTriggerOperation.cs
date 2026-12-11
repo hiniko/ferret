@@ -12,4 +12,5 @@ internal sealed class DropJoinedTableTriggerOperation : MigrationOperation
     public required string IdColumn { get; init; }
     public required string JoinedTable { get; init; }
     public string? JoinedSchema { get; init; }
+    public JoinSyncMode Sync { get; init; }
 }

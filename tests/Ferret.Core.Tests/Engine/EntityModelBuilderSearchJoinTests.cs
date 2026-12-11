@@ -313,4 +313,117 @@ public sealed class EntityModelBuilderSearchJoinTests
         joined.JoinPath.Hops[0].TableName.Should().Be("weird_children_table");
         joined.OwnerTableName.Should().Be("weird_children_table");
     }
+
+    // ── [SearchJoin(Sync = Inline)] (#37) ─────────────────────────────────────
+
+    [SearchableEntity]
+    private sealed class InlineParent : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; init; }
+        [Searchable(Backend = SearchBackend.FullText)] public string Title { get; init; } = "";
+
+        [SearchJoin(ForeignKey = "parent_id", Sync = JoinSyncMode.Inline)]
+        public List<InlineChild> Children { get; init; } = [];
+    }
+
+    private sealed class InlineChild
+    {
+        public Guid Id { get; init; }
+        [Searchable(Backend = SearchBackend.FullText)] public string Note { get; init; } = "";
+    }
+
+    [SearchableEntity]
+    private sealed class InlineParentDeep : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; init; }
+
+        [SearchJoin(ForeignKey = "parent_id", Sync = JoinSyncMode.Inline)]
+        public List<InlineChildWithJoin> Children { get; init; } = [];
+    }
+
+    private sealed class InlineChildWithJoin
+    {
+        public Guid Id { get; init; }
+        public Guid GrandchildId { get; init; }
+
+        [SearchJoin]
+        public InlineGrandchild? Grandchild { get; init; }
+    }
+
+    private sealed class InlineGrandchild
+    {
+        public Guid Id { get; init; }
+        [Searchable(Backend = SearchBackend.FullText)] public string Name { get; init; } = "";
+    }
+
+    [SearchableEntity]
+    private sealed class QueuedParentInlineSecondHop : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; init; }
+
+        [SearchJoin(ForeignKey = "parent_id")]
+        public List<ChildWithInlineJoin> Children { get; init; } = [];
+    }
+
+    private sealed class ChildWithInlineJoin
+    {
+        public Guid Id { get; init; }
+        public Guid GrandchildId { get; init; }
+
+        [SearchJoin(Sync = JoinSyncMode.Inline)]
+        public InlineGrandchild? Grandchild { get; init; }
+    }
+
+    [Fact]
+    public void Inline_one_hop_join_is_carried_on_the_hop()
+    {
+        var model = Build(typeof(InlineParent));
+        var joined = model.FullTextGroups.Single().Properties.Single(p => p.Join is not null);
+        joined.Join!.Hops.Should().ContainSingle().Which.Sync.Should().Be(JoinSyncMode.Inline);
+    }
+
+    [Fact]
+    public void Default_join_is_queued()
+    {
+        var model = Build(typeof(Parent));
+        model.SearchableProperties.Single(p => !p.JoinPath.IsDirect)
+            .JoinPath.Hops.Single().Sync.Should().Be(JoinSyncMode.Queued);
+    }
+
+    [Fact]
+    public void Inline_first_hop_of_a_multi_hop_chain_is_rejected_at_model_build()
+    {
+        Action act = () => Build(typeof(InlineParentDeep));
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*InlineParentDeep*Inline*one-hop*");
+    }
+
+    [Fact]
+    public void Inline_second_hop_of_a_multi_hop_chain_is_rejected_at_model_build()
+    {
+        Action act = () => Build(typeof(QueuedParentInlineSecondHop));
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*QueuedParentInlineSecondHop*Inline*one-hop*");
+    }
+
+    [SearchableEntity]
+    private sealed class InlineAndQueuedToSameTable : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; init; }
+
+        [SearchJoin(ForeignKey = "parent_id", Sync = JoinSyncMode.Inline)]
+        public List<InlineChild> Children { get; init; } = [];
+
+        [SearchJoin(ForeignKey = "archived_parent_id")]
+        public List<InlineChild> ArchivedChildren { get; init; } = [];
+    }
+
+    [Fact]
+    public void Inline_join_table_reached_by_a_second_join_path_is_rejected()
+    {
+        // One trigger set per joined table: an inline table must be reached by exactly one join.
+        Action act = () => Build(typeof(InlineAndQueuedToSameTable));
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*InlineAndQueuedToSameTable*inline_child*");
+    }
 }

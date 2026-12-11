@@ -30,11 +30,7 @@ internal static class FerretSql
         AlterFullTextGroupOperation a => AlterGroup(a, ferretSchema),
         DropFullTextGroupOperation d => DropGroup(d),
         CreateJoinedTableTriggerOperation cj => CreateJoined(cj, ferretSchema),
-        DropJoinedTableTriggerOperation dj => [Sql(FullTextDdlBuilder.DropChangeTrackingFunctionAndTrigger(
-            dj.JoinedTable, dj.JoinedSchema,
-            dj.SidecarSchema,
-            FullTextSidecarNaming.ChangeTrackingFunctionName(dj.SourceTable, dj.JoinedTable, dj.JoinedSchema),
-            FullTextSidecarNaming.ChangeTrackingTriggerName(dj.SourceTable, dj.JoinedTable, dj.JoinedSchema)))],
+        DropJoinedTableTriggerOperation dj => [Sql(DropJoined(dj))],
         DropSidecarTableOperation ds => DropSidecar(ds),
         EnsurePgvectorExtensionOperation => [Sql(VectorDdlBuilder.EnsureExtension())],
         EnsureVectorVersionRegistryOperation => [Sql(VectorDdlBuilder.CreateVersionRegistry(ferretSchema))],
@@ -45,18 +41,45 @@ internal static class FerretSql
         _ => throw new ArgumentOutOfRangeException(nameof(op), op.GetType().Name, "Not a Ferret migration operation."),
     };
 
-    private static IReadOnlyList<SqlOperation> CreateJoined(CreateJoinedTableTriggerOperation op, string ferretSchema) =>
-    [
-        Sql(FullTextDdlBuilder.CreateChangeTrackingFunctionAndTrigger(
-            op.JoinedTable, op.JoinedSchema,
-            op.SourceTable, op.SourceSchema,
-            new[] { op.IdColumn },
-            op.JoinPath,
-            FullTextSidecarNaming.ChangeTrackingFunctionName(op.SourceTable, op.JoinedTable, op.JoinedSchema),
-            FullTextSidecarNaming.ChangeTrackingTriggerName(op.SourceTable, op.JoinedTable, op.JoinedSchema),
-            ReindexJobIdentity.For(op.SourceSchema, op.SourceTable), op.GroupName,
-            functionSchema: op.SidecarSchema, ferretSchema)),
-    ];
+    private static IReadOnlyList<SqlOperation> CreateJoined(CreateJoinedTableTriggerOperation op, string ferretSchema)
+    {
+        var functionName = FullTextSidecarNaming.ChangeTrackingFunctionName(op.SourceTable, op.JoinedTable, op.JoinedSchema);
+        var triggerName = FullTextSidecarNaming.ChangeTrackingTriggerName(op.SourceTable, op.JoinedTable, op.JoinedSchema);
+        return op.Sync == JoinSyncMode.Inline
+            ?
+            [
+                Sql(FullTextDdlBuilder.CreateInlineJoinSyncFunctionAndTriggers(
+                    op.JoinedTable, op.JoinedSchema,
+                    op.SidecarTable, op.SidecarSchema,
+                    op.SourceTable, op.SourceSchema,
+                    ResolveKeyColumns(op.KeyColumns, op.IdColumn),
+                    op.JoinPath, op.ColumnSuffix, op.AllGroups,
+                    functionName, triggerName, functionSchema: op.SidecarSchema)),
+            ]
+            :
+            [
+                Sql(FullTextDdlBuilder.CreateChangeTrackingFunctionAndTrigger(
+                    op.JoinedTable, op.JoinedSchema,
+                    op.SourceTable, op.SourceSchema,
+                    new[] { op.IdColumn },
+                    op.JoinPath,
+                    functionName,
+                    triggerName,
+                    ReindexJobIdentity.For(op.SourceSchema, op.SourceTable), op.GroupName,
+                    functionSchema: op.SidecarSchema, ferretSchema)),
+            ];
+    }
+
+    private static string DropJoined(DropJoinedTableTriggerOperation op)
+    {
+        var functionName = FullTextSidecarNaming.ChangeTrackingFunctionName(op.SourceTable, op.JoinedTable, op.JoinedSchema);
+        var triggerName = FullTextSidecarNaming.ChangeTrackingTriggerName(op.SourceTable, op.JoinedTable, op.JoinedSchema);
+        return op.Sync == JoinSyncMode.Inline
+            ? FullTextDdlBuilder.DropInlineJoinSyncFunctionAndTriggers(
+                op.JoinedTable, op.JoinedSchema, op.SidecarSchema, functionName, triggerName)
+            : FullTextDdlBuilder.DropChangeTrackingFunctionAndTrigger(
+                op.JoinedTable, op.JoinedSchema, op.SidecarSchema, functionName, triggerName);
+    }
 
     private static List<SqlOperation> CreateGroup(CreateFullTextGroupOperation op, string ferretSchema)
     {

@@ -4,6 +4,7 @@ using Ferret.Abstractions;
 using Ferret.Abstractions.Models;
 using Ferret.Abstractions.Querying;
 using Ferret.Core.Backends.FullText;
+using Ferret.Core.Engine.Cursor;
 using Ferret.Core.IntegrationTests.Fixtures;
 using Ferret.Hydration.Dapper;
 using FluentAssertions;
@@ -186,15 +187,96 @@ public class BaseFilterEndToEndTests
     }
 
     [Fact]
-    public async Task Authoritative_clause_on_non_filterable_field_is_a_server_fault()
+    public async Task Authoritative_clause_on_non_filterable_field_applies_and_counts_as_filtered()
+    {
+        // Authoritative clauses are trusted like base filters (#35). With the base filter off,
+        // only the authoritative clause can hide the deleted rows, through the full-text scope.
+        await SeedAsync();
+        using var capture = new StatementCapture();
+        var (engine, session) = Engine(o => o.UseSourceScoping(SourceScoping.WhenFiltered));
+
+        var r = await engine.SearchOffsetAsync<BfFtDoc, Guid>(session, Offset<BfFtDoc>("alpha") with
+        {
+            DisabledBaseFilters = ["SoftDelete"],
+            AuthoritativeFilter = [Filters.IsNull(nameof(BfFtDoc.DeletedAt))],
+        });
+
+        r.Items.Should().HaveCount(4).And.OnlyContain(d => d.DeletedAt == null);
+        r.TotalCount.Should().Be(4);
+        capture.Statements.Should().Contain(s => s.Contains("bf_ft_docs_search"))
+            .Which.Should().Contain("\"deleted_at\" IS NULL");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("alpha")]
+    public async Task Cursor_fingerprint_hashes_caller_then_authoritative_then_base(string? search)
+    {
+        // Before #35 authoritative clauses were folded into Filter, so a cursor's fingerprint
+        // hashed [caller, authoritative, base]. Keep that order so 0.3.0 cursors stay valid.
+        await SeedAsync();
+        var (engine, session) = Engine();
+        var caller = Filters.Eq(nameof(BfTrigramDoc.Status), "open");
+        var authoritative = Filters.NotNull(nameof(BfTrigramDoc.Title));
+        var baseClause = Filters.IsNull(nameof(BfTrigramDoc.DeletedAt));
+
+        var page = await engine.SearchCursorAsync<BfTrigramDoc, Guid>(session, new PagedQuery<BfTrigramDoc, Guid>
+        {
+            Mode = PaginationMode.Cursor,
+            Search = search,
+            Limit = 1,
+            Filter = [caller],
+            AuthoritativeFilter = [authoritative],
+        });
+
+        page.NextCursor.Should().NotBeNull();
+        var expected = CursorFingerprint.Compute("bf_trigram_docs", [], [caller, authoritative, baseClause], ["id"], search);
+        CursorToken.Decode(page.NextCursor!).Fingerprint.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task MultiSearch_entity_filter_on_non_filterable_field_applies()
+    {
+        // Per-entity multi-search filters are server-only (set in code), so trusted like base
+        // filters. With the base filter off, only the entity filter can hide the deleted rows.
+        await SeedAsync();
+        var (engine, session) = Engine();
+
+        var built = new MultiSearchQueryBuilder()
+            .Search("alpha")
+            .PerEntityLimit(10)
+            .Entity<BfTrigramDoc>(d => new BfTrigramDoc { Id = d.Id, DeletedAt = d.DeletedAt },
+                o => o.Filter(Filters.IsNull(nameof(BfTrigramDoc.DeletedAt))))
+            .Entity<BfFtDoc>(d => new BfFtDoc { Id = d.Id, DeletedAt = d.DeletedAt },
+                o => o.Filter(Filters.IsNull(nameof(BfFtDoc.DeletedAt))))
+            .Build();
+
+        var r = await engine.MultiSearchAsync(session, new MultiSearchQuery
+        {
+            Search = built.Search,
+            PerEntityLimit = built.PerEntityLimit,
+            Entities = built.Entities,
+            DisabledBaseFilters = ["SoftDelete"],
+        });
+
+        r.HitsOf<BfTrigramDoc>().Should().HaveCount(4).And.OnlyContain(d => d.DeletedAt == null);
+        r.HitsOf<BfFtDoc>().Should().HaveCount(4).And.OnlyContain(d => d.DeletedAt == null);
+    }
+
+    [Fact]
+    public async Task MultiSearch_entity_filter_on_unmapped_property_is_a_server_fault()
     {
         await SeedAsync();
         var (engine, session) = Engine();
 
-        var act = () => engine.SearchOffsetAsync<BfTrigramDoc, Guid>(session,
-            Offset<BfTrigramDoc>("alpha") with { AuthoritativeFilter = [Filters.IsNull(nameof(BfTrigramDoc.DeletedAt))] });
+        var act = () => engine.MultiSearchAsync(session, new MultiSearchQueryBuilder()
+            .Search("alpha")
+            .Entity<BfTrigramDoc>(d => new BfTrigramDoc { Id = d.Id }, o => o.Filter(Filters.IsNull("Nope")))
+            .Build());
+
         var ex = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
         ex.Should().NotBeAssignableTo<ArgumentException>();
+        ex.Message.Should().Contain("Nope");
     }
 
     [Fact]
