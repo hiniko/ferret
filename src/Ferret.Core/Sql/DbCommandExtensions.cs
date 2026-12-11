@@ -1,7 +1,11 @@
 using System.Data.Common;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace Ferret.Core.Sql;
+
+/// <summary>A DateTime filter value as UTC ISO text, bound unknown-typed so the column decides timestamp vs timestamptz.</summary>
+internal readonly record struct UtcTimestampText(string Text);
 
 internal static class DbCommandExtensions
 {
@@ -10,6 +14,12 @@ internal static class DbCommandExtensions
         if (command is NpgsqlCommand npg && value is Array array && value is not byte[])
         {
             npg.Parameters.Add(BuildArrayParameter(name, array));
+            return;
+        }
+
+        if (value is UtcTimestampText ts)
+        {
+            command.Parameters.Add(new NpgsqlParameter(name, NpgsqlDbType.Unknown) { Value = ts.Text });
             return;
         }
 
@@ -24,6 +34,12 @@ internal static class DbCommandExtensions
         if (command is NpgsqlBatchCommand npg && value is Array array && value is not byte[])
         {
             npg.Parameters.Add(BuildArrayParameter(name, array));
+            return;
+        }
+
+        if (value is UtcTimestampText ts)
+        {
+            command.Parameters.Add(new NpgsqlParameter(name, NpgsqlDbType.Unknown) { Value = ts.Text });
             return;
         }
 

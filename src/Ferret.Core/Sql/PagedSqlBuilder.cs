@@ -59,6 +59,15 @@ internal static class PagedSqlBuilder
             var raws = filter.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (raws.Length == 0)
                 throw Fault(fromWire, filter.Field, "operator 'in' requires at least one value");
+            var u = Nullable.GetUnderlyingType(clr) ?? clr;
+            if (u == typeof(DateTime) || u.IsEnum)
+            {
+                // No array form: an unknown-typed timestamp array does not infer, and an enum[] binds as integers.
+                // One parameter per value binds exactly as `eq` does, and keeps the column indexable.
+                var values = raws.Select(r => ConvertFilterValue(r, u, filter.Field, fromWire)).ToList();
+                var names = string.Join(", ", values.Select((_, i) => $"@{parameterPrefix}{parameterIndex + i}"));
+                return new SqlFragment($"{col} IN ({names})", values, parameterIndex);
+            }
             var arr = BuildTypedArray(raws, clr, filter.Field, fromWire);
             return new SqlFragment($"{col} = {meta.Dialect.ArrayParameter(paramName)}", [arr], parameterIndex);
         }
@@ -299,11 +308,11 @@ internal static class PagedSqlBuilder
             if (u == typeof(bool)) return bool.Parse(raw);
             if (u == typeof(DateTime))
             {
-                var dt = DateTime.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-                // RoundtripKind turns "+02:00" into Kind=Local in machine time; honour the explicit offset instead.
-                return dt.Kind == DateTimeKind.Local
-                    ? DateTimeOffset.Parse(raw, CultureInfo.InvariantCulture).UtcDateTime
-                    : dt;
+                // Offset-less values are read as UTC; offsets convert to UTC. Sent as unknown-typed UTC text so
+                // Postgres infers timestamptz or timestamp from the column (a typed Kind would fit only one).
+                var dt = DateTime.Parse(raw, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+                return new UtcTimestampText(dt.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture));
             }
             // Npgsql rejects non-zero offsets for timestamptz, so normalise to UTC.
             if (u == typeof(DateTimeOffset))

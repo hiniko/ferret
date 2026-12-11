@@ -74,6 +74,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (limit > 0 && index >= int.MaxValue / limit)
             throw new FerretQueryException("page", "is too large");
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
+        if (hasSearch && model.SearchableProperties.Count == 0)
+            throw new FerretQueryException("q", "this list does not support search");
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);
@@ -132,6 +134,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         query = ApplyAuthoritativeFilters(query);
         var limit = query.Limit;
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
+        if (hasSearch && model.SearchableProperties.Count == 0)
+            throw new FerretQueryException("q", "this list does not support search");
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.cursor", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);
@@ -1487,9 +1491,15 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// failure is querying before pg_trgm/vector is installed; the raw Postgres error
     /// doesn't say that. Does not attempt to identify which extension — the same SQL
     /// state covers both, and naming both is cheap and correct either way.
+    /// The SQL state alone is not enough (an operator type mismatch such as
+    /// <c>enum = integer</c> is also 42883), so the message must name a trigram or vector object.
     /// </summary>
-    private static bool IsMissingExtensionError(PostgresException pgEx) =>
-        pgEx.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject;
+    internal static bool IsMissingExtensionError(PostgresException pgEx) =>
+        pgEx.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject
+        && ExtensionMarkers.Any(m => pgEx.MessageText.Contains(m, StringComparison.OrdinalIgnoreCase));
+
+    private static readonly string[] ExtensionMarkers =
+        ["similarity", "trgm", "vector", " % ", "<=>", "<->", "<#>"];
 
     private static InvalidOperationException MissingExtensionException(PostgresException pgEx) =>
         new(
