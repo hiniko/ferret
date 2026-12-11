@@ -222,7 +222,9 @@ internal static class PagedSqlBuilder
             }
             else
             {
-                var keyIndex = meta.Key.ToList().FindIndex(k => k.PropertyName == sortWithTiebreaker[i].Field);
+                var keyIndex = -1;
+                for (var k = 0; k < meta.Key.Count; k++)
+                    if (meta.Key[k].PropertyName == sortWithTiebreaker[i].Field) { keyIndex = k; break; }
                 if (keyIndex < 0) throw new InvalidCursorException(Invalid);
                 raw = cursor.PrimaryKeys[keyIndex];
                 clr = meta.Key[keyIndex].ClrType;

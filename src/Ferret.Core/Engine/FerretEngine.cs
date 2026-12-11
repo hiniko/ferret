@@ -295,6 +295,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int limit, Activity? parent, CancellationToken ct)
         where T : class where TKey : notnull
     {
+        foreach (var sortClause in query.Sort) _ = PagedSqlBuilder.CompileSort(sortClause, meta);
+
         var expectedFp = CursorFingerprint.Compute(meta.TableName, query.Sort, [.. query.Filter, .. baseClauses],
             [.. meta.Key.Select(k => k.ColumnName)]);
 
@@ -308,6 +310,8 @@ internal sealed partial class FerretEngine : IFerretEngine
                 throw new InvalidCursorException("cursor token is malformed; restart without cursor");
             }
             if (decoded.Fingerprint != expectedFp)
+                throw new InvalidCursorException("cursor invalid for current sort/filter; restart without cursor");
+            if (decoded.SortKeys.Count != query.Sort.Count)
                 throw new InvalidCursorException("cursor invalid for current sort/filter; restart without cursor");
             if (direction == CursorDirection.None)
                 direction = CursorDirection.Forward;

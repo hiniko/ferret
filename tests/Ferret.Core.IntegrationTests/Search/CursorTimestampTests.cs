@@ -24,7 +24,7 @@ public class CursorTimestampTests
     [SearchableEntity(Table = "cursor_events")]
     public sealed class CursorEvent : ISearchableEntity<Guid>
     {
-        public Guid Id { get; init; }
+        [Sortable] public Guid Id { get; init; }
         [Sortable] public DateTimeOffset CreatedAt { get; init; }
         [Filterable] public Guid TenantId { get; init; }
     }
@@ -111,6 +111,20 @@ public class CursorTimestampTests
         }
 
         seen.Should().Equal(Rows.OrderBy(x => x.Seq).Select(x => IdOf(x.Seq)));
+    }
+
+    [Fact]
+    public async Task Cursor_sort_on_unknown_or_non_sortable_field_is_a_query_fault()
+    {
+        var (engine, session) = await Setup();
+        await using var _ = session;
+
+        foreach (var field in new[] { "Nope", nameof(CursorEvent.TenantId) })
+        {
+            var q = Q(null) with { Sort = [new SortClause { Field = field, Direction = SortDirection.Ascending }] };
+            var act = () => engine.SearchCursorAsync<CursorEvent, Guid>(session, q);
+            (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be(field);
+        }
     }
 
     [Fact]

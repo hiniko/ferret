@@ -21,7 +21,7 @@ public class CursorPaginationEndToEndTests
     public sealed class Widget : ISearchableEntity<Guid>
     {
         public Guid Id { get; init; }
-        [Searchable] public string Name { get; init; } = "";
+        [Searchable, Sortable] public string Name { get; init; } = "";
         [Searchable(Weight = 2.0f)] public string Sku { get; init; } = "";
     }
 

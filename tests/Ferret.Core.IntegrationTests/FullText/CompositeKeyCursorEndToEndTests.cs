@@ -19,6 +19,7 @@ public class CompositeKeyCursorEndToEndTests
     [SearchableEntity(Table = "tenant_docs", KeyProperties = new[] { "TenantId", "Id" })]
     public sealed class TenantDoc
     {
+        [Sortable]
         public Guid TenantId { get; init; }
         public long Id { get; init; }
 
@@ -94,6 +95,50 @@ public class CompositeKeyCursorEndToEndTests
         seen.Should().HaveCount(expected.Count);
         seen.Should().OnlyHaveUniqueItems("no row may appear twice across pages");
         seen.Should().Equal(expected, "rows must be visited in stable (tenant_id, id) order with no gaps");
+    }
+
+    [Fact]
+    public async Task Composite_key_part_in_the_middle_of_the_sort_walks_every_row_once()
+    {
+        var sp = BuildServices();
+        var engine = sp.GetRequiredService<IFerretEngine>();
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        var tenantA = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var tenantB = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        await Exec(conn, """
+            DROP TABLE IF EXISTS tenant_docs CASCADE;
+            CREATE TABLE tenant_docs (tenant_id uuid NOT NULL, id bigint NOT NULL, title text NOT NULL, PRIMARY KEY (tenant_id, id));
+            """);
+        for (long i = 1; i <= 10; i++)
+        {
+            await Exec(conn, $"INSERT INTO tenant_docs VALUES ('{tenantA}', {i}, 'same');");
+            await Exec(conn, $"INSERT INTO tenant_docs VALUES ('{tenantB}', {i}, 'same');");
+        }
+
+        await using var session = NewSession(sp.GetRequiredService<ISqlDialect>());
+        var seen = new List<(Guid, long)>();
+        string? cursor = null;
+        for (var guard = 0; guard < 20; guard++)
+        {
+            var r = await engine.SearchCursorAsync<TenantDoc, object[]>(session, new PagedQuery<TenantDoc, object[]>
+            {
+                Mode = PaginationMode.Cursor,
+                Limit = 3,
+                Sort =
+                [
+                    new SortClause { Field = "TenantId", Direction = SortDirection.Ascending },
+                    new SortClause { Field = "Title", Direction = SortDirection.Ascending },
+                ],
+                Cursor = cursor,
+            });
+            seen.AddRange(r.Items.Select(d => (d.TenantId, d.Id)));
+            if (!r.HasMore) break;
+            cursor = r.NextCursor;
+        }
+
+        seen.Should().HaveCount(20).And.OnlyHaveUniqueItems();
+        seen.Should().Equal(new[] { tenantA, tenantB }.SelectMany(t => Enumerable.Range(1, 10).Select(i => (t, (long)i))));
     }
 
     private DapperSession NewSession(ISqlDialect dialect) =>
