@@ -155,6 +155,14 @@ public class QueryStringQueryBinderTests
         paged.DisabledBaseFilters.Should().BeEmpty();
     }
 
+    [Fact]
+    public void Multi_search_empty_limit_is_absent()
+    {
+        var query = new QueryCollection(new Dictionary<string, StringValues> { ["q"] = "a", ["limit"] = "" });
+
+        QueryStringQueryBinder.BindMultiSearch(query).Limit.Should().BeNull();
+    }
+
     private sealed class Doc;
 
     private sealed class FakeQueryCollection : IQueryCollection

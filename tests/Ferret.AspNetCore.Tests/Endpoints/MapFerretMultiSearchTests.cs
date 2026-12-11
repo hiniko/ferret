@@ -80,6 +80,19 @@ public class MapFerretMultiSearchTests : IClassFixture<MapFerretMultiSearchTests
     }
 
     [Fact]
+    public async Task Empty_limit_uses_default()
+    {
+        _factory.Service.Reset();
+        var client = _factory.CreateClient();
+
+        var response = await client.GetAsync("/api/search?q=a&limit=");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _factory.Service.LastQuery!.PerEntityLimit.Should().Be(5);
+        (await client.GetAsync("/api/search?q=a&limit=abc")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Missing_q_returns_400()
     {
         var client = _factory.CreateClient();

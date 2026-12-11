@@ -45,7 +45,7 @@ internal static class QueryStringQueryBinder
         ArgumentNullException.ThrowIfNull(query);
 
         int? limit = null;
-        if (query.TryGetValue("limit", out var rawLimit) && rawLimit.Count > 0)
+        if (query.TryGetValue("limit", out var rawLimit) && rawLimit.Count > 0 && !string.IsNullOrEmpty(rawLimit[0]))
         {
             // Only the first value counts, as before.
             if (!int.TryParse(rawLimit[0], out var parsed))

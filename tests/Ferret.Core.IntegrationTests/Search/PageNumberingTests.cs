@@ -69,6 +69,26 @@ public class PageNumberingTests
         (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("page");
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Offset_limit_below_one_is_rejected(int limit)
+    {
+        var act = () => Run(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Offset, Limit = limit });
+
+        (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("limit");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Cursor_limit_below_one_is_rejected(int limit)
+    {
+        var act = () => RunCursor(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Cursor, Limit = limit });
+
+        (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("limit");
+    }
+
     [Fact]
     public async Task Page_below_first_is_rejected()
     {
@@ -126,7 +146,13 @@ public class PageNumberingTests
         r.Page.Should().Be(9);
     }
 
-    private async Task<OffsetResult<PagedWidget>> Run(PagedQuery<PagedWidget, Guid> query, PageNumbering? numbering = null)
+    private Task<OffsetResult<PagedWidget>> Run(PagedQuery<PagedWidget, Guid> query, PageNumbering? numbering = null)
+        => WithEngine((e, s) => e.SearchOffsetAsync<PagedWidget, Guid>(s, query), numbering);
+
+    private Task<CursorResult<PagedWidget>> RunCursor(PagedQuery<PagedWidget, Guid> query)
+        => WithEngine((e, s) => e.SearchCursorAsync<PagedWidget, Guid>(s, query), null);
+
+    private async Task<TResult> WithEngine<TResult>(Func<IFerretEngine, DapperSession, Task<TResult>> call, PageNumbering? numbering)
     {
         await using (var conn = new NpgsqlConnection(_fx.ConnectionString))
         {
@@ -149,6 +175,6 @@ public class PageNumberingTests
         await using var session = new DapperSession(
             ct => Task.FromResult<DbConnection>(new NpgsqlConnection(_fx.ConnectionString)),
             sp.GetRequiredService<ISqlDialect>());
-        return await sp.GetRequiredService<IFerretEngine>().SearchOffsetAsync<PagedWidget, Guid>(session, query);
+        return await call(sp.GetRequiredService<IFerretEngine>(), session);
     }
 }

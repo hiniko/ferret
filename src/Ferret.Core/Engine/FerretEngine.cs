@@ -60,6 +60,8 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidOperationException(
                 $"SearchOffsetAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Offset}.");
 
+        if (query.Limit < 1)
+            throw new FerretQueryException("limit", "must be at least 1");
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
         ValidateAuthoritativeFilters(query, meta);
@@ -72,7 +74,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var index = page - first; // internal paths are 0-based
         // Keep (index + 1) * limit inside int: OFFSET and HasMore math would otherwise wrap negative.
         // The listing path fetches offset + limit + 1 rows.
-        if (limit > 0 && ((long)index + 1) * limit >= int.MaxValue)
+        if (((long)index + 1) * limit >= int.MaxValue)
             throw new FerretQueryException("page", "is too large");
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
 
@@ -126,6 +128,8 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidOperationException(
                 $"SearchCursorAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Cursor}.");
 
+        if (query.Limit < 1)
+            throw new FerretQueryException("limit", "must be at least 1");
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
         ValidateAuthoritativeFilters(query, meta);
