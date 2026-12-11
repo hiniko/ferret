@@ -35,7 +35,8 @@ public class BaseFilterResolverTests
     [Fact]
     public void Different_clauses_under_one_name_are_both_kept() =>
         Resolver(new BaseFilterOptions(), new SameNameProvider()).Resolve(typeof(Attributed))
-            .Should().ContainSingle().Which.Clauses.Should().HaveCount(2);
+            .Should().ContainSingle().Which.Clauses
+            .Select(c => c.Field).Should().BeEquivalentTo("DeletedAt", "Other");
 
     private sealed class SameNameProvider : IFerretBaseFilterProvider
     {

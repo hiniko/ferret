@@ -194,6 +194,45 @@ public class VectorFilterRoutingEdgeTests
         await tx.CommitAsync();
     }
 
+    // With no caller transaction Ferret opens its own; a failing SET LOCAL must roll it back.
+    [SkippableFact]
+    public async Task Failing_set_local_on_own_transaction_rolls_back()
+    {
+        var provider = new FakeEmbeddingProvider(Dimensions);
+        await using (var conn = new NpgsqlConnection(_fx.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await SeedRoutingTableAsync(conn, provider);
+        }
+
+        await using var sp = BuildServices<RoutedDoc>(provider, loggerProvider: null, v =>
+        {
+            v.FilterStrategy = VectorFilterStrategy.AlwaysIndex;
+            v.IterativeScan = HnswIterativeScan.RelaxedOrder;
+            v.MaxScanTuples = -1;
+        });
+        var engine = sp.GetRequiredService<IFerretEngine>();
+        await using var session = OpenSessionFor(sp.GetRequiredService<ISqlDialect>());
+        // pgvector validates hnsw.* values only once its library is loaded in this backend.
+        await (await session.OpenConnectionAsync(default)).ExecuteScalarAsync("SELECT '[1]'::vector::text");
+
+        var act = async () => await engine.SearchOffsetAsync<RoutedDoc, int>(session,
+            new PagedQuery<RoutedDoc, int>
+            {
+                Mode = PaginationMode.Offset, Search = SearchTerm, Limit = 10,
+                Filter = [new FilterClause { Field = "Region", Operator = FilterOperator.Equals, Value = "emea" }],
+            });
+
+        await act.Should().ThrowAsync<PostgresException>();
+        var c = await session.OpenConnectionAsync(default);
+        (await c.ExecuteScalarAsync<int>("SELECT 1")).Should().Be(1);
+        (await c.ExecuteScalarAsync<string>("SHOW hnsw.iterative_scan")).Should().Be("off");
+        // No open transaction: now() is the transaction start, so two statements give two values.
+        var t1 = await c.ExecuteScalarAsync<DateTime>("SELECT now()");
+        var t2 = await c.ExecuteScalarAsync<DateTime>("SELECT now()");
+        t2.Should().BeAfter(t1);
+    }
+
     [SkippableFact]
     public async Task Auto_strategy_routes_exact_scan_when_estimate_equals_threshold()
     {
@@ -366,9 +405,12 @@ public class VectorFilterRoutingEdgeTests
             FROM generate_series(1, {rowCount}) g;
 
             INSERT INTO "{sidecar}" (id, "{col}")
-            SELECT g, (SELECT array_agg(random())::vector({Dimensions}) FROM generate_series(1, {Dimensions}))
+            SELECT g, (SELECT array_agg(random())::vector({Dimensions}) FROM generate_series(1, {Dimensions}) WHERE g > 0)
             FROM generate_series(1, {rowCount}) g;
             """, commandTimeout: 60);
+
+        // Guard: an uncorrelated seed subquery gives every row one vector (HNSW then short-pages).
+        (await conn.ExecuteScalarAsync<long>($"SELECT count(DISTINCT \"{col}\") FROM \"{sidecar}\"")).Should().BeGreaterThan(1);
 
         // One "emea" row's body/embedding is overwritten to exactly match the search term, so
         // the nearest-neighbour answer is well-defined and lands inside the filtered set.

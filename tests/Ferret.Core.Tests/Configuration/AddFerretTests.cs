@@ -1,10 +1,10 @@
 using Ferret.Abstractions;
 using Ferret.Abstractions.Configuration;
 using Ferret.Core.Configuration;
-using Microsoft.Extensions.Options;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Ferret.Core.Tests.Configuration;
@@ -42,6 +42,16 @@ public class AddFerretTests
         var zero = Build(o => o.UsePageNumbering(PageNumbering.ZeroBased));
         zero.GetRequiredService<FerretRuntimeOptions>().PageNumbering.Should().Be(PageNumbering.ZeroBased);
         zero.GetRequiredService<IOptions<PaginationOptions>>().Value.PageNumbering.Should().Be(PageNumbering.ZeroBased);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void UseFerretSchema_rejects_null_or_blank(string? schema)
+    {
+        var act = () => new FerretOptions().UseFerretSchema(schema!);
+        act.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("schema");
     }
 
     private static ServiceProvider Build(Action<FerretOptions> configure)

@@ -78,6 +78,7 @@ public class TrigramVectorPagingTests
         page2.Items.Should().HaveCount(2);
         page2.HasMore.Should().BeFalse();
         page2.NextCursor.Should().BeNull();
+        page1.Items.Select(d => d.Id).Should().NotIntersectWith(page2.Items.Select(d => d.Id));
     }
 
     [SkippableFact]
@@ -92,6 +93,7 @@ public class TrigramVectorPagingTests
         page2.Items.Should().HaveCount(2);
         page2.HasMore.Should().BeFalse();
         page2.NextCursor.Should().BeNull();
+        page1.Items.Select(d => d.Id).Should().NotIntersectWith(page2.Items.Select(d => d.Id));
     }
 
     private Task SeedAsync(string table, bool hybrid) =>

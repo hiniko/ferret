@@ -119,6 +119,7 @@ public class VectorFilterRoutingEndToEndTests
         result.Items.Should().HaveCount(limit,
             "iterative scan must carry a ~1% selective filter on {0} rows to a full page on the index path " +
             "(see docs/vector-filtering.md)", RowCount);
+        result.Items.Should().OnlyContain(d => d.Region == "emea");
     }
 
     [SkippableFact]
@@ -318,5 +319,4 @@ public class VectorFilterRoutingEndToEndTests
             ANALYZE "{sidecar}";
             """, commandTimeout: 120);
     }
-
 }

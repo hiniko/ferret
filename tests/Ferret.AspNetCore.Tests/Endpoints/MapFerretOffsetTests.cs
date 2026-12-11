@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Ferret.Abstractions.Querying;
 using Ferret.AspNetCore;
 using FluentAssertions;
@@ -8,7 +9,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using System.Text.Json.Serialization;
 using Xunit;
 
 namespace Ferret.AspNetCore.Tests.Endpoints;
@@ -78,6 +78,7 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
         (await client.GetAsync("/api/products?count=true")).StatusCode.Should().Be(HttpStatusCode.OK);
         _factory.Service.LastQuery!.RequestTotalCount.Should().BeTrue();
 
+        _factory.Service.Reset();
         (await client.GetAsync("/api/products")).StatusCode.Should().Be(HttpStatusCode.OK);
         _factory.Service.LastQuery!.RequestTotalCount.Should().BeFalse();
     }

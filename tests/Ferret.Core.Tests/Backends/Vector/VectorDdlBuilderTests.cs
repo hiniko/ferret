@@ -53,6 +53,13 @@ public class VectorDdlBuilderTests
     }
 
     [Fact]
+    public void CreateVersionRegistry_creates_schema_unless_exactly_public()
+    {
+        VectorDdlBuilder.CreateVersionRegistry("public").Should().NotContain("CREATE SCHEMA");
+        VectorDdlBuilder.CreateVersionRegistry("Public").Should().Contain("CREATE SCHEMA IF NOT EXISTS \"Public\"");
+    }
+
+    [Fact]
     public void CreateVersionRegistry_is_qualified()
     {
         var pub = VectorDdlBuilder.CreateVersionRegistry("public");

@@ -13,8 +13,17 @@ using Xunit;
 namespace Ferret.Core.IntegrationTests.Search;
 
 [Collection("postgres")]
-public class CursorNullSortKeyTests
+public class CursorNullSortKeyTests : IAsyncLifetime
 {
+    private ServiceProvider? _sp;
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        if (_sp is not null) await _sp.DisposeAsync();
+    }
+
     private readonly PostgresFixture _fx;
 
     public CursorNullSortKeyTests(PostgresFixture fx) => _fx = fx;
@@ -159,7 +168,7 @@ public class CursorNullSortKeyTests
         var sc = new ServiceCollection();
         sc.AddLogging();
         sc.AddFerret(o => o.ScanAssembly(typeof(NullSortDoc).Assembly));
-        var sp = sc.BuildServiceProvider();
+        var sp = _sp = sc.BuildServiceProvider();
         var session = new DapperSession(
             ct => Task.FromResult<DbConnection>(new NpgsqlConnection(_fx.ConnectionString)),
             sp.GetRequiredService<ISqlDialect>());
