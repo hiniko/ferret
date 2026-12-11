@@ -9,6 +9,9 @@ internal sealed record HybridSqlContext
     public required int Limit { get; init; }
     public required int Offset { get; init; }
     public required int RrfK { get; init; }
+
+    /// <summary>Also select the fused 1-based position as <c>rnk</c> (multi-search joins and orders on it).</summary>
+    public bool EmitRank { get; init; }
     public required IReadOnlyList<HybridBackendFragment> Backends { get; init; }
 }
 
@@ -55,7 +58,10 @@ internal sealed class HybridSqlBuilder
         sb.Append("  ) r\n");
         sb.Append("  GROUP BY ").Append(keyCols).Append('\n');
         sb.Append(")\n");
-        sb.Append("SELECT ").Append(keyCols).Append(", total_count\n");
+        sb.Append("SELECT ").Append(keyCols).Append(", total_count");
+        if (ctx.EmitRank)
+            sb.Append(", ROW_NUMBER() OVER (ORDER BY rrf DESC, ").Append(keyCols).Append(") AS rnk");
+        sb.Append('\n');
         sb.Append("FROM fused\n");
         sb.Append("ORDER BY rrf DESC, ").Append(keyCols).Append('\n');
         sb.Append("LIMIT ").Append(ctx.Limit).Append(" OFFSET ").Append(ctx.Offset);

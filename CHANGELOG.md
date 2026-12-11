@@ -22,6 +22,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - `UsePageNumbering(PageNumbering)` (`PageNumbering.OneBased` default, or `ZeroBased`; `PaginationOptions.PageNumbering`, `FerretRuntimeOptions.PageNumbering`): how offset page numbers are counted. The OpenAPI `page` description follows it.
 - `FerretMultiSearch.SearchAsync(MultiSearchApiQuery, MultiSearchEndpointOptions, Action<MultiSearchRequestFilters>?, ct)`: multi-search as a per-request service (registered by `AddFerretAspNetCore` / `AddFerretMvcBinding`), callable from MVC controllers with per-request server-side filters (`filters: f => f.For<Author>(Filters.Eq(...))`, ANDed after the static filters; an unregistered type throws `InvalidOperationException`). `MultiSearchApiQuery` (`q`, `types`, `limit`) is bound in one step by `AddFerretMvcBinding`.
 - `IFerretSession.CurrentTransaction` (default `null`; `EntityFrameworkSession` reports the context's current transaction), `DapperSession(DbTransaction, ISqlDialect)` and `DapperHydrator(DbTransaction?)`: run Ferret on a transaction the caller owns. The Dapper session does not dispose the caller's connection.
+- Multi-search accepts hybrid (trigram + full-text) entities (#39). Each hybrid arm is ranked by the same fusion as a single-entity hybrid search, with base and per-request filters applied before its top-k; groups stay independent, with no cross-entity merge and no new score. Entities with a vector backend, alone or in a hybrid, still throw `NotSupportedException`.
 
 ### Changed
 
