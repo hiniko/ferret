@@ -52,6 +52,8 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Fixed
 
+- Query-string binding is strict about scalars: a repeated `q`, `limit`, `page`, `count`, `after` or `before` (and multi-search `q` / `limit`) is a `400` (`may be given only once`) instead of first-value or comma-joined; an unparseable `count` is a `400` instead of silently `true`. Fixes #28.
+- `fields` and multi-search `types` are split on commas (trimmed, empty entries dropped) as documented, in `QueryStringQueryBinder` and `StringListBinder`; repeated keys still accumulate. `filter` / `sort` values are not split. Fixes #29.
 - Keyset cursors on descending or mixed-direction sorts used to re-serve earlier pages instead of advancing; they now advance.
 - A `DateTime` filter value ending in `Z` now parses as UTC (`RoundtripKind`) instead of being converted to local time.
 - Keyset cursors whose sort already contains a key column paired anchor values with the wrong columns; they now align with the effective ORDER BY.
