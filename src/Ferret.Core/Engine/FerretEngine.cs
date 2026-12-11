@@ -88,6 +88,15 @@ internal sealed partial class FerretEngine : IFerretEngine
             var result = hasSearch
                 ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct)
                 : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct);
+            if (result.Items.Count == 0 && index > 0)
+            {
+                // Past the end: the count rides on the page rows, so re-ask for the first
+                // page (limit 1, same filters, scope and search) to keep TotalCount intact.
+                var probe = hasSearch
+                    ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, 0, 1, ct)
+                    : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, 0, 1, ct);
+                result = result with { TotalCount = probe.TotalCount };
+            }
             result = result with { Page = result.Page + first };
 
             activity?.SetTag(Tags.RowCount, result.Items.Count);

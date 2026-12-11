@@ -54,9 +54,9 @@ public class PageNumberingTests
     public async Task Page_past_the_end_is_empty_and_echoes_page()
     {
         var r = await Run(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Offset, Limit = 2, Page = 9, RequestTotalCount = true });
-        // TotalCount is not asserted: a page past the end comes back with TotalCount 0 (the count rides on the page rows). Pre-existing.
 
         r.Items.Should().BeEmpty();
+        r.TotalCount.Should().Be(5);
         r.Page.Should().Be(9);
         r.HasPrev.Should().BeTrue();
     }
@@ -88,15 +88,34 @@ public class PageNumberingTests
     [Fact]
     public async Task Search_path_uses_the_same_numbering()
     {
+        PagedQuery<PagedWidget, Guid> Q(int page) => new()
+        {
+            Mode = PaginationMode.Offset, Limit = 2, Page = page, Search = "a", RequestTotalCount = true,
+        };
+
+        var p1 = await Run(Q(1));
+        var p2 = await Run(Q(2));
+        var p3 = await Run(Q(3));
+
+        p2.Page.Should().Be(2);
+        p2.HasPrev.Should().BeTrue();
+        p2.TotalCount.Should().Be(5);
+        var all = p1.Items.Concat(p2.Items).Concat(p3.Items).Select(i => i.Id).ToList();
+        all.Should().HaveCount(5).And.OnlyHaveUniqueItems();
+        p2.Items.Select(i => i.Id).Should().Equal(all.Skip(2).Take(2), "page 2 is the second slice, in rank order");
+    }
+
+    [Fact]
+    public async Task Search_page_past_the_end_keeps_total()
+    {
         var r = await Run(new PagedQuery<PagedWidget, Guid>
         {
-            Mode = PaginationMode.Offset, Limit = 2, Page = 2, Search = "a", RequestTotalCount = true,
+            Mode = PaginationMode.Offset, Limit = 2, Page = 9, Search = "a", RequestTotalCount = true,
         });
 
-        r.Page.Should().Be(2);
-        r.HasPrev.Should().BeTrue();
-        r.Items.Should().HaveCountLessThanOrEqualTo(2);
-        r.TotalCount.Should().BeGreaterThan(2);
+        r.Items.Should().BeEmpty();
+        r.TotalCount.Should().Be(5);
+        r.Page.Should().Be(9);
     }
 
     private async Task<OffsetResult<PagedWidget>> Run(PagedQuery<PagedWidget, Guid> query, PageNumbering? numbering = null)

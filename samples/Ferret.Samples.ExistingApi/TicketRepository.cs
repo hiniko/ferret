@@ -14,6 +14,7 @@ public sealed class TicketRepository(AppDbContext db, IFerretQueryService search
     /// </summary>
     public async Task<ApiPage<Ticket>> List(Guid organisationId, int page, int perPage, CancellationToken ct)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
         var query = db.Tickets
             .Include(t => t.Organisation)
             .Where(t => t.OrganisationId == organisationId);
@@ -21,7 +22,7 @@ public sealed class TicketRepository(AppDbContext db, IFerretQueryService search
         var total = await query.CountAsync(ct);
         var items = await query
             .OrderByDescending(t => t.CreatedAt)
-            .Skip(page * perPage).Take(perPage)
+            .Skip((page - 1) * perPage).Take(perPage)
             .ToListAsync(ct);
 
         return new ApiPage<Ticket>(items, total, page, perPage);
