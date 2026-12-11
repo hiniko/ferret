@@ -59,4 +59,51 @@ public class VectorSqlBuilderTests
 
         frag.Sql.Should().Contain("FROM \"traffic\".\"docs\" e WHERE");
     }
+
+    private static VectorSqlContext SortCtx(string? sortSql, IReadOnlyList<string>? keys = null) => new()
+    {
+        SidecarTable = "products_vec",
+        GroupColumn = "content_embedding",
+        IdColumn = "id",
+        KeyColumns = keys,
+        Limit = 10,
+        Offset = 20,
+        QueryVectorParameterName = "@qvec",
+        EfSearch = 40,
+        QuotedBaseTable = "\"products\"",
+        SortSql = sortSql,
+        SortWindow = 500,
+    };
+
+    [Fact]
+    public void Explicit_sort_orders_a_fixed_relevance_window_then_pages()
+    {
+        var sql = new VectorSqlBuilder(new PostgresDialect(), new VectorOptions()).BuildRanking(SortCtx("e.\"name\" ASC")).Sql;
+
+        // Issue #31: the KNN keeps ORDER BY <=> LIMIT (HNSW stays eligible) but over a window
+        // that does not depend on the page; the outer query sorts and pages that window.
+        sql.Should().Contain("ORDER BY s.\"content_embedding\" <=> (@qvec)::vector\n    LIMIT 500\n) knn")
+           .And.Contain("LEFT JOIN \"products\" e ON e.\"id\" = knn.\"id\"")
+           .And.Contain("SELECT knn.\"id\", COUNT(*) OVER() AS total_count")
+           .And.Contain("ORDER BY e.\"name\" ASC, knn.distance, knn.\"id\"")
+           .And.EndWith("LIMIT 10 OFFSET 20");
+    }
+
+    [Fact]
+    public void Explicit_sort_on_composite_key_joins_every_key_column()
+    {
+        var sql = new VectorSqlBuilder(new PostgresDialect(), new VectorOptions())
+            .BuildRanking(SortCtx("e.\"name\" DESC", ["tenant_id", "id"])).Sql;
+
+        sql.Should().Contain("ON e.\"tenant_id\" = knn.\"tenant_id\" AND e.\"id\" = knn.\"id\"")
+           .And.Contain("ORDER BY e.\"name\" DESC, knn.distance, knn.\"tenant_id\", knn.\"id\"");
+    }
+
+    [Fact]
+    public void No_sort_keeps_page_bounded_knn()
+    {
+        var sql = new VectorSqlBuilder(new PostgresDialect(), new VectorOptions()).BuildRanking(SortCtx(null)).Sql;
+
+        sql.Should().Contain("LIMIT 10 OFFSET 20\n) knn").And.NotContain("LEFT JOIN").And.NotContain("LIMIT 500");
+    }
 }

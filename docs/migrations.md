@@ -164,6 +164,11 @@ Full-text groups choose how the migration backfills (per group via
   reindex worker ([below](#reindex-worker)) — no long transaction during migration.
 - **`Deferred`** — migration emits schema + trigger only; you trigger the backfill.
 
+`ReindexMode` is about the migration's backfill only. After that, writes to the owner table
+refresh the sidecar through its trigger, but writes to a `[SearchJoin]` table only enqueue a job
+for the [reindex worker](#reindex-worker) unless the join uses `Sync = JoinSyncMode.Inline`
+([full-text-search.md](full-text-search.md#joined-tables)).
+
 Vector groups are **explicit-only**: the migration creates the column/index/registry, and you
 run `engine.ReindexAsync<T>(session, "<group>")` to populate embeddings (embeddings need an
 out-of-process provider the migration can't call).
@@ -172,7 +177,10 @@ out-of-process provider the migration can't call).
 
 `Ferret.Hosting` provides a `BackgroundService` that drains `ferret_reindex_jobs` (advisory-lock
 claim, keyset chunks, batch + throttle, resumable). Register it with
-`AddFerretReindexHostedService`. Or run it once from the CLI:
+`AddFerretReindexHostedService`. It is required for full-text groups with queued (default)
+`[SearchJoin]` columns: without it, joined-table writes are queued but never applied. Services
+that run no background workers should use `[SearchJoin(Sync = JoinSyncMode.Inline)]`
+([full-text-search.md](full-text-search.md#joined-tables)). Or run it once from the CLI:
 
 ```bash
 dotnet ferret reindex --entity Product --group content

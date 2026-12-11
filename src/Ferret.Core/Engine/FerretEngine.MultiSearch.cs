@@ -91,15 +91,23 @@ internal sealed partial class FerretEngine
                     $"Entity '{model.TableName}': vector backends (alone or in a hybrid) are not supported in multisearch v1; trigram, fulltext and trigram+fulltext hybrid only.");
             }
 
+            // Per-entity filters are server-only (set in code, never bound from the query string),
+            // so they are trusted like base filters: any mapped property, any operator.
+            foreach (var clause in definitions[i].Filters)
+            {
+                if (!model.ColumnByPropertyName.ContainsKey(clause.Field))
+                    throw new InvalidOperationException(
+                        $"Multi-search filter on '{model.TableName}' names unknown property '{clause.Field}'.");
+            }
             arms.Add(BuildArm(session, model, definitions[i], term, query.PerEntityLimit,
-                ResolveBaseClauses(model, query.DisabledBaseFilters)));
+                [.. ResolveBaseClauses(model, query.DisabledBaseFilters), .. definitions[i].Filters]));
         }
         return arms;
     }
 
     private MultiSearchArm BuildArm(
         IFerretSession session, EntityModel model, MultiSearchEntityDefinition definition,
-        string term, int perEntityLimit, IReadOnlyList<FilterClause> baseClauses)
+        string term, int perEntityLimit, IReadOnlyList<FilterClause> serverClauses)
     {
         var dialect = session.Dialect;
         var meta = EntityMetadata.From(model, dialect);
@@ -108,7 +116,7 @@ internal sealed partial class FerretEngine
 
         // Scope rule as in single-entity search: the full-text arm takes the scope, trigram
         // (already reading the source table) the bare predicate. Both restrict before top-k.
-        var (predicate, scope) = BuildScope(definition.Filters, baseClauses, meta, "e", "f", 0, fromWire: false);
+        var (predicate, scope) = BuildScope([], serverClauses, meta, "e", "f", 0);
 
         if (model.HybridConfig is { } hybrid)
         {
