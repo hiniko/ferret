@@ -7,14 +7,29 @@ namespace Ferret.Abstractions.Models;
 public class FerretQueryException : ArgumentException
 {
     public FerretQueryException(string? field, string reason)
-        : base(field is null ? reason : $"{field}: {reason}")
+        : this(field, reason, null)
+    {
+    }
+
+    public FerretQueryException(string? field, string reason, string? propertyName, Exception? innerException = null)
+        : base(field is null ? reason : $"{field}: {reason}", innerException)
     {
         Field = field;
         Reason = reason;
+        PropertyName = propertyName;
     }
 
-    /// <summary>The offending wire field (query parameter or filter/sort field), if one applies.</summary>
+    /// <summary>
+    /// The offending field as the caller sent it (a query parameter, or a filter/sort field in the wire
+    /// spelling the app's field-name mapping produces), if one applies.
+    /// </summary>
     public string? Field { get; }
+
+    /// <summary>
+    /// The entity property <see cref="Field"/> maps to, when the engine reported it by property name
+    /// and <see cref="Field"/> was translated back to the wire spelling. Null otherwise.
+    /// </summary>
+    public string? PropertyName { get; }
 
     public string Reason { get; }
 }

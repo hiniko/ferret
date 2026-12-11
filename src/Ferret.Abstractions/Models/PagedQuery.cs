@@ -79,4 +79,13 @@ public sealed record PagedQuery<T, TKey>
     /// </summary>
     [JsonIgnore]
     public IReadOnlyCollection<string> DisabledBaseFilters { get; init; } = [];
+
+    /// <summary>
+    /// Maps a property name to the wire name the caller used, so a <see cref="FerretQueryException"/>
+    /// the engine raises about a field reports <see cref="FerretQueryException.Field"/> as the wire name
+    /// and keeps the CLR name in <see cref="FerretQueryException.PropertyName"/>. Set by the API-layer
+    /// query DTOs; null for code-built queries, whose faults keep the property name. Never bound from JSON.
+    /// </summary>
+    [JsonIgnore]
+    public Func<string, string>? WireFieldName { get; init; }
 }

@@ -13,8 +13,11 @@ internal static class FerretProblems
 
     public const string Title = "Invalid query";
 
+    public static bool IsParameter(string name) => Parameters.Contains(name);
+
+    // PropertyName set means the engine already translated Field to the wire spelling.
     public static string? WireField(FerretQueryException ex, IFerretFieldNameResolver? names)
-        => ex.Field is not { } field || ex is FerretWireFieldException || names is null || Parameters.Contains(field)
+        => ex.Field is not { } field || ex is FerretWireFieldException || ex.PropertyName is not null || names is null || Parameters.Contains(field)
             ? ex.Field
             : names.ToWire(field);
 

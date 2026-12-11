@@ -56,6 +56,29 @@ internal sealed partial class FerretEngine : IFerretEngine
         where T : class
         where TKey : notnull
     {
+        try
+        {
+            return await SearchOffsetCoreAsync(session, query, ct);
+        }
+        catch (FerretQueryException ex) when (query.WireFieldName is not null)
+        {
+            throw WithWireField(ex, query.WireFieldName);
+        }
+    }
+
+    // Every field fault below names the property; the caller sent the wire spelling, so report that.
+    private static FerretQueryException WithWireField(FerretQueryException ex, Func<string, string> toWire)
+        => ex.Field is { } property && toWire(property) is var wire && wire != property
+            ? new FerretQueryException(wire, ex.Reason, property, ex)
+            : ex;
+
+    private async Task<OffsetResult<T>> SearchOffsetCoreAsync<T, TKey>(
+        IFerretSession session,
+        PagedQuery<T, TKey> query,
+        CancellationToken ct)
+        where T : class
+        where TKey : notnull
+    {
         if (query.Mode != PaginationMode.Offset)
             throw new InvalidOperationException(
                 $"SearchOffsetAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Offset}.");
@@ -121,6 +144,23 @@ internal sealed partial class FerretEngine : IFerretEngine
         IFerretSession session,
         PagedQuery<T, TKey> query,
         CancellationToken ct = default)
+        where T : class
+        where TKey : notnull
+    {
+        try
+        {
+            return await SearchCursorCoreAsync(session, query, ct);
+        }
+        catch (FerretQueryException ex) when (query.WireFieldName is not null)
+        {
+            throw WithWireField(ex, query.WireFieldName);
+        }
+    }
+
+    private async Task<CursorResult<T>> SearchCursorCoreAsync<T, TKey>(
+        IFerretSession session,
+        PagedQuery<T, TKey> query,
+        CancellationToken ct)
         where T : class
         where TKey : notnull
     {
