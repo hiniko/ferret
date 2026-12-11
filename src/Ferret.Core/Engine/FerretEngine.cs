@@ -165,6 +165,12 @@ internal sealed partial class FerretEngine : IFerretEngine
         options ??= new ReindexOptions();
         var model = _registry.Get<T>();
 
+        if (session.CurrentTransaction is not null
+            || (System.Transactions.Transaction.Current is not null
+                && await HasTransactionBlockAsync(await session.OpenConnectionAsync(ct), null, ct)))
+            throw new InvalidOperationException(
+                "ReindexAsync commits per batch and cannot run inside an open transaction; call it outside the transaction.");
+
         if (model.VectorGroups.Any(g => g.Name == group))
         {
             var vectorBackend = _backends.OfType<VectorSearchBackend>().FirstOrDefault()
@@ -1333,14 +1339,19 @@ internal sealed partial class FerretEngine : IFerretEngine
         // filter path, or a statement timeout guarding it) apply to the ranking SELECT on the
         // same connection/transaction (otherwise Npgsql may split the batch and the
         // session-local setting is lost).
-        // (Inside a caller's transaction this still opens its own: Task 9 swaps it for a savepoint.)
+        // Inside a caller's transaction Ferret opens no transaction of its own: the settings run
+        // under a savepoint that is rolled back after the query, so they cannot leak into the
+        // caller's later statements and the caller's own SET LOCALs (e.g. an RLS tenant) stay visible.
         DbTransaction? tx = null;
-        if (efSearch is not null || vectorSettings is not null)
+        var hasSettings = efSearch is not null || vectorSettings is not null;
+        var savepoint = hasSettings && await HasTransactionBlockAsync(connection, transaction, ct);
+        if (hasSettings)
         {
-            tx = await connection.BeginTransactionAsync(ct);
+            if (!savepoint) tx = await connection.BeginTransactionAsync(ct);
             await using var setCmd = connection.CreateCommand();
-            setCmd.Transaction = tx;
+            setCmd.Transaction = tx ?? transaction;
             var setSql = new StringBuilder();
+            if (savepoint) setSql.Append("SAVEPOINT ferret_vector; ");
             if (statementTimeoutMs is { } timeout)
                 setSql.Append($"SET LOCAL statement_timeout = {timeout}; ");
             if (efSearch is { } ef)
@@ -1366,6 +1377,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             await setCmd.ExecuteNonQueryAsync(ct);
         }
 
+        var failed = true;
         try
         {
             await using var command = connection.CreateCommand();
@@ -1392,6 +1404,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             activity?.SetTag(Tags.TotalCount, total);
 
             if (tx is not null) await tx.CommitAsync(ct);
+            failed = false;
             return (ids, total);
         }
         catch (PostgresException pgEx) when (IsMissingExtensionError(pgEx))
@@ -1407,12 +1420,54 @@ internal sealed partial class FerretEngine : IFerretEngine
         finally
         {
             if (tx is not null) await tx.DisposeAsync();
+            if (savepoint) await RollbackVectorSavepointAsync(connection, transaction, failed, ct);
         }
     }
 
-    /// <summary>True when the caller already owns a transaction: an open DbTransaction or an ambient TransactionScope.</summary>
-    internal static bool InTransaction(IFerretSession session) =>
-        session.CurrentTransaction is not null || System.Transactions.Transaction.Current is not null;
+    // The ranking query is read-only, so rolling back only reverts the SET LOCALs and clears a
+    // failed statement (e.g. QueryCanceled), leaving the caller's transaction healthy for the
+    // exact-scan fallback and for the caller's own later statements.
+    private static async Task RollbackVectorSavepointAsync(
+        DbConnection connection, DbTransaction? transaction, bool failed, CancellationToken ct)
+    {
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = "ROLLBACK TO SAVEPOINT ferret_vector; RELEASE SAVEPOINT ferret_vector";
+            await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+        catch when (failed)
+        {
+            // Keep the original failure; a broken connection will surface it anyway.
+        }
+    }
+
+    /// <summary>
+    /// True when the connection really is inside a transaction block: the session has an open
+    /// DbTransaction, or an ambient <c>TransactionScope</c> the connection is enlisted in. A scope
+    /// the connection did not join (opened before it, or Enlist=false) has no block, and SAVEPOINT
+    /// would fail there, so that case reports false and the caller uses its own transaction.
+    /// </summary>
+    internal static async Task<bool> HasTransactionBlockAsync(
+        DbConnection connection, DbTransaction? transaction, CancellationToken ct)
+    {
+        if (transaction is not null) return true;
+        if (System.Transactions.Transaction.Current is null) return false;
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SAVEPOINT ferret_probe";
+            await cmd.ExecuteNonQueryAsync(ct);
+            cmd.CommandText = "RELEASE SAVEPOINT ferret_probe";
+            await cmd.ExecuteNonQueryAsync(ct);
+            return true;
+        }
+        catch (PostgresException pgEx) when (pgEx.SqlState == PostgresErrorCodes.NoActiveSqlTransaction)
+        {
+            return false;
+        }
+    }
 
     private static string FormatVector(float[] vector) =>
         "[" + string.Join(",", vector.Select(f => f.ToString(CultureInfo.InvariantCulture))) + "]";

@@ -112,6 +112,58 @@ public class VectorFilterRoutingEdgeTests
     }
 
     [SkippableFact]
+    public async Task Exact_scan_timeout_inside_caller_transaction_falls_back_and_leaves_it_usable()
+    {
+        var original = FerretEngine.ExactScanStatementTimeoutMs;
+        FerretEngine.ExactScanStatementTimeoutMs = 1;
+        try
+        {
+            var provider = new FakeEmbeddingProvider(Dimensions);
+            await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+            await conn.OpenAsync();
+            await SeedRoutingTableAsync(conn, provider, rowCount: TimeoutTestRowCount);
+
+            var loggerProvider = new RecordingLoggerProvider();
+            await using var sp = BuildServices<RoutedDoc>(provider, loggerProvider, v =>
+            {
+                v.EfSearch = 77;
+                v.FilterStrategy = VectorFilterStrategy.AlwaysExact;
+            });
+            var engine = sp.GetRequiredService<IFerretEngine>();
+            await using var tx = await conn.BeginTransactionAsync();
+            // Load the vector library so SHOW reports real values before and after.
+            await conn.ExecuteAsync("SELECT '[1,2]'::vector", transaction: tx);
+            var efBefore = await conn.ExecuteScalarAsync<string>("SHOW hnsw.ef_search", transaction: tx);
+            var timeoutBefore = await conn.ExecuteScalarAsync<string>("SHOW statement_timeout", transaction: tx);
+            await using var session = new DapperSession(tx, sp.GetRequiredService<ISqlDialect>());
+
+            var act = async () => await engine.SearchOffsetAsync<RoutedDoc, int>(session,
+                new PagedQuery<RoutedDoc, int>
+                {
+                    Mode = PaginationMode.Offset,
+                    Search = SearchTerm,
+                    Limit = 10,
+                    Filter = [new FilterClause { Field = "Region", Operator = FilterOperator.Equals, Value = "emea" }],
+                });
+
+            var result = await act.Should().NotThrowAsync();
+            result.Subject.Items.Should().NotBeEmpty().And.OnlyContain(d => d.Region == "emea");
+            loggerProvider.Logger.Entries.Should().Contain(
+                e => e.Level == LogLevel.Warning && e.Message.Contains("exceeded its time budget"));
+
+            // The caller's transaction is still healthy, its settings are untouched, and it commits.
+            (await conn.ExecuteScalarAsync<int>("SELECT 1", transaction: tx)).Should().Be(1);
+            (await conn.ExecuteScalarAsync<string>("SHOW hnsw.ef_search", transaction: tx)).Should().Be(efBefore);
+            (await conn.ExecuteScalarAsync<string>("SHOW statement_timeout", transaction: tx)).Should().Be(timeoutBefore);
+            await tx.CommitAsync();
+        }
+        finally
+        {
+            FerretEngine.ExactScanStatementTimeoutMs = original;
+        }
+    }
+
+    [SkippableFact]
     public async Task Auto_strategy_routes_exact_scan_when_estimate_equals_threshold()
     {
         // ExecuteVectorFilteredRankingAsync routes `estimate <= ExactScanThreshold` to the exact

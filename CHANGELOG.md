@@ -45,6 +45,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - **Breaking:** `PagedQuery.Page` and `OffsetResult.Page` are 1-based by default, on the wire and in C#; `Page = 0` is rejected with `FerretQueryException` (field `page`, 400 over HTTP). Shift page numbers by one, or call `UsePageNumbering(PageNumbering.ZeroBased)`.
 - `MapFerretMultiSearch` is now a thin wrapper over `FerretMultiSearch`. A blank `q` or bad `limit` now returns the standard 400 (title "Invalid query", `field` extension, detail `q: is required` / `limit: ...`) instead of an untitled problem. When a field-name resolver is configured, multi-search hit keys use it; otherwise they still follow the JSON naming policy.
 - Every Ferret query command (search, listing, cursor, vector registry read, filter estimate, multi-search batch) now runs in the session's current transaction, so it sees the caller's `SET LOCAL` settings and uncommitted writes.
+- **Breaking:** `ReindexAsync` throws `InvalidOperationException` when called inside an open transaction (an open `DbTransaction`, or a `TransactionScope` the connection is enlisted in), because it commits per batch. Call it outside the transaction.
 
 ### Fixed
 
@@ -64,6 +65,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - Full-text search with a filter (and now every scoped search) failed on a single-column key not named `id` (`column c.id does not exist`); the source-table candidate select now aliases the key to `id`.
 - `dotnet ferret reindex-status` without `--group` failed with 42P08 ("could not determine data type of parameter").
 - Multi-search filters and scoping now restrict candidates before top-k. A per-entity filter previously applied after `PerEntityLimit`, so a group could come back short or empty, and full-text arms were not bounded by RLS on the source table.
+- Vector and hybrid search inside an open EF, Dapper or `TransactionScope` transaction no longer throw ("A transaction is already in progress"). Ferret's `SET LOCAL` settings (`hnsw.ef_search`, iterative scan, the exact-scan timeout) run under a savepoint that is rolled back after the query, so the caller's own `SET LOCAL` values (e.g. an RLS tenant) are visible to Ferret and Ferret's settings do not leak out. A `TransactionScope` the connection did not join (opened before it, or `Enlist=false`) has no transaction block, so Ferret keeps using its own transaction there.
 
 ### Known limitations
 
