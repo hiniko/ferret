@@ -29,6 +29,14 @@ public class MvcOpenApiTests
         Parameters(mvc).Should().BeEquivalentTo(Parameters(min));
         Parameters(mvc).Keys.Should().Contain(new[] { "q", "fields", "filter", "sort", "limit", "page", "count" });
         Ref(mvc).Should().Be(Ref(min));
+        Types(mvc).Should().BeEquivalentTo(Types(min));
+        Types(mvc).Should().Contain(new KeyValuePair<string, string>("limit", "integer"))
+            .And.Contain(new KeyValuePair<string, string>("page", "integer"))
+            .And.Contain(new KeyValuePair<string, string>("count", "boolean"))
+            .And.Contain(new KeyValuePair<string, string>("q", "string"))
+            .And.Contain(new KeyValuePair<string, string>("filter", "array<string>"))
+            .And.Contain(new KeyValuePair<string, string>("sort", "array<string>"))
+            .And.Contain(new KeyValuePair<string, string>("fields", "array<string>"));
     }
 
     [Fact]
@@ -52,9 +60,21 @@ public class MvcOpenApiTests
         var op = Operation(doc, "/mvc/untyped");
 
         Parameters(op).Keys.Should().Contain(new[] { "q", "filter", "sort", "limit", "page", "count" });
+        Parameters(op)["filter"].Should().Contain("CampaignType");
+        Parameters(op)["sort"].Should().Contain("CreatedAt");
         op.GetProperty("responses").GetProperty("200").GetProperty("content")
             .GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()
             .Should().Contain("OffsetResult");
+    }
+
+    [Fact]
+    public async Task Same_named_parameter_from_elsewhere_is_left_alone()
+    {
+        using var doc = await Document(_ => { });
+
+        var types = Types(Operation(doc, "/mvc/foreign-types"));
+        types["types"].Should().Be("integer");
+        types["limit"].Should().Be("integer");
     }
 
     [Fact]
@@ -84,6 +104,21 @@ public class MvcOpenApiTests
         => op.GetProperty("parameters").EnumerateArray().ToDictionary(
             p => p.GetProperty("name").GetString()!,
             p => p.TryGetProperty("description", out var d) ? d.GetString()! : "");
+
+    // name -> "integer" | "array<string>" ...
+    private static Dictionary<string, string> Types(JsonElement op)
+        => op.GetProperty("parameters").EnumerateArray().ToDictionary(
+            p => p.GetProperty("name").GetString()!,
+            p =>
+            {
+                var schema = p.GetProperty("schema");
+                var t = schema.GetProperty("type");
+                // ASP.NET types numeric parameters as ["integer","null"] or ["integer","string"]
+                var type = t.ValueKind == JsonValueKind.Array
+                    ? t.EnumerateArray().Select(x => x.GetString()!).First(x => x != "null")
+                    : t.GetString()!;
+                return type == "array" ? $"array<{schema.GetProperty("items").GetProperty("type").GetString()}>" : type;
+            });
 
     private static string? Ref(JsonElement op)
         => op.GetProperty("responses").GetProperty("200").GetProperty("content")
@@ -130,8 +165,12 @@ public sealed class MvcOpenApiController : ControllerBase
     public Task<ActionResult<CursorResult<MvcOpenApiProduct>>> Cursor([FromQuery] CursorApiQuery query) => throw new NotSupportedException();
 
     [HttpGet("/mvc/untyped")]
-    [ProducesResponseType<OffsetResult<MvcOpenApiProduct>>(200)]
+    [ProducesResponseType<OffsetResult<MvcOpenApiCampaign>>(200)]
     public IActionResult Untyped([FromQuery] OffsetApiQuery query) => throw new NotSupportedException();
+
+    [HttpGet("/mvc/foreign-types")]
+    public ActionResult<OffsetResult<MvcOpenApiProduct>> ForeignTypes(
+        [FromQuery] OffsetApiQuery query, [FromQuery(Name = "types")] int types) => throw new NotSupportedException();
 
     [HttpGet("/mvc/campaigns")]
     public ActionResult<OffsetResult<MvcOpenApiCampaign>> Campaigns([FromQuery] OffsetApiQuery query) => throw new NotSupportedException();

@@ -70,24 +70,8 @@ public static class MultiSearchEndpointRouteBuilderExtensions
     internal static void DescribeParameters(OpenApiOperation operation)
     {
         operation.Parameters ??= new List<IOpenApiParameter>();
-        AddQueryParameter(operation, "q", "Search term.");
-        AddQueryParameter(operation, "types", "Comma-separated entity type names to search; defaults to all configured.");
-        AddQueryParameter(operation, "limit", "Maximum hits per entity type.");
-    }
-
-    private static void AddQueryParameter(OpenApiOperation operation, string name, string description)
-    {
-        if (operation.Parameters!.Any(p => string.Equals(p.Name, name, StringComparison.Ordinal)))
-        {
-            return;
-        }
-
-        operation.Parameters!.Add(new OpenApiParameter
-        {
-            Name = name,
-            In = ParameterLocation.Query,
-            Required = false,
-            Description = description,
-        });
+        FerretEndpointRouteBuilderExtensions.AddQueryParameter(operation, "q", "Search term.", JsonSchemaType.String);
+        FerretEndpointRouteBuilderExtensions.AddQueryParameter(operation, "types", "Comma-separated entity type names to search; defaults to all configured.", JsonSchemaType.Array);
+        FerretEndpointRouteBuilderExtensions.AddQueryParameter(operation, "limit", "Maximum hits per entity type.", JsonSchemaType.Integer);
     }
 }

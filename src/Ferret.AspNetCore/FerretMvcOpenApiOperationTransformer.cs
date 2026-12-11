@@ -19,8 +19,8 @@ namespace Ferret.AspNetCore;
 /// </summary>
 public sealed class FerretMvcOpenApiOperationTransformer : IOpenApiOperationTransformer
 {
-    private static readonly string[] OwnedParameters =
-        ["q", "fields", "filter", "sort", "limit", "page", "count", "after", "before", "types"];
+    private static readonly Type[] FerretQueryTypes =
+        [typeof(OffsetApiQuery), typeof(CursorApiQuery), typeof(MultiSearchApiQuery)];
 
     public Task TransformAsync(
         OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken)
@@ -35,12 +35,17 @@ public sealed class FerretMvcOpenApiOperationTransformer : IOpenApiOperationTran
             return Task.CompletedTask;
         }
 
-        // Drop what ApiExplorer made of the model-bound type (names only, no descriptions).
+        // Drop what ApiExplorer made of the Ferret query parameter (names only, no descriptions);
+        // a same-named parameter from anywhere else is left alone.
+        var owned = context.Description.ParameterDescriptions
+            .Where(d => d.ParameterDescriptor?.ParameterType is { } t && FerretQueryTypes.Contains(t))
+            .Select(d => d.Name)
+            .ToHashSet(StringComparer.Ordinal);
         if (operation.Parameters is { } existing)
         {
             for (var i = existing.Count - 1; i >= 0; i--)
             {
-                if (existing[i].In == ParameterLocation.Query && OwnedParameters.Contains(existing[i].Name))
+                if (existing[i].In == ParameterLocation.Query && owned.Contains(existing[i].Name!))
                 {
                     existing.RemoveAt(i);
                 }
