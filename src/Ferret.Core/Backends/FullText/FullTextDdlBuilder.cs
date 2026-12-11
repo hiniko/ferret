@@ -289,24 +289,11 @@ public static class FullTextDdlBuilder
         var source  = Qualify(sourceSchema,  sourceTable);
         var escapedKeys = keyColumns.Select(Escape).ToList();
         var keyColumnList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
-        var op = greaterThan ? ">" : ">=";
         var composed = ComposeGroups(groups, sourceTable, sourceSchema, keyColumns);
 
         var sb = new StringBuilder();
         sb.Append("WITH \"_batch\" AS (").AppendLine();
-        sb.Append("    SELECT ").Append(keyColumnList).AppendLine();
-        sb.Append("    FROM ").Append(source).AppendLine();
-        if (escapedKeys.Count == 1)
-        {
-            sb.Append("    WHERE \"").Append(escapedKeys[0]).Append("\" ").Append(op).AppendLine(" @last_id");
-        }
-        else
-        {
-            sb.Append("    WHERE (").Append(keyColumnList).Append(") ").Append(op)
-              .Append(" (").Append(string.Join(", ", escapedKeys.Select((_, i) => $"@last_id{i}"))).AppendLine(")");
-        }
-        sb.Append("    ORDER BY ").Append(keyColumnList).AppendLine();
-        sb.AppendLine("    LIMIT @batch_size");
+        AppendBatchKeys(sb, source, escapedKeys, greaterThan);
         sb.AppendLine("), \"_indexed\" AS (");
         var whereKeyList = string.Join(", ", escapedKeys.Select(k => OwnerKeyRef(composed, k)));
         var where = escapedKeys.Count == 1
@@ -333,6 +320,48 @@ public static class FullTextDdlBuilder
               .Append(" FROM \"_indexed\";");
         }
         return sb.ToString();
+    }
+
+    // BackfillBatch for the reindex worker, preceded by a statement that locks the batch's
+    // owner rows FOR SHARE in key order. The refresh reads with its statement's snapshot, so
+    // without the lock a concurrent owner edit that commits while the refresh waits on its
+    // sidecar row is overwritten with the text read before it. The lock waits for that edit
+    // (or holds it off), and the refresh, a later statement, takes a fresh snapshot under
+    // READ COMMITTED. Owner before sidecar is the order every sidecar writer locks in: the
+    // owner's own UPDATE and the inline joined-table triggers (FOR NO KEY UPDATE). Returns two
+    // result sets; the batch result is the second.
+    internal static string LockedBackfillBatch(
+        string sidecarTable, string? sidecarSchema,
+        string sourceTable,  string? sourceSchema,
+        IReadOnlyList<string> keyColumns, string columnSuffix,
+        IReadOnlyList<FullTextGroup> groups,
+        bool greaterThan)
+    {
+        var sb = new StringBuilder();
+        AppendBatchKeys(sb, Qualify(sourceSchema, sourceTable), keyColumns.Select(Escape).ToList(), greaterThan);
+        sb.AppendLine("    FOR SHARE;");
+        sb.Append(BackfillBatch(sidecarTable, sidecarSchema, sourceTable, sourceSchema, keyColumns, columnSuffix, groups, greaterThan));
+        return sb.ToString();
+    }
+
+    // The keys of one batch: the next @batch_size owners after (or from) the @last_id cursor.
+    private static void AppendBatchKeys(StringBuilder sb, string source, IReadOnlyList<string> escapedKeys, bool greaterThan)
+    {
+        var keyColumnList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
+        var op = greaterThan ? ">" : ">=";
+        sb.Append("    SELECT ").Append(keyColumnList).AppendLine();
+        sb.Append("    FROM ").Append(source).AppendLine();
+        if (escapedKeys.Count == 1)
+        {
+            sb.Append("    WHERE \"").Append(escapedKeys[0]).Append("\" ").Append(op).AppendLine(" @last_id");
+        }
+        else
+        {
+            sb.Append("    WHERE (").Append(keyColumnList).Append(") ").Append(op)
+              .Append(" (").Append(string.Join(", ", escapedKeys.Select((_, i) => $"@last_id{i}"))).AppendLine(")");
+        }
+        sb.Append("    ORDER BY ").Append(keyColumnList).AppendLine();
+        sb.AppendLine("    LIMIT @batch_size");
     }
 
     // The per-owner refresh: recompute every composed group for the owners matched by

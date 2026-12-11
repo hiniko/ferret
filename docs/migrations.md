@@ -195,7 +195,10 @@ claim, keyset chunks, batch + throttle, resumable). Register it with
 `AddFerretReindexHostedService`. It is required for full-text groups with queued (default)
 `[SearchJoin]` columns: without it, joined-table writes are queued but never applied. Services
 that run no background workers should use `[SearchJoin(Sync = JoinSyncMode.Inline)]`
-([full-text-search.md](full-text-search.md#joined-tables)). Or run it once from the CLI:
+([full-text-search.md](full-text-search.md#joined-tables)). Each batch takes a `FOR SHARE` lock
+on its owner rows (in key order) until the batch commits, so a concurrent owner `UPDATE` waits
+for the batch, or the batch waits for it and indexes its committed text. Or run it once from the
+CLI:
 
 ```bash
 dotnet ferret reindex --entity Product --group content

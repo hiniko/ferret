@@ -288,20 +288,20 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         if (keyColumns.Count > 1)
             return await RunCompositeRangeAsync(conn, request, keyColumns, onBatchCommitted, ct);
 
-        var batchSql = FullTextDdlBuilder.BackfillBatch(
+        var batchSql = FullTextDdlBuilder.LockedBackfillBatch(
             request.SidecarTable, request.SidecarSchema,
             request.SourceTable,  request.SourceSchema,
-            request.IdColumn, request.ColumnSuffix, request.Groups,
+            keyColumns, request.ColumnSuffix, request.Groups,
             greaterThan: true);
 
         // When seeding from min(id) the first batch must be inclusive (>=) to
         // index the min row; when resuming from a committed cursor it stays
         // exclusive (>) so the already-committed row is not reprocessed.
         var seedSql = request.StartAfterId is null
-            ? FullTextDdlBuilder.BackfillBatch(
+            ? FullTextDdlBuilder.LockedBackfillBatch(
                 request.SidecarTable, request.SidecarSchema,
                 request.SourceTable,  request.SourceSchema,
-                request.IdColumn, request.ColumnSuffix, request.Groups,
+                keyColumns, request.ColumnSuffix, request.Groups,
                 greaterThan: false)
             : batchSql;
 
@@ -336,6 +336,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
 
                 await using (var reader = await cmd.ExecuteReaderAsync(ct))
                 {
+                    await reader.NextResultAsync(ct); // past the owner-lock statement
                     await reader.ReadAsync(ct);
                     affected = reader.GetInt64(0);
                     maxId = affected == 0 ? null : reader.GetValue(1);
@@ -548,7 +549,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
     {
         var arity = keyColumns.Count;
 
-        var batchSql = FullTextDdlBuilder.BackfillBatch(
+        var batchSql = FullTextDdlBuilder.LockedBackfillBatch(
             request.SidecarTable, request.SidecarSchema,
             request.SourceTable,  request.SourceSchema,
             keyColumns, request.ColumnSuffix, request.Groups,
@@ -557,7 +558,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         // First batch is inclusive (>=) when seeding from the minimum composite key
         // so the min row is indexed; resuming from a committed cursor stays exclusive.
         var seedSql = request.StartAfterId is null
-            ? FullTextDdlBuilder.BackfillBatch(
+            ? FullTextDdlBuilder.LockedBackfillBatch(
                 request.SidecarTable, request.SidecarSchema,
                 request.SourceTable,  request.SourceSchema,
                 keyColumns, request.ColumnSuffix, request.Groups,
@@ -597,6 +598,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
 
                 await using (var reader = await cmd.ExecuteReaderAsync(ct))
                 {
+                    await reader.NextResultAsync(ct); // past the owner-lock statement
                     await reader.ReadAsync(ct);
                     affected = reader.GetInt64(0);
                     if (affected > 0)
@@ -640,7 +642,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         // bounded to a single row so the change-tracking refresh touches only its
         // owner and never advances a resume cursor.
         var keyColumns = KeyColumnsOf(request);
-        var sql = FullTextDdlBuilder.BackfillBatch(
+        var sql = FullTextDdlBuilder.LockedBackfillBatch(
             request.SidecarTable, request.SidecarSchema,
             request.SourceTable,  request.SourceSchema,
             keyColumns, request.ColumnSuffix, request.Groups,
@@ -674,6 +676,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         long affected;
         await using (var reader = await cmd.ExecuteReaderAsync(ct))
         {
+            await reader.NextResultAsync(ct); // past the owner-lock statement
             await reader.ReadAsync(ct);
             affected = reader.GetInt64(0);
         }

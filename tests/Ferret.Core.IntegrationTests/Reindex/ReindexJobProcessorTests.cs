@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Ferret.Core.Backends.FullText;
 using Ferret.Core.Engine.Reindex;
 using Ferret.Core.IntegrationTests.Fixtures;
 using FluentAssertions;
@@ -74,6 +75,58 @@ public class ReindexJobProcessorTests
         reader.GetInt64(0).Should().Be(250);
         reader.GetInt64(1).Should().Be(0);
         reader.GetInt64(2).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task RunTargeted_waits_for_a_concurrent_owner_edit_and_indexes_its_text()
+    {
+        await using var owner = new NpgsqlConnection(_fx.ConnectionString);
+        await owner.OpenAsync();
+        await ReindexTestSchema.ResetAsync(owner);
+        await using (var ddl = owner.CreateCommand())
+        {
+            ddl.CommandText = FullTextDdlBuilder.CreateSyncFunctionAndTrigger(
+                ReindexTestSchema.SidecarTable, null, ReindexTestSchema.SourceTable, null,
+                ReindexTestSchema.IdColumn, "reindex_docs_race_sync", "reindex_docs_race_sync",
+                ReindexTestSchema.ColumnSuffix, ReindexTestSchema.Groups());
+            await ddl.ExecuteNonQueryAsync();
+        }
+        await ReindexTestSchema.SeedAsync(owner, 1);
+
+        // The owner edit is open: its sync trigger has upserted (and locked) the sidecar row.
+        await using var tx = await owner.BeginTransactionAsync();
+        await using (var edit = owner.CreateCommand())
+        {
+            edit.Transaction = tx;
+            edit.CommandText = $"UPDATE {ReindexTestSchema.SourceTable} SET title = 'zebra' WHERE id = 1;";
+            await edit.ExecuteNonQueryAsync();
+        }
+
+        await using var worker = new NpgsqlConnection(_fx.ConnectionString);
+        await worker.OpenAsync();
+        var request = Request() with { Targeted = true, StartAfterId = 1L };
+        var job = new ReindexJobProcessor("public").RunRangeAsync(worker, request, null, CancellationToken.None);
+
+        // Commit only once the worker's recompute is blocked behind the open edit.
+        await using (var probe = new NpgsqlConnection(_fx.ConnectionString))
+        {
+            await probe.OpenAsync();
+            await using var waiting = probe.CreateCommand();
+            waiting.CommandText = "SELECT wait_event_type = 'Lock' FROM pg_stat_activity WHERE pid = @pid;";
+            waiting.Parameters.AddWithValue("pid", worker.ProcessID);
+            var sw = Stopwatch.StartNew();
+            while (!(await waiting.ExecuteScalarAsync() is true))
+            {
+                sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "the worker should block on the open owner edit");
+                await Task.Delay(20);
+            }
+        }
+        await tx.CommitAsync();
+        await job;
+
+        await using var check = owner.CreateCommand();
+        check.CommandText = $"SELECT content_tsv @@ to_tsquery('english', 'zebra') FROM {ReindexTestSchema.SidecarTable} WHERE id = 1;";
+        (await check.ExecuteScalarAsync()).Should().Be(true, "the worker must not overwrite the committed edit with the text it read before it");
     }
 
     [Fact]
