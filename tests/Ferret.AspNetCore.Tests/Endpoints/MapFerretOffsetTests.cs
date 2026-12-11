@@ -45,7 +45,7 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
         var client = _factory.CreateClient();
 
         var response = await client.GetAsync(
-            "/api/products?q=hammer&fields=name&filter=category:eq:tools&filter=price:gt:5&sort=name:desc&limit=10&page=3&count=false");
+            "/api/products?q=hammer&fields=name&filter=Category:eq:tools&filter=Price:gt:5&sort=Name:desc&limit=10&page=3&count=false");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
@@ -54,12 +54,12 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
         captured!.Search.Should().Be("hammer");
         captured.SearchFields.Should().ContainSingle().Which.Should().Be("name");
         captured.Filter.Should().HaveCount(2);
-        captured.Filter[0].Field.Should().Be("category");
+        captured.Filter[0].Field.Should().Be("Category");
         captured.Filter[0].Operator.Should().Be(FilterOperator.Equals);
-        captured.Filter[1].Field.Should().Be("price");
+        captured.Filter[1].Field.Should().Be("Price");
         captured.Filter[1].Operator.Should().Be(FilterOperator.GreaterThan);
         captured.Sort.Should().ContainSingle();
-        captured.Sort[0].Field.Should().Be("name");
+        captured.Sort[0].Field.Should().Be("Name");
         captured.Sort[0].Direction.Should().Be(SortDirection.Descending);
         captured.Limit.Should().Be(10);
         captured.Page.Should().Be(3);
@@ -123,6 +123,8 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
     public sealed class Product
     {
         public string Name { get; set; } = "";
+        public string Category { get; set; } = "";
+        public decimal Price { get; set; }
     }
 
     public sealed class Factory : IAsyncLifetime

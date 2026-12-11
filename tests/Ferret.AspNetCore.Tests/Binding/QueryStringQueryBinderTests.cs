@@ -22,7 +22,7 @@ public class QueryStringQueryBinderTests
             ["count"] = "false",
         });
 
-        var result = QueryStringQueryBinder.BindOffset(query);
+        var result = QueryStringQueryBinder.BindOffset(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity);
 
         result.Q.Should().Be("widge");
         result.Fields.Should().Equal("Name", "Sku");
@@ -40,7 +40,7 @@ public class QueryStringQueryBinderTests
             ["sort"] = new StringValues(new[] { "Name", "Price:desc" }),
         });
 
-        var result = QueryStringQueryBinder.BindOffset(query);
+        var result = QueryStringQueryBinder.BindOffset(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity);
 
         result.Filter.Should().HaveCount(2);
         result.Filter[0].Field.Should().Be("Price");
@@ -55,7 +55,7 @@ public class QueryStringQueryBinderTests
     {
         var query = new FakeQueryCollection(new Dictionary<string, StringValues>());
 
-        var result = QueryStringQueryBinder.BindOffset(query);
+        var result = QueryStringQueryBinder.BindOffset(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity);
 
         result.Q.Should().BeNull();
         result.Fields.Should().BeEmpty();
@@ -75,7 +75,7 @@ public class QueryStringQueryBinderTests
             ["limit"] = "10",
         });
 
-        var result = QueryStringQueryBinder.BindCursor(query);
+        var result = QueryStringQueryBinder.BindCursor(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity);
 
         result.After.Should().Be("tok");
         result.Before.Should().BeNull();
@@ -90,7 +90,7 @@ public class QueryStringQueryBinderTests
             ["before"] = "tok",
         });
 
-        var result = QueryStringQueryBinder.BindCursor(query);
+        var result = QueryStringQueryBinder.BindCursor(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity);
 
         result.Before.Should().Be("tok");
         result.After.Should().BeNull();
@@ -101,7 +101,7 @@ public class QueryStringQueryBinderTests
     {
         var query = new FakeQueryCollection(new Dictionary<string, StringValues>());
 
-        var result = QueryStringQueryBinder.BindCursor(query);
+        var result = QueryStringQueryBinder.BindCursor(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity);
 
         result.After.Should().BeNull();
         result.Before.Should().BeNull();
@@ -121,7 +121,7 @@ public class QueryStringQueryBinderTests
             ["DisabledBaseFilters"] = "SoftDelete",
         });
 
-        var paged = QueryStringQueryBinder.BindOffset(query).ToPagedQuery<Doc, Guid>(new PaginationDefaults(25, 100));
+        var paged = QueryStringQueryBinder.BindOffset(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity).ToPagedQuery<Doc, Guid>(new PaginationDefaults(25, 100));
 
         paged.DisabledBaseFilters.Should().BeEmpty();
     }

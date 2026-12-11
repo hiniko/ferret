@@ -1,5 +1,7 @@
+using Ferret.Abstractions.Attributes;
 using Ferret.Abstractions.Querying;
 using Ferret.AspNetCore.Binding;
+using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OpenApi;
@@ -62,7 +64,9 @@ public static class FerretEndpointRouteBuilderExtensions
         {
             builder.AddOpenApiOperationTransformer((operation, context, ct) =>
             {
-                DescribeParameters(operation, cursor);
+                DescribeParameters<T>(
+                    operation, cursor,
+                    context.ApplicationServices.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity);
                 return Task.CompletedTask;
             });
         }
@@ -70,17 +74,21 @@ public static class FerretEndpointRouteBuilderExtensions
         return builder;
     }
 
+    private static IFerretFieldNameResolver FieldNamesOf(HttpContext httpContext)
+        => httpContext.RequestServices.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity;
+
     private static bool HasOpenApiServices(IServiceProvider services)
         => services.GetService<IConfigureOptions<OpenApiOptions>>() is not null;
 
-    private static OpenApiOperation DescribeParameters(OpenApiOperation operation, bool cursor)
+    private static OpenApiOperation DescribeParameters<T>(
+        OpenApiOperation operation, bool cursor, IFerretFieldNameResolver names)
     {
         operation.Parameters ??= new List<IOpenApiParameter>();
 
         AddQueryParameter(operation, "q", "Full-text search term.");
         AddQueryParameter(operation, "fields", "Comma-separated list of fields to search.");
-        AddQueryParameter(operation, "filter", "Filter clause in field:operator:value form. Repeatable.");
-        AddQueryParameter(operation, "sort", "Sort clause in field:direction form. Repeatable.");
+        AddQueryParameter(operation, "filter", "Filter clause in field:operator:value form. Repeatable." + Fields<T>(names, typeof(FilterableAttribute)));
+        AddQueryParameter(operation, "sort", "Sort clause in field:direction form. Repeatable." + Fields<T>(names, typeof(SortableAttribute)));
         AddQueryParameter(operation, "limit", "Maximum number of items to return.");
 
         if (cursor)
@@ -95,6 +103,15 @@ public static class FerretEndpointRouteBuilderExtensions
         }
 
         return operation;
+    }
+
+    private static string Fields<T>(IFerretFieldNameResolver names, Type attribute)
+    {
+        var wire = typeof(T).GetProperties()
+            .Where(p => p.IsDefined(attribute, inherit: false))
+            .Select(p => names.ToWire(p.Name))
+            .ToArray();
+        return wire.Length == 0 ? "" : $" Fields: {string.Join(", ", wire)}.";
     }
 
     private static void AddQueryParameter(OpenApiOperation operation, string name, string description)
@@ -119,7 +136,7 @@ public static class FerretEndpointRouteBuilderExtensions
     {
         return endpoints.MapGet(pattern, async (HttpContext httpContext, CancellationToken ct) =>
         {
-            var apiQuery = QueryStringQueryBinder.BindOffset(httpContext.Request.Query);
+            var apiQuery = QueryStringQueryBinder.BindOffset(httpContext.Request.Query, FieldNamesOf(httpContext));
 
             var resolver = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>();
             var defaults = resolver.Resolve(httpContext);
@@ -146,7 +163,7 @@ public static class FerretEndpointRouteBuilderExtensions
     {
         return endpoints.MapGet(pattern, async (HttpContext httpContext, CancellationToken ct) =>
         {
-            var apiQuery = QueryStringQueryBinder.BindCursor(httpContext.Request.Query);
+            var apiQuery = QueryStringQueryBinder.BindCursor(httpContext.Request.Query, FieldNamesOf(httpContext));
 
             var resolver = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>();
             var defaults = resolver.Resolve(httpContext);

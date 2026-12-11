@@ -1,3 +1,4 @@
+using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Ferret.AspNetCore;
@@ -40,9 +41,9 @@ public sealed record CursorApiQuery : PaginationParameters
             Mode = PaginationMode.Cursor,
             Limit = limit,
             Search = Q,
-            SearchFields = Fields,
-            Sort = Sort,
-            Filter = Filter,
+            SearchFields = FieldNameTranslator.SearchFields<T>(FieldNames, Fields),
+            Sort = FieldNameTranslator.Sorts<T>(FieldNames, Sort),
+            Filter = FieldNameTranslator.Filters<T>(FieldNames, Filter),
             AuthoritativeFilter = authoritativeFilters,
             Cursor = After ?? Before,
             CursorDirection = direction,

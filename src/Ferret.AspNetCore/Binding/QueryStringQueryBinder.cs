@@ -1,3 +1,4 @@
+using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 
@@ -5,12 +6,13 @@ namespace Ferret.AspNetCore.Binding;
 
 internal static class QueryStringQueryBinder
 {
-    public static OffsetApiQuery BindOffset(IQueryCollection query)
+    public static OffsetApiQuery BindOffset(IQueryCollection query, IFerretFieldNameResolver names)
     {
         ArgumentNullException.ThrowIfNull(query);
 
         return new OffsetApiQuery
         {
+            FieldNames = names,
             Q = String(query, "q"),
             Fields = StringList(query, "fields"),
             Limit = Int(query, "limit"),
@@ -21,12 +23,13 @@ internal static class QueryStringQueryBinder
         };
     }
 
-    public static CursorApiQuery BindCursor(IQueryCollection query)
+    public static CursorApiQuery BindCursor(IQueryCollection query, IFerretFieldNameResolver names)
     {
         ArgumentNullException.ThrowIfNull(query);
 
         return new CursorApiQuery
         {
+            FieldNames = names,
             Q = String(query, "q"),
             Fields = StringList(query, "fields"),
             Limit = Int(query, "limit"),
