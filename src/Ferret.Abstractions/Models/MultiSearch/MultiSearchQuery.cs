@@ -13,6 +13,13 @@ public sealed class MultiSearchEntityDefinition
     /// are populated on the resulting hits.</summary>
     public required LambdaExpression Projection { get; init; }
 
+    /// <summary>
+    /// Trusted server clauses for this entity's arm: like base filters they skip the
+    /// <c>[Filterable]</c> check and the per-property operator restriction, so they may target any
+    /// mapped property. Set them in server code only and never copy caller input into them. JSON
+    /// never sets this (<see cref="JsonIgnoreAttribute"/>).
+    /// </summary>
+    [JsonIgnore]
     public IReadOnlyList<FilterClause> Filters { get; init; } = [];
 }
 
@@ -47,6 +54,11 @@ public sealed class MultiSearchEntityOptions
 
     public IReadOnlyList<FilterClause> Filters => _filters;
 
+    /// <summary>
+    /// Adds a trusted server clause for this entity: like base filters it skips the
+    /// <c>[Filterable]</c> check and the per-property operator restriction, so it may target any
+    /// mapped property. Never copy caller input into it.
+    /// </summary>
     public MultiSearchEntityOptions Filter(FilterClause clause)
     {
         ArgumentNullException.ThrowIfNull(clause);
