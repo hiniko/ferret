@@ -37,6 +37,7 @@ public sealed record OffsetApiQuery : PaginationParameters
             SearchFields = FieldNameTranslator.SearchFields<T>(FieldNames, Fields),
             Sort = FieldNameTranslator.Sorts<T>(FieldNames, Sort),
             Filter = FieldNameTranslator.Filters<T>(FieldNames, Filter),
+            WireFieldName = FieldNameTranslator.WireName(FieldNames),
             AuthoritativeFilter = authoritativeFilters,
             Page = Page,
             RequestTotalCount = Count,
