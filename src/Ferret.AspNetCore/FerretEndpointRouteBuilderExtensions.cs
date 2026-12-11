@@ -65,8 +65,8 @@ public static class FerretEndpointRouteBuilderExtensions
         {
             builder.AddOpenApiOperationTransformer((operation, context, ct) =>
             {
-                DescribeParameters<T>(
-                    operation, cursor,
+                DescribeParameters(
+                    operation, cursor, typeof(T),
                     context.ApplicationServices.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity,
                     context.ApplicationServices.GetService<IOptions<PaginationOptions>>()?.Value.PageNumbering
                         ?? PageNumbering.OneBased);
@@ -83,41 +83,44 @@ public static class FerretEndpointRouteBuilderExtensions
     private static bool HasOpenApiServices(IServiceProvider services)
         => services.GetService<IConfigureOptions<OpenApiOptions>>() is not null;
 
-    private static OpenApiOperation DescribeParameters<T>(
-        OpenApiOperation operation, bool cursor, IFerretFieldNameResolver names, PageNumbering numbering)
+    // Shared with the MVC transformer. entity is null when the action's result type is unknown.
+    internal static OpenApiOperation DescribeParameters(
+        OpenApiOperation operation, bool cursor, Type? entity, IFerretFieldNameResolver names, PageNumbering numbering)
     {
         operation.Parameters ??= new List<IOpenApiParameter>();
 
-        AddQueryParameter(operation, "q", "Full-text search term.");
-        AddQueryParameter(operation, "fields", "Comma-separated list of fields to search.");
-        AddQueryParameter(operation, "filter", "Filter clause in field:operator:value form. Repeatable." + Fields<T>(names, typeof(FilterableAttribute)));
-        AddQueryParameter(operation, "sort", "Sort clause in field:direction form. Repeatable." + Fields<T>(names, typeof(SortableAttribute)));
-        AddQueryParameter(operation, "limit", "Maximum number of items to return.");
+        AddQueryParameter(operation, "q", "Full-text search term.", JsonSchemaType.String);
+        AddQueryParameter(operation, "fields", "Comma-separated list of fields to search.", JsonSchemaType.Array);
+        AddQueryParameter(operation, "filter", "Filter clause in field:operator:value form. Repeatable." + Fields(entity, names, typeof(FilterableAttribute)), JsonSchemaType.Array);
+        AddQueryParameter(operation, "sort", "Sort clause in field:direction form. Repeatable." + Fields(entity, names, typeof(SortableAttribute)), JsonSchemaType.Array);
+        AddQueryParameter(operation, "limit", "Maximum number of items to return.", JsonSchemaType.Integer);
 
         if (cursor)
         {
-            AddQueryParameter(operation, "after", "Cursor token to page forward from.");
-            AddQueryParameter(operation, "before", "Cursor token to page backward from.");
+            AddQueryParameter(operation, "after", "Cursor token to page forward from.", JsonSchemaType.String);
+            AddQueryParameter(operation, "before", "Cursor token to page backward from.", JsonSchemaType.String);
         }
         else
         {
-            AddQueryParameter(operation, "page", numbering == PageNumbering.ZeroBased ? "0-based page number." : "1-based page number.");
-            AddQueryParameter(operation, "count", "Set to false to skip computing the total count.");
+            AddQueryParameter(operation, "page", numbering == PageNumbering.ZeroBased ? "0-based page number." : "1-based page number.", JsonSchemaType.Integer);
+            AddQueryParameter(operation, "count", "Set to false to skip computing the total count.", JsonSchemaType.Boolean);
         }
 
         return operation;
     }
 
-    private static string Fields<T>(IFerretFieldNameResolver names, Type attribute)
+    private static string Fields(Type? entity, IFerretFieldNameResolver names, Type attribute)
     {
-        var wire = typeof(T).GetProperties()
+        if (entity is null) return "";
+        var wire = entity.GetProperties()
             .Where(p => p.IsDefined(attribute, inherit: false))
             .Select(p => names.ToWire(p.Name))
             .ToArray();
         return wire.Length == 0 ? "" : $" Fields: {string.Join(", ", wire)}.";
     }
 
-    private static void AddQueryParameter(OpenApiOperation operation, string name, string description)
+    internal static void AddQueryParameter(
+        OpenApiOperation operation, string name, string description, JsonSchemaType type)
     {
         if (operation.Parameters!.Any(p => string.Equals(p.Name, name, StringComparison.Ordinal)))
         {
@@ -130,6 +133,9 @@ public static class FerretEndpointRouteBuilderExtensions
             In = ParameterLocation.Query,
             Required = false,
             Description = description,
+            Schema = type == JsonSchemaType.Array
+                ? new OpenApiSchema { Type = JsonSchemaType.Array, Items = new OpenApiSchema { Type = JsonSchemaType.String } }
+                : new OpenApiSchema { Type = type },
         });
     }
 

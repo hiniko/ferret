@@ -456,9 +456,9 @@ internal sealed partial class FerretEngine : IFerretEngine
         return (next, true);
     }
 
-    internal static string FormatAnchor(object? value) => value switch
+    internal static string? FormatAnchor(object? value) => value switch
     {
-        null => "",
+        null => null,
         DateTime d => d.ToString("O", CultureInfo.InvariantCulture),
         DateTimeOffset d => d.ToString("O", CultureInfo.InvariantCulture),
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
@@ -472,7 +472,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         string fingerprint)
         where T : class
     {
-        var sortKeys = new List<string>(sortFieldProps.Count);
+        var sortKeys = new List<string?>(sortFieldProps.Count);
         foreach (var p in sortFieldProps)
         {
             var v = p.GetValue(row);
@@ -708,7 +708,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     private (SearchSqlFragment Fragment, bool VectorParticipates) BuildHybridFragment(
         EntityModel model, HybridConfig config, HybridOptions opts, ISqlDialect dialect,
         string term, int limit, int offset, EntityMetadata meta, string? resolvedVectorColumn,
-        SqlFragment? predicate, SqlFragment? scope)
+        SqlFragment? predicate, SqlFragment? scope, bool emitRank = false)
     {
         var keyColumns = meta.IsComposite
             ? meta.Key.Select(k => k.ColumnName).ToList()
@@ -816,6 +816,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 CteName = cteName,
                 Body = body,
                 Weight = weight,
+                CteKeyColumns = bc.Backend == SearchBackend.FullText && !meta.IsComposite ? ["id"] : null,
             });
         }
 
@@ -825,6 +826,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             Limit = limit,
             Offset = offset,
             RrfK = opts.RrfK,
+            EmitRank = emitRank,
             Backends = fragments,
         };
 

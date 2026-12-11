@@ -53,3 +53,5 @@ Ferret.Core.Engine.BaseFilterResolver.Resolve(System.Type! entityType, System.Co
 Ferret.Core.Configuration.FerretOptions.UsePageNumbering(Ferret.Abstractions.Configuration.PageNumbering numbering) -> Ferret.Core.Configuration.FerretOptions!
 Ferret.Core.Configuration.FerretRuntimeOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
 Ferret.Core.Configuration.FerretRuntimeOptions.PageNumbering.init -> void
+*REMOVED*Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.get -> System.Collections.Generic.IReadOnlyList<string?>!

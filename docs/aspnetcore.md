@@ -141,6 +141,17 @@ With `AddOpenApi()` registered, `MapFerret` documents every parameter for the ch
 the `200`/`400` responses. Customize via the `configure` callback (`o.Name`, `o.Tag`,
 `o.Summary`).
 
+### OpenAPI for MVC controllers
+
+`AddFerretMvcBinding()` also registers `FerretMvcOpenApiOperationTransformer` for every
+OpenAPI document (`Microsoft.AspNetCore.OpenApi`; inert without `AddOpenApi()`). An action taking
+`OffsetApiQuery`, `CursorApiQuery` or `MultiSearchApiQuery` gets the same query parameters and
+descriptions as `MapFerret`, with filter/sort field lists in the app's wire names. The entity
+type comes from the action's response type, so declare it:
+`ActionResult<OffsetResult<Product>>`, or `[ProducesResponseType<OffsetResult<Product>>(200)]`
+on an `IActionResult` action. Without one, the parameters are still documented but the
+field lists are omitted. The response schema itself comes from that declaration.
+
 ## Mapping into an existing response DTO
 
 If your API contract is fixed and can't return `OffsetResult<T>` / `CursorResult<T>` directly,

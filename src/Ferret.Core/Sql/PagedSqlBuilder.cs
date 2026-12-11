@@ -212,61 +212,81 @@ internal static class PagedSqlBuilder
         if (cursor.SortKeys.Count > totalValues || cursor.PrimaryKeys.Count != meta.Key.Count)
             throw new InvalidCursorException(Invalid);
 
-        var sb = new StringBuilder();
         var parameters = new List<object?>();
         var cols = new string[totalValues];
         var ops = new char[totalValues];
+        // Placeholder per column; null when the anchor's value is NULL (no parameter is bound).
+        var ps = new string?[totalValues];
+        // A key part or a non-nullable value type cannot hold NULL; anything else might.
+        var notNull = new bool[totalValues];
         for (int i = 0; i < totalValues; i++)
         {
-            cols[i] = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sortWithTiebreaker[i].Field]);
+            var field = sortWithTiebreaker[i].Field;
+            cols[i] = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[field]);
             // Forward past a descending column means "smaller"; Backward is the mirror.
             var desc = sortWithTiebreaker[i].Direction == SortDirection.Descending;
             ops[i] = (direction == CursorDirection.Forward) != desc ? '>' : '<';
-            string raw;
+            string? raw;
             Type clr;
             if (i < cursor.SortKeys.Count)
             {
                 raw = cursor.SortKeys[i];
-                clr = meta.ClrTypeByPropertyName[sortWithTiebreaker[i].Field];
+                clr = meta.ClrTypeByPropertyName[field];
             }
             else
             {
                 var keyIndex = -1;
                 for (var k = 0; k < meta.Key.Count; k++)
-                    if (meta.Key[k].PropertyName == sortWithTiebreaker[i].Field) { keyIndex = k; break; }
+                    if (meta.Key[k].PropertyName == field) { keyIndex = k; break; }
                 if (keyIndex < 0) throw new InvalidCursorException(Invalid);
                 raw = cursor.PrimaryKeys[keyIndex];
                 clr = meta.Key[keyIndex].ClrType;
             }
+            notNull[i] = meta.Key.Any(k => k.PropertyName == field)
+                         || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null);
+            if (raw is null) continue;
             try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true)); }
             catch (FerretQueryException)
             {
                 throw new InvalidCursorException(Invalid);
             }
+            ps[i] = $"@p{parameterIndex + parameters.Count - 1}";
         }
 
-        if (ops.All(o => o == ops[0]))
+        // Postgres sorts NULL above every value (ASC NULLS LAST, DESC NULLS FIRST), and the
+        // backward walk flips both, so "after" a column value v means:
+        //   '>' : v NULL -> nothing;     v set -> col > v, plus NULLs if the column may hold them
+        //   '<' : v NULL -> col NOT NULL; v set -> col < v (a NULL never compares smaller)
+        // The rows are the lexicographic OR of "equal on every earlier column, after on this one".
+        // The longest trailing run of NULL-free, same-direction columns keeps the index-friendly
+        // row-value comparison.
+        var suffix = totalValues;
+        while (suffix > 0 && notNull[suffix - 1] && ps[suffix - 1] is not null && ops[suffix - 1] == ops[^1])
+            suffix--;
+
+        var terms = new List<string>();
+        void Term(int i, string after) => terms.Add(string.Join(" AND ", Enumerable.Range(0, i)
+            .Select(j => ps[j] is null ? $"{cols[j]} IS NULL" : $"{cols[j]} = {ps[j]}")
+            .Append(after)));
+        for (int i = 0; i < suffix; i++)
         {
-            // Uniform direction: one row-value comparison.
-            sb.Append('(').Append(string.Join(", ", cols)).Append(") ").Append(ops[0]).Append(" (");
-            sb.Append(string.Join(", ", Enumerable.Range(0, totalValues).Select(i => $"@p{parameterIndex + i}")));
-            sb.Append(')');
-        }
-        else
-        {
-            // Mixed directions (e.g. an ascending sort plus a descending key): expand lexicographically.
-            sb.Append('(');
-            for (int i = 0; i < totalValues; i++)
+            if (ps[i] is null)
             {
-                if (i > 0) sb.Append(" OR ");
-                sb.Append('(');
-                for (int j = 0; j < i; j++) sb.Append(cols[j]).Append(" = @p").Append(parameterIndex + j).Append(" AND ");
-                sb.Append(cols[i]).Append(' ').Append(ops[i]).Append(" @p").Append(parameterIndex + i).Append(')');
+                if (ops[i] == '<') Term(i, $"{cols[i]} IS NOT NULL");
+                continue;
             }
-            sb.Append(')');
+            Term(i, $"{cols[i]} {ops[i]} {ps[i]}");
+            if (ops[i] == '>' && !notNull[i]) Term(i, $"{cols[i]} IS NULL");
         }
+        if (suffix < totalValues)
+            Term(suffix, suffix == totalValues - 1
+                ? $"{cols[suffix]} {ops[suffix]} {ps[suffix]}"
+                : $"({string.Join(", ", cols[suffix..])}) {ops[suffix]} ({string.Join(", ", ps[suffix..])})");
 
-        return new SqlFragment(sb.ToString(), parameters, parameterIndex);
+        var sql = suffix == 0
+            ? terms[0]
+            : terms.Count == 0 ? "FALSE" : $"({string.Join(" OR ", terms.Select(t => $"({t})"))})";
+        return new SqlFragment(sql, parameters, parameterIndex);
     }
 
     private static Exception Fault(bool fromWire, string field, string reason) =>
