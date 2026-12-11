@@ -52,6 +52,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Fixed
 
+- Keyset cursors over a nullable sort column skipped every NULL row, and a cursor anchored on a NULL row matched nothing (#38). The cursor predicate now follows PostgreSQL's NULL ordering (NULLs last ascending, first descending) in both directions; a NULL anchor value is encoded as JSON `null`, so `CursorPayload.SortKeys` is now `IReadOnlyList<string?>`.
 - Keyset cursors on descending or mixed-direction sorts used to re-serve earlier pages instead of advancing; they now advance.
 - A `DateTime` filter value ending in `Z` now parses as UTC (`RoundtripKind`) instead of being converted to local time.
 - Keyset cursors whose sort already contains a key column paired anchor values with the wrong columns; they now align with the effective ORDER BY.
