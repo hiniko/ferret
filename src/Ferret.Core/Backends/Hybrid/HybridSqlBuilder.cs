@@ -20,6 +20,9 @@ internal sealed record HybridBackendFragment
     public required string CteName { get; init; }
     public required SearchSqlFragment Body { get; init; }
     public required double Weight { get; init; }
+
+    /// <summary>Key columns as the CTE exposes them when they differ from the context's (full-text aliases a single key as <c>id</c>).</summary>
+    public IReadOnlyList<string>? CteKeyColumns { get; init; }
 }
 
 internal sealed class HybridSqlBuilder
@@ -50,7 +53,10 @@ internal sealed class HybridSqlBuilder
         {
             var backend = ctx.Backends[i];
             var w = backend.Weight.ToString(CultureInfo.InvariantCulture);
-            sb.Append("    SELECT ").Append(keyCols).Append(", rnk, ").Append(w).Append(" AS w FROM ").Append(backend.CteName);
+            var cteKeys = backend.CteKeyColumns is { } src
+                ? string.Join(", ", src.Select((c, k) => $"{_dialect.QuoteIdentifier(c)} AS {_dialect.QuoteIdentifier(ctx.KeyColumns[k])}"))
+                : keyCols;
+            sb.Append("    SELECT ").Append(cteKeys).Append(", rnk, ").Append(w).Append(" AS w FROM ").Append(backend.CteName);
             if (i < ctx.Backends.Count - 1)
                 sb.Append("\n    UNION ALL");
             sb.Append('\n');

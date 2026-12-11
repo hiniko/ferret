@@ -812,6 +812,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 CteName = cteName,
                 Body = body,
                 Weight = weight,
+                CteKeyColumns = bc.Backend == SearchBackend.FullText && !meta.IsComposite ? ["id"] : null,
             });
         }
 

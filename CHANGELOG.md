@@ -53,6 +53,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Fixed
 
+- Hybrid search (single-entity and multi-search) no longer fails with `column "<key>" does not exist` for a single-key entity whose key column is not `id`: the full-text arm aliased its key as `id` while the fusion selected the real column.
 - Keyset cursors on descending or mixed-direction sorts used to re-serve earlier pages instead of advancing; they now advance.
 - A `DateTime` filter value ending in `Z` now parses as UTC (`RoundtripKind`) instead of being converted to local time.
 - Keyset cursors whose sort already contains a key column paired anchor values with the wrong columns; they now align with the effective ORDER BY.
