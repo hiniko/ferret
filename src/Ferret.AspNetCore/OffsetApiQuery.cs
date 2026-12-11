@@ -1,4 +1,5 @@
 using Ferret.Abstractions;
+using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Ferret.AspNetCore;
@@ -24,16 +25,18 @@ public sealed record OffsetApiQuery : PaginationParameters
         where T : class where TKey : notnull
     {
         var limit = Limit ?? defaults.DefaultLimit;
+        if (limit < 1)
+            throw new FerretQueryException("limit", "must be at least 1");
         if (limit > defaults.MaxLimit)
-            throw new InvalidOperationException($"limit exceeds maximum ({defaults.MaxLimit})");
+            throw new FerretQueryException("limit", $"exceeds maximum ({defaults.MaxLimit})");
         return new PagedQuery<T, TKey>
         {
             Mode = PaginationMode.Offset,
             Limit = limit,
             Search = Q,
-            SearchFields = Fields,
-            Sort = Sort,
-            Filter = Filter,
+            SearchFields = FieldNameTranslator.SearchFields<T>(FieldNames, Fields),
+            Sort = FieldNameTranslator.Sorts<T>(FieldNames, Sort),
+            Filter = FieldNameTranslator.Filters<T>(FieldNames, Filter),
             AuthoritativeFilter = authoritativeFilters,
             Page = Page,
             RequestTotalCount = Count,

@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text.Json;
+using Ferret.Abstractions.Configuration;
 using Ferret.Abstractions.Querying;
 using Ferret.AspNetCore;
+using Ferret.AspNetCore.DependencyInjection;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -100,13 +102,52 @@ public class MapFerretOpenApiTests
             .Should().Contain("Catalog");
     }
 
-    private static WebApplication BuildApp(Action<WebApplication> map)
+    [Fact]
+    public async Task Filter_and_sort_descriptions_list_wire_field_names()
+    {
+        await using var app = BuildApp(
+            b => b.MapFerret<Binding.FieldNameTranslationTests.Campaign, Guid>("/api/campaigns"),
+            o => o.UseSnakeCaseFieldNames());
+
+        var json = await app.GetTestClient().GetStringAsync("/openapi/v1.json");
+        using var doc = JsonDocument.Parse(json);
+        var descriptions = doc.RootElement.GetProperty("paths").GetProperty("/api/campaigns").GetProperty("get")
+            .GetProperty("parameters").EnumerateArray()
+            .ToDictionary(p => p.GetProperty("name").GetString()!, p => p.GetProperty("description").GetString()!);
+
+        descriptions["filter"].Should().Contain("campaign_type");
+        descriptions["sort"].Should().Contain("created_at");
+    }
+
+    [Theory]
+    [InlineData(PageNumbering.OneBased, "1-based")]
+    [InlineData(PageNumbering.ZeroBased, "0-based")]
+    public async Task Page_description_follows_numbering(PageNumbering numbering, string expected)
+    {
+        await using var app = BuildApp(
+            b => b.MapFerret<Product, int>("/api/products"),
+            configureServices: s => s.Configure<PaginationOptions>(o => o.PageNumbering = numbering));
+
+        var json = await app.GetTestClient().GetStringAsync("/openapi/v1.json");
+        using var doc = JsonDocument.Parse(json);
+        var page = doc.RootElement.GetProperty("paths").GetProperty("/api/products").GetProperty("get")
+            .GetProperty("parameters").EnumerateArray()
+            .Single(p => p.GetProperty("name").GetString() == "page");
+
+        page.GetProperty("description").GetString().Should().Contain(expected);
+    }
+
+    private static WebApplication BuildApp(
+        Action<WebApplication> map,
+        Action<Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions>? configure = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddRouting();
-        builder.Services.AddFerretAspNetCore();
+        builder.Services.AddFerretAspNetCore(configure);
         builder.Services.AddOpenApi();
+        configureServices?.Invoke(builder.Services);
         builder.Services.AddSingleton<IFerretQueryService>(new StubQueryService());
 
         var openApiServices = builder.Services

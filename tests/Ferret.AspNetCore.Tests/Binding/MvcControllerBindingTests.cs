@@ -144,6 +144,24 @@ public sealed class MvcControllerBindingTests : IAsyncLifetime
         (await res.Content.ReadFromJsonAsync<string[]>()).Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Snake_case_option_reaches_the_mvc_binder()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddControllers()
+            .PartManager.ApplicationParts.Add(new AssemblyPart(typeof(MvcControllerBindingTests).Assembly));
+        builder.Services.AddFerretAspNetCore();
+        builder.Services.AddFerretMvcBinding(o => o.UseSnakeCaseFieldNames());
+        await using var app = builder.Build();
+        app.MapControllers();
+        await app.StartAsync();
+
+        var res = await app.GetTestClient().GetAsync("/bind-field?filter=campaign_type:eq:x");
+        res.EnsureSuccessStatusCode();
+        (await res.Content.ReadAsStringAsync()).Should().Be("CampaignType");
+    }
+
     public sealed record Echo(
         string? Q, int? Limit, int SortCount, int FilterCount,
         int FieldCount, int? Page, bool Count);
@@ -163,6 +181,10 @@ public sealed class BindingProbeController : ControllerBase
     [HttpGet("/bind-disabled")]
     public IReadOnlyCollection<string> Disabled([FromQuery] OffsetApiQuery query) =>
         query.ToPagedQuery<BindingProbeController, Guid>(new PaginationDefaults(25, 100)).DisabledBaseFilters;
+
+    [HttpGet("/bind-field")]
+    public string Field([FromQuery] OffsetApiQuery query) =>
+        query.ToPagedQuery<FieldNameTranslationTests.Campaign, Guid>(new PaginationDefaults(25, 100)).Filter[0].Field;
 
     [HttpGet("/bind-cursor")]
     public MvcControllerBindingTests.Echo Cursor([FromQuery] CursorApiQuery query) =>

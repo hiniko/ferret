@@ -99,7 +99,7 @@ public sealed class ProductsController(IFerretQueryService search) : ControllerB
             Mode = PaginationMode.Offset,
             Search = "blue widge",
             Limit = 25,
-            Page = 0,
+            Page = 1,
             Sort = [new SortClause { Field = "Name", Direction = SortDirection.Ascending }],
         }, ct);
 }

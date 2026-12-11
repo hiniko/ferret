@@ -23,6 +23,7 @@ public sealed class FerretOptions
     internal bool LogStatements { get; private set; }
     internal string FerretSchema { get; private set; } = "public";
     internal SourceScoping SourceScoping { get; private set; } = SourceScoping.Always;
+    internal PageNumbering PageNumbering { get; private set; } = PageNumbering.OneBased;
 
     /// <summary>Base-filter configuration: soft-delete convention and app-wide disables.</summary>
     public BaseFilterOptions BaseFilters { get; } = new();
@@ -90,6 +91,16 @@ public sealed class FerretOptions
     public FerretOptions UseSourceScoping(SourceScoping mode)
     {
         SourceScoping = mode;
+        return this;
+    }
+
+    /// <summary>
+    /// How offset page numbers are counted, on the wire and in <c>PagedQuery.Page</c>. Default
+    /// <see cref="Abstractions.Configuration.PageNumbering.OneBased"/>.
+    /// </summary>
+    public FerretOptions UsePageNumbering(PageNumbering numbering)
+    {
+        PageNumbering = numbering;
         return this;
     }
 

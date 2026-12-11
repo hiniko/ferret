@@ -192,6 +192,41 @@ public class PagedSqlBuilderCursorTests
     }
 
     [Fact]
+    public void CursorPredicate_descending_forward_uses_less_than_and_mixed_expands()
+    {
+        var meta = BuildComposite(2);
+        var tenant = Guid.NewGuid();
+        var cursor = new CursorPayload { SortKeys = ["x"], PrimaryKeys = [tenant.ToString("N"), "1"], Fingerprint = "fp" };
+        SortClause S(string f, SortDirection d) => new() { Field = f, Direction = d };
+
+        var desc = PagedSqlBuilder.BuildCursorPredicate(meta,
+            [S("Name", SortDirection.Descending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            cursor, CursorDirection.Forward, 0);
+        desc.Sql.Should().Contain(") < (");
+
+        var mixed = PagedSqlBuilder.BuildCursorPredicate(meta,
+            [S("Name", SortDirection.Ascending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            cursor, CursorDirection.Forward, 0);
+        mixed.Sql.Should().Contain("(\"name\" = @p0 AND \"tenant_id\" = @p1 AND \"region\" < @p2)");
+
+        var back = PagedSqlBuilder.BuildCursorPredicate(meta,
+            [S("Name", SortDirection.Descending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            cursor, CursorDirection.Backward, 0);
+        back.Sql.Should().Contain(") > (");
+
+        var backMixed = PagedSqlBuilder.BuildCursorPredicate(meta,
+            [S("Name", SortDirection.Ascending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            cursor, CursorDirection.Backward, 0);
+        backMixed.Sql.Should().Contain("(\"name\" < @p0) OR (\"name\" = @p0 AND \"tenant_id\" > @p1) OR (\"name\" = @p0 AND \"tenant_id\" = @p1 AND \"region\" > @p2)");
+
+        var asc = PagedSqlBuilder.BuildCursorPredicate(meta,
+            [S("Name", SortDirection.Ascending), S("TenantId", SortDirection.Ascending), S("Region", SortDirection.Ascending)],
+            cursor, CursorDirection.Backward, 0);
+        asc.Sql.Should().Contain(") < (");
+        mixed.Sql.Should().Contain("(\"name\" > @p0) OR (\"name\" = @p0 AND \"tenant_id\" < @p1)");
+    }
+
+    [Fact]
     public void CursorPredicate_count_mismatch_throws()
     {
         var meta = BuildComposite(2);
@@ -211,6 +246,6 @@ public class PagedSqlBuilderCursorTests
         Action act = () => PagedSqlBuilder.BuildCursorPredicate(
             meta, sort, cursor, CursorDirection.Forward, parameterIndex: 0);
 
-        act.Should().Throw<InvalidOperationException>();
+        act.Should().Throw<Ferret.Abstractions.Models.FerretQueryException>().Which.Field.Should().Be("cursor");
     }
 }

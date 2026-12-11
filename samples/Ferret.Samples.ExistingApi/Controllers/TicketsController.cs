@@ -14,7 +14,7 @@ public sealed class TicketsController(TicketRepository repo) : ControllerBase
     public async Task<ApiPage<TicketDto>> Get(
         [FromQuery] Guid organisationId,
         [FromQuery] string? q = null,
-        [FromQuery] int page = 0,
+        [FromQuery] int page = 1,
         [FromQuery] int perPage = 25,
         CancellationToken ct = default)
     {

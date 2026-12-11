@@ -1,5 +1,8 @@
+using Ferret.Abstractions.Configuration;
+using Ferret.Abstractions.Attributes;
 using Ferret.Abstractions.Querying;
 using Ferret.AspNetCore.Binding;
+using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OpenApi;
@@ -62,7 +65,11 @@ public static class FerretEndpointRouteBuilderExtensions
         {
             builder.AddOpenApiOperationTransformer((operation, context, ct) =>
             {
-                DescribeParameters(operation, cursor);
+                DescribeParameters<T>(
+                    operation, cursor,
+                    context.ApplicationServices.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity,
+                    context.ApplicationServices.GetService<IOptions<PaginationOptions>>()?.Value.PageNumbering
+                        ?? PageNumbering.OneBased);
                 return Task.CompletedTask;
             });
         }
@@ -70,17 +77,21 @@ public static class FerretEndpointRouteBuilderExtensions
         return builder;
     }
 
+    private static IFerretFieldNameResolver FieldNamesOf(HttpContext httpContext)
+        => httpContext.RequestServices.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity;
+
     private static bool HasOpenApiServices(IServiceProvider services)
         => services.GetService<IConfigureOptions<OpenApiOptions>>() is not null;
 
-    private static OpenApiOperation DescribeParameters(OpenApiOperation operation, bool cursor)
+    private static OpenApiOperation DescribeParameters<T>(
+        OpenApiOperation operation, bool cursor, IFerretFieldNameResolver names, PageNumbering numbering)
     {
         operation.Parameters ??= new List<IOpenApiParameter>();
 
         AddQueryParameter(operation, "q", "Full-text search term.");
         AddQueryParameter(operation, "fields", "Comma-separated list of fields to search.");
-        AddQueryParameter(operation, "filter", "Filter clause in field:operator:value form. Repeatable.");
-        AddQueryParameter(operation, "sort", "Sort clause in field:direction form. Repeatable.");
+        AddQueryParameter(operation, "filter", "Filter clause in field:operator:value form. Repeatable." + Fields<T>(names, typeof(FilterableAttribute)));
+        AddQueryParameter(operation, "sort", "Sort clause in field:direction form. Repeatable." + Fields<T>(names, typeof(SortableAttribute)));
         AddQueryParameter(operation, "limit", "Maximum number of items to return.");
 
         if (cursor)
@@ -90,11 +101,20 @@ public static class FerretEndpointRouteBuilderExtensions
         }
         else
         {
-            AddQueryParameter(operation, "page", "1-based page number.");
+            AddQueryParameter(operation, "page", numbering == PageNumbering.ZeroBased ? "0-based page number." : "1-based page number.");
             AddQueryParameter(operation, "count", "Set to false to skip computing the total count.");
         }
 
         return operation;
+    }
+
+    private static string Fields<T>(IFerretFieldNameResolver names, Type attribute)
+    {
+        var wire = typeof(T).GetProperties()
+            .Where(p => p.IsDefined(attribute, inherit: false))
+            .Select(p => names.ToWire(p.Name))
+            .ToArray();
+        return wire.Length == 0 ? "" : $" Fields: {string.Join(", ", wire)}.";
     }
 
     private static void AddQueryParameter(OpenApiOperation operation, string name, string description)
@@ -119,24 +139,19 @@ public static class FerretEndpointRouteBuilderExtensions
     {
         return endpoints.MapGet(pattern, async (HttpContext httpContext, CancellationToken ct) =>
         {
-            var apiQuery = QueryStringQueryBinder.BindOffset(httpContext.Request.Query);
-
-            var resolver = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>();
-            var defaults = resolver.Resolve(httpContext);
-
-            PagedQuery<T, TKey> query;
             try
             {
-                query = apiQuery.ToPagedQuery<T, TKey>(defaults);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
-            }
+                var apiQuery = QueryStringQueryBinder.BindOffset(httpContext.Request.Query, FieldNamesOf(httpContext));
+                var defaults = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>().Resolve(httpContext);
+                var query = apiQuery.ToPagedQuery<T, TKey>(defaults);
 
-            var service = httpContext.RequestServices.GetRequiredService<IFerretQueryService>();
-            var result = await service.SearchOffsetAsync(query, ct);
-            return Results.Ok(result);
+                var service = httpContext.RequestServices.GetRequiredService<IFerretQueryService>();
+                return Results.Ok(await service.SearchOffsetAsync(query, ct));
+            }
+            catch (FerretQueryException ex)
+            {
+                return FerretProblems.ToResult(httpContext, ex);
+            }
         });
     }
 
@@ -146,30 +161,18 @@ public static class FerretEndpointRouteBuilderExtensions
     {
         return endpoints.MapGet(pattern, async (HttpContext httpContext, CancellationToken ct) =>
         {
-            var apiQuery = QueryStringQueryBinder.BindCursor(httpContext.Request.Query);
-
-            var resolver = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>();
-            var defaults = resolver.Resolve(httpContext);
-
-            PagedQuery<T, TKey> query;
             try
             {
-                query = apiQuery.ToPagedQuery<T, TKey>(defaults);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
-            }
+                var apiQuery = QueryStringQueryBinder.BindCursor(httpContext.Request.Query, FieldNamesOf(httpContext));
+                var defaults = httpContext.RequestServices.GetRequiredService<PaginationDefaultsResolver>().Resolve(httpContext);
+                var query = apiQuery.ToPagedQuery<T, TKey>(defaults);
 
-            var service = httpContext.RequestServices.GetRequiredService<IFerretQueryService>();
-            try
-            {
-                var result = await service.SearchCursorAsync(query, ct);
-                return Results.Ok(result);
+                var service = httpContext.RequestServices.GetRequiredService<IFerretQueryService>();
+                return Results.Ok(await service.SearchCursorAsync(query, ct));
             }
-            catch (InvalidCursorException ex)
+            catch (FerretQueryException ex)
             {
-                return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
+                return FerretProblems.ToResult(httpContext, ex);
             }
         });
     }

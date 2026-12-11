@@ -120,7 +120,7 @@ public class SourceScopingBenchmark
             Mode = PaginationMode.Offset,
             Search = term,
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
         return result.Items.Count;
     }

@@ -1,0 +1,33 @@
+using Ferret.Abstractions.Models;
+
+namespace Ferret.AspNetCore.FieldNames;
+
+/// <summary>
+/// A <see cref="FerretQueryException"/> whose <see cref="FerretQueryException.Field"/> is already the
+/// wire spelling the client sent. Error mapping must not run <c>ToWire</c> on it again.
+/// </summary>
+internal sealed class FerretWireFieldException(string field, string reason) : FerretQueryException(field, reason);
+
+internal static class FieldNameTranslator
+{
+    // ponytail: the property map is rebuilt per call; cache it per (T, resolver) if a profile shows it.
+    public static string ToProperty<T>(IFerretFieldNameResolver names, string wire, string parameter)
+        => TryMap<T>(names, wire) ?? throw new FerretWireFieldException(wire, $"unknown {parameter} field");
+
+    public static string? TryMap<T>(IFerretFieldNameResolver names, string wire)
+    {
+        foreach (var p in typeof(T).GetProperties())
+            if (p.GetIndexParameters().Length == 0 && string.Equals(names.ToWire(p.Name), wire, StringComparison.Ordinal))
+                return p.Name;
+        return null;
+    }
+
+    public static IReadOnlyList<FilterClause> Filters<T>(IFerretFieldNameResolver names, IReadOnlyList<FilterClause> clauses)
+        => clauses.Select(c => c with { Field = ToProperty<T>(names, c.Field, "filter") }).ToArray();
+
+    public static IReadOnlyList<SortClause> Sorts<T>(IFerretFieldNameResolver names, IReadOnlyList<SortClause> clauses)
+        => clauses.Select(c => c with { Field = ToProperty<T>(names, c.Field, "sort") }).ToArray();
+
+    public static IReadOnlyList<string> SearchFields<T>(IFerretFieldNameResolver names, IReadOnlyList<string> fields)
+        => fields.Select(f => TryMap<T>(names, f) ?? f).ToArray();
+}

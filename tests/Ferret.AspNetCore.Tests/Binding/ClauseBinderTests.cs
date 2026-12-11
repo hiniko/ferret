@@ -36,13 +36,12 @@ public class ClauseBinderTests
     }
 
     [Fact]
-    public async Task FilterClauseListBinder_skips_unknown_operator()
+    public async Task FilterClauseListBinder_throws_on_unknown_operator()
     {
         var ctx = MakeBindingContext("filter", new[] { "name:weird:alpha" });
-        await new FilterClauseListBinder().BindModelAsync(ctx);
+        var act = () => new FilterClauseListBinder().BindModelAsync(ctx);
 
-        var bound = (IReadOnlyList<FilterClause>)ctx.Result.Model!;
-        bound.Should().BeEmpty();
+        await act.Should().ThrowAsync<Ferret.Abstractions.Models.FerretQueryException>();
     }
 
     [Fact]

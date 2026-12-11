@@ -14,13 +14,17 @@ internal static class PagedSqlBuilder
     /// <summary>
     /// Compiles one clause. <paramref name="trusted"/> clauses are server-declared (base filters):
     /// they skip the <c>[Filterable]</c> and operator checks but must still name a mapped property.
+    /// <paramref name="fromWire"/> says whether the clause came from a request (faults become
+    /// <see cref="FerretQueryException"/>) or from server code (faults are misconfiguration,
+    /// <see cref="InvalidOperationException"/>).
     /// </summary>
     public static SqlFragment CompileFilter(
         FilterClause filter, EntityMetadata meta, int parameterIndex,
-        string? tableAlias = null, string parameterPrefix = "p", bool trusted = false)
+        string? tableAlias = null, string parameterPrefix = "p", bool trusted = false, bool fromWire = true)
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentNullException.ThrowIfNull(meta);
+        fromWire &= !trusted;
 
         if (trusted)
         {
@@ -31,13 +35,12 @@ internal static class PagedSqlBuilder
         }
         else if (!meta.Filterable.TryGetValue(filter.Field, out var rule))
         {
-            throw new InvalidOperationException(
-                $"Field '{filter.Field}' is not Filterable on table '{meta.TableName}'.");
+            throw Fault(fromWire, filter.Field,
+                $"not filterable on table '{meta.TableName}'");
         }
         else if (rule.Operators.Length > 0 && Array.IndexOf(rule.Operators, filter.Operator) < 0)
         {
-            throw new InvalidOperationException(
-                $"Operator {filter.Operator} not allowed on field '{filter.Field}'.");
+            throw Fault(fromWire, filter.Field, $"operator {filter.Operator} not allowed");
         }
 
         var quoted = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[filter.Field]);
@@ -55,12 +58,12 @@ internal static class PagedSqlBuilder
         {
             var raws = filter.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (raws.Length == 0)
-                throw new ArgumentException($"Filter operator 'in' requires at least one value on field '{filter.Field}'.");
-            var arr = BuildTypedArray(raws, clr);
+                throw Fault(fromWire, filter.Field, "operator 'in' requires at least one value");
+            var arr = BuildTypedArray(raws, clr, filter.Field, fromWire);
             return new SqlFragment($"{col} = {meta.Dialect.ArrayParameter(paramName)}", [arr], parameterIndex);
         }
 
-        var value = ConvertFilterValue(filter.Value, clr);
+        var value = ConvertFilterValue(filter.Value, clr, filter.Field, fromWire);
         // Contains is a substring match: escape ILIKE metacharacters in the user value so
         // "50%" matches literally instead of acting as a wildcard (default escape is backslash).
         if (filter.Operator == FilterOperator.Contains && value is string sv)
@@ -87,7 +90,7 @@ internal static class PagedSqlBuilder
     /// </summary>
     public static SqlFragment? CompileFilters(
         IReadOnlyList<FilterClause> filters, IReadOnlyList<FilterClause> trusted, EntityMetadata meta,
-        int parameterIndex = 0, string? tableAlias = null, string parameterPrefix = "p")
+        int parameterIndex = 0, string? tableAlias = null, string parameterPrefix = "p", bool fromWire = true)
     {
         ArgumentNullException.ThrowIfNull(filters);
         ArgumentNullException.ThrowIfNull(trusted);
@@ -97,19 +100,19 @@ internal static class PagedSqlBuilder
         var parameters = new List<object?>();
         foreach (var (f, isTrusted) in filters.Select(f => (f, false)).Concat(trusted.Select(f => (f, true))))
         {
-            var frag = CompileFilter(f, meta, parameterIndex + parameters.Count, tableAlias, parameterPrefix, isTrusted);
+            var frag = CompileFilter(f, meta, parameterIndex + parameters.Count, tableAlias, parameterPrefix, isTrusted, fromWire);
             sql.Add(frag.Sql);
             parameters.AddRange(frag.Parameters);
         }
         return new SqlFragment(string.Join(" AND ", sql), parameters, parameterIndex);
     }
 
-    private static Array BuildTypedArray(string[] raws, Type clrType)
+    private static Array BuildTypedArray(string[] raws, Type clrType, string field, bool fromWire)
     {
         var u = Nullable.GetUnderlyingType(clrType) ?? clrType;
         var arr = Array.CreateInstance(u, raws.Length);
         for (var i = 0; i < raws.Length; i++)
-            arr.SetValue(ConvertFilterValue(raws[i], u), i);
+            arr.SetValue(ConvertFilterValue(raws[i], u, field, fromWire), i);
         return arr;
     }
 
@@ -120,8 +123,7 @@ internal static class PagedSqlBuilder
 
         if (!meta.Sortable.Contains(sort.Field))
         {
-            throw new InvalidOperationException(
-                $"Field '{sort.Field}' is not Sortable on table '{meta.TableName}'.");
+            throw new FerretQueryException(sort.Field, $"not sortable on table '{meta.TableName}'");
         }
 
         var col = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sort.Field]);
@@ -194,29 +196,23 @@ internal static class PagedSqlBuilder
             throw new InvalidOperationException("Cursor predicate requires at least one sort column (a PK tiebreaker is added by EnsureTiebreaker).");
 
         var totalValues = sortWithTiebreaker.Count;
-        if (cursor.SortKeys.Count + meta.Key.Count != totalValues)
-            throw new InvalidOperationException(
-                $"Cursor payload sort-key count ({cursor.SortKeys.Count}) plus PK part count ({meta.Key.Count}) does not match the active sort column count ({totalValues}).");
-        if (cursor.PrimaryKeys.Count != meta.Key.Count)
-            throw new InvalidOperationException(
-                $"Cursor payload primary-key count ({cursor.PrimaryKeys.Count}) does not match the key part count ({meta.Key.Count}).");
+        // A forged or old cursor is user input: every fault below is an InvalidCursorException.
+        const string Invalid = "cursor invalid for current sort/filter; restart without cursor";
+        // SortKeys cover the leading (user-sort) columns; trailing columns are appended key parts,
+        // looked up by property name so a key already in the user sort is not paired twice.
+        if (cursor.SortKeys.Count > totalValues || cursor.PrimaryKeys.Count != meta.Key.Count)
+            throw new InvalidCursorException(Invalid);
 
         var sb = new StringBuilder();
         var parameters = new List<object?>();
-        sb.Append('(');
-        for (int i = 0; i < sortWithTiebreaker.Count; i++)
+        var cols = new string[totalValues];
+        var ops = new char[totalValues];
+        for (int i = 0; i < totalValues; i++)
         {
-            if (i > 0) sb.Append(", ");
-            var col = meta.ColumnByPropertyName[sortWithTiebreaker[i].Field];
-            sb.Append(meta.Dialect.QuoteIdentifier(col));
-        }
-        sb.Append(") ");
-        sb.Append(direction == CursorDirection.Forward ? '>' : '<');
-        sb.Append(" (");
-        for (int i = 0; i < sortWithTiebreaker.Count; i++)
-        {
-            if (i > 0) sb.Append(", ");
-            sb.Append('@').Append('p').Append(parameterIndex + i);
+            cols[i] = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sortWithTiebreaker[i].Field]);
+            // Forward past a descending column means "smaller"; Backward is the mirror.
+            var desc = sortWithTiebreaker[i].Direction == SortDirection.Descending;
+            ops[i] = (direction == CursorDirection.Forward) != desc ? '>' : '<';
             string raw;
             Type clr;
             if (i < cursor.SortKeys.Count)
@@ -226,35 +222,77 @@ internal static class PagedSqlBuilder
             }
             else
             {
-                var keyIndex = i - cursor.SortKeys.Count;
+                var keyIndex = -1;
+                for (var k = 0; k < meta.Key.Count; k++)
+                    if (meta.Key[k].PropertyName == sortWithTiebreaker[i].Field) { keyIndex = k; break; }
+                if (keyIndex < 0) throw new InvalidCursorException(Invalid);
                 raw = cursor.PrimaryKeys[keyIndex];
                 clr = meta.Key[keyIndex].ClrType;
             }
-            parameters.Add(ConvertFilterValue(raw, clr));
+            try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true)); }
+            catch (FerretQueryException)
+            {
+                throw new InvalidCursorException(Invalid);
+            }
         }
-        sb.Append(')');
+
+        if (ops.All(o => o == ops[0]))
+        {
+            // Uniform direction: one row-value comparison.
+            sb.Append('(').Append(string.Join(", ", cols)).Append(") ").Append(ops[0]).Append(" (");
+            sb.Append(string.Join(", ", Enumerable.Range(0, totalValues).Select(i => $"@p{parameterIndex + i}")));
+            sb.Append(')');
+        }
+        else
+        {
+            // Mixed directions (e.g. an ascending sort plus a descending key): expand lexicographically.
+            sb.Append('(');
+            for (int i = 0; i < totalValues; i++)
+            {
+                if (i > 0) sb.Append(" OR ");
+                sb.Append('(');
+                for (int j = 0; j < i; j++) sb.Append(cols[j]).Append(" = @p").Append(parameterIndex + j).Append(" AND ");
+                sb.Append(cols[i]).Append(' ').Append(ops[i]).Append(" @p").Append(parameterIndex + i).Append(')');
+            }
+            sb.Append(')');
+        }
 
         return new SqlFragment(sb.ToString(), parameters, parameterIndex);
     }
 
-    private static object ConvertFilterValue(string raw, Type clrType)
+    private static Exception Fault(bool fromWire, string field, string reason) =>
+        fromWire
+            ? new FerretQueryException(field, reason)
+            : new InvalidOperationException($"Server filter on '{field}': {reason}.");
+
+    private static object ConvertFilterValue(string raw, Type clrType, string field, bool fromWire)
     {
         var u = Nullable.GetUnderlyingType(clrType) ?? clrType;
-        if (u == typeof(string)) return raw;
-        if (u == typeof(Guid)) return Guid.Parse(raw);
-        if (u == typeof(int)) return int.Parse(raw, CultureInfo.InvariantCulture);
-        if (u == typeof(long)) return long.Parse(raw, CultureInfo.InvariantCulture);
-        if (u == typeof(decimal)) return decimal.Parse(raw, CultureInfo.InvariantCulture);
-        if (u == typeof(double)) return double.Parse(raw, CultureInfo.InvariantCulture);
-        if (u == typeof(bool)) return bool.Parse(raw);
-        if (u == typeof(DateTime)) return DateTime.Parse(raw, CultureInfo.InvariantCulture);
-        if (u.IsEnum)
+        try
         {
-            return Enum.TryParse(u, raw, ignoreCase: true, out var v)
-                ? v
-                : throw new ArgumentException($"Cannot parse '{raw}' as {u.Name}.");
+            if (u == typeof(string)) return raw;
+            if (u == typeof(Guid)) return Guid.Parse(raw);
+            if (u == typeof(int)) return int.Parse(raw, CultureInfo.InvariantCulture);
+            if (u == typeof(long)) return long.Parse(raw, CultureInfo.InvariantCulture);
+            if (u == typeof(decimal)) return decimal.Parse(raw, CultureInfo.InvariantCulture);
+            if (u == typeof(double)) return double.Parse(raw, CultureInfo.InvariantCulture);
+            if (u == typeof(bool)) return bool.Parse(raw);
+            if (u == typeof(DateTime)) return DateTime.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+            // Npgsql rejects non-zero offsets for timestamptz, so normalise to UTC.
+            if (u == typeof(DateTimeOffset))
+                return DateTimeOffset.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).ToUniversalTime();
+            if (u.IsEnum)
+            {
+                return Enum.TryParse(u, raw, ignoreCase: true, out var v)
+                    ? v
+                    : throw new FormatException();
+            }
+            return Convert.ChangeType(raw, u, CultureInfo.InvariantCulture)
+                   ?? throw new FormatException();
         }
-        return Convert.ChangeType(raw, u, CultureInfo.InvariantCulture)
-               ?? throw new ArgumentException($"Cannot convert '{raw}' to {u.Name}.");
+        catch (Exception e) when (e is FormatException or OverflowException or InvalidCastException or ArgumentException)
+        {
+            throw Fault(fromWire, field, $"'{raw}' is not a valid {u.Name}");
+        }
     }
 }

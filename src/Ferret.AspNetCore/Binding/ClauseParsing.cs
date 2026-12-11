@@ -15,7 +15,8 @@ public static class ClauseParsing
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
             var parts = raw.Split(':', 3);
-            if (parts.Length < 2) continue;
+            if (parts.Length < 2)
+                throw new FerretQueryException("filter", $"'{raw}' must be field:operator:value");
 
             var op = parts[1].ToLowerInvariant() switch
             {
@@ -31,11 +32,13 @@ public static class ClauseParsing
                 "notnull" => FilterOperator.NotNull,
                 _ => (FilterOperator?)null,
             };
-            if (op is null) continue;
+            if (op is null)
+                throw new FerretQueryException(parts[0], $"unknown filter operator '{parts[1]}'");
 
             // Value-less operators accept "field:isnull" (2 parts) or "field:isnull:" (3 parts, ignored value).
             var valueless = op is FilterOperator.IsNull or FilterOperator.NotNull;
-            if (parts.Length != 3 && !valueless) continue;
+            if (parts.Length != 3 && !valueless)
+                throw new FerretQueryException(parts[0], $"operator '{parts[1]}' requires a value (field:operator:value)");
 
             clauses.Add(new FilterClause { Field = parts[0], Operator = op.Value, Value = valueless ? "" : parts[2] });
         }
@@ -53,9 +56,11 @@ public static class ClauseParsing
             if (string.IsNullOrWhiteSpace(raw)) continue;
             var parts = raw.Split(':', 2);
             var field = parts[0];
-            var dir = parts.Length > 1 && parts[1].Equals("desc", StringComparison.OrdinalIgnoreCase)
-                ? SortDirection.Descending
-                : SortDirection.Ascending;
+            var dir = parts.Length == 1 || parts[1].Equals("asc", StringComparison.OrdinalIgnoreCase)
+                ? SortDirection.Ascending
+                : parts[1].Equals("desc", StringComparison.OrdinalIgnoreCase)
+                    ? SortDirection.Descending
+                    : throw new FerretQueryException(field, $"unknown sort direction '{parts[1]}' (use asc or desc)");
             clauses.Add(new SortClause { Field = field, Direction = dir });
         }
 

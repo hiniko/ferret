@@ -1,4 +1,6 @@
+using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Ferret.AspNetCore.Binding;
@@ -21,10 +23,10 @@ public sealed class FerretQueryModelBinderProvider : IModelBinderProvider
         ArgumentNullException.ThrowIfNull(context);
 
         if (context.Metadata.ModelType == typeof(OffsetApiQuery))
-            return new FerretQueryModelBinder(static q => QueryStringQueryBinder.BindOffset(q));
+            return new FerretQueryModelBinder(static (q, n) => QueryStringQueryBinder.BindOffset(q, n));
 
         if (context.Metadata.ModelType == typeof(CursorApiQuery))
-            return new FerretQueryModelBinder(static q => QueryStringQueryBinder.BindCursor(q));
+            return new FerretQueryModelBinder(static (q, n) => QueryStringQueryBinder.BindCursor(q, n));
 
         return null;
     }
@@ -32,16 +34,17 @@ public sealed class FerretQueryModelBinderProvider : IModelBinderProvider
 
 internal sealed class FerretQueryModelBinder : IModelBinder
 {
-    private readonly Func<IQueryCollection, object> _bind;
+    private readonly Func<IQueryCollection, IFerretFieldNameResolver, object> _bind;
 
-    public FerretQueryModelBinder(Func<IQueryCollection, object> bind) => _bind = bind;
+    public FerretQueryModelBinder(Func<IQueryCollection, IFerretFieldNameResolver, object> bind) => _bind = bind;
 
     public Task BindModelAsync(ModelBindingContext bindingContext)
     {
         ArgumentNullException.ThrowIfNull(bindingContext);
 
         bindingContext.Result = ModelBindingResult.Success(
-            _bind(bindingContext.HttpContext.Request.Query));
+            _bind(bindingContext.HttpContext.Request.Query,
+                bindingContext.HttpContext.RequestServices.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity));
         return Task.CompletedTask;
     }
 }

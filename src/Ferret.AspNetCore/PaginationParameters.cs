@@ -1,4 +1,5 @@
 using Ferret.AspNetCore.Binding;
+using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Ferret.AspNetCore;
@@ -19,4 +20,7 @@ public abstract record PaginationParameters
 
     [ModelBinder(Name = "filter", BinderType = typeof(FilterClauseListBinder))]
     public IReadOnlyList<FilterClause> Filter { get; init; } = [];
+
+    /// <summary>Maps wire field names to CLR properties in <c>ToPagedQuery</c>; set by the binders.</summary>
+    internal IFerretFieldNameResolver FieldNames { get; init; } = FerretFieldNames.Identity;
 }

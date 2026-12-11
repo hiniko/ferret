@@ -98,7 +98,7 @@ public class SearchJoinDepthBenchmark
             Mode = PaginationMode.Offset,
             Search = _matchToken,
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         return result.Items.Count;

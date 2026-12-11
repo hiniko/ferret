@@ -1,4 +1,7 @@
 using Ferret.Abstractions;
+using Ferret.Abstractions.Configuration;
+using Ferret.Core.Configuration;
+using Microsoft.Extensions.Options;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -27,5 +30,25 @@ public class AddFerretTests
         sp.GetRequiredService<IFerretEngine>().Should().NotBeNull();
         sp.GetRequiredService<ISqlDialect>().Should().BeOfType<PostgresDialect>();
         sp.GetRequiredService<EntityRegistry>().Get<Product>().Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Page_numbering_defaults_to_one_based_and_flows_to_runtime_and_pagination_options()
+    {
+        var def = Build(o => { });
+        def.GetRequiredService<FerretRuntimeOptions>().PageNumbering.Should().Be(PageNumbering.OneBased);
+        def.GetRequiredService<IOptions<PaginationOptions>>().Value.PageNumbering.Should().Be(PageNumbering.OneBased);
+
+        var zero = Build(o => o.UsePageNumbering(PageNumbering.ZeroBased));
+        zero.GetRequiredService<FerretRuntimeOptions>().PageNumbering.Should().Be(PageNumbering.ZeroBased);
+        zero.GetRequiredService<IOptions<PaginationOptions>>().Value.PageNumbering.Should().Be(PageNumbering.ZeroBased);
+    }
+
+    private static ServiceProvider Build(Action<FerretOptions> configure)
+    {
+        var sc = new ServiceCollection();
+        sc.AddLogging();
+        sc.AddFerret(o => { o.ScanAssembly(typeof(Product).Assembly); configure(o); });
+        return sc.BuildServiceProvider();
     }
 }

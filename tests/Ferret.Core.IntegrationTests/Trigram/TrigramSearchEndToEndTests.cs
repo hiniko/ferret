@@ -48,7 +48,7 @@ public class TrigramSearchEndToEndTests
 
         result.Items.Should().NotBeEmpty();
         result.Items.First().Name.ToLower().Should().Contain("blue");
-        result.Page.Should().Be(0);
+        result.Page.Should().Be(1);
         result.TotalCount.Should().BeGreaterThan(0);
     }
 

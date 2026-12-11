@@ -93,7 +93,7 @@ public class SourceScopingTests
         await using var _ = session;
 
         var page0 = await engine.SearchOffsetAsync<ScopeDoc, Guid>(session, Query<ScopeDoc>("report") with { Limit = 2 });
-        var page1 = await engine.SearchOffsetAsync<ScopeDoc, Guid>(session, Query<ScopeDoc>("report") with { Limit = 2, Page = 1 });
+        var page1 = await engine.SearchOffsetAsync<ScopeDoc, Guid>(session, Query<ScopeDoc>("report") with { Limit = 2, Page = 2 });
 
         page0.Items.Should().HaveCount(2).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
         page0.TotalCount.Should().Be(3);
@@ -216,7 +216,7 @@ public class SourceScopingTests
         await using var _ = session;
 
         var page0 = await engine.SearchOffsetAsync<ScopeHybrid, Guid>(session, Query<ScopeHybrid>("report") with { Limit = 2 });
-        var page1 = await engine.SearchOffsetAsync<ScopeHybrid, Guid>(session, Query<ScopeHybrid>("report") with { Limit = 2, Page = 1 });
+        var page1 = await engine.SearchOffsetAsync<ScopeHybrid, Guid>(session, Query<ScopeHybrid>("report") with { Limit = 2, Page = 2 });
 
         page0.TotalCount.Should().Be(3);
         page0.Items.Should().HaveCount(2).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);

@@ -115,6 +115,7 @@ public static class FerretServiceCollectionExtensions
             LogStatements = builder.Options.LogStatements,
             FerretSchema = builder.Options.FerretSchema,
             SourceScoping = builder.Options.SourceScoping,
+            PageNumbering = builder.Options.PageNumbering,
         });
 
         // No IFerretQueryService here: an IFerretSession owns a connection and is built
@@ -129,6 +130,7 @@ public static class FerretServiceCollectionExtensions
         {
             o.DefaultLimit = builder.Options.DefaultLimit;
             o.MaxLimit = builder.Options.MaxLimit;
+            o.PageNumbering = builder.Options.PageNumbering;
         });
 
         return services;

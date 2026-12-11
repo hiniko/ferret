@@ -60,12 +60,16 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidOperationException(
                 $"SearchOffsetAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Offset}.");
 
-        query = ApplyAuthoritativeFilters(query);
-
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
+        ValidateAuthoritativeFilters(query, meta);
+        query = ApplyAuthoritativeFilters(query);
         var limit = query.Limit;
-        var page = query.Page ?? 0;
+        var first = (int)_options.PageNumbering;
+        var page = query.Page ?? first;
+        if (page < first)
+            throw new FerretQueryException("page", $"must be at least {first}");
+        var index = page - first; // internal paths are 0-based
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
@@ -82,8 +86,18 @@ internal sealed partial class FerretEngine : IFerretEngine
         {
             var baseClauses = ResolveBaseClauses(model, query.DisabledBaseFilters);
             var result = hasSearch
-                ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, page, limit, ct)
-                : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, page, limit, ct);
+                ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct)
+                : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct);
+            if (result.Items.Count == 0 && index > 0)
+            {
+                // Past the end: the count rides on the page rows, so re-ask for the first
+                // page (limit 1, same filters, scope and search) to keep TotalCount intact.
+                var probe = hasSearch
+                    ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, 0, 1, ct)
+                    : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, 0, 1, ct);
+                result = result with { TotalCount = probe.TotalCount };
+            }
+            result = result with { Page = result.Page + first };
 
             activity?.SetTag(Tags.RowCount, result.Items.Count);
             activity?.SetTag(Tags.TotalCount, result.TotalCount);
@@ -108,10 +122,10 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidOperationException(
                 $"SearchCursorAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Cursor}.");
 
-        query = ApplyAuthoritativeFilters(query);
-
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
+        ValidateAuthoritativeFilters(query, meta);
+        query = ApplyAuthoritativeFilters(query);
         var limit = query.Limit;
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
 
@@ -281,6 +295,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int limit, Activity? parent, CancellationToken ct)
         where T : class where TKey : notnull
     {
+        foreach (var sortClause in query.Sort) _ = PagedSqlBuilder.CompileSort(sortClause, meta);
+
         var expectedFp = CursorFingerprint.Compute(meta.TableName, query.Sort, [.. query.Filter, .. baseClauses],
             [.. meta.Key.Select(k => k.ColumnName)]);
 
@@ -294,6 +310,8 @@ internal sealed partial class FerretEngine : IFerretEngine
                 throw new InvalidCursorException("cursor token is malformed; restart without cursor");
             }
             if (decoded.Fingerprint != expectedFp)
+                throw new InvalidCursorException("cursor invalid for current sort/filter; restart without cursor");
+            if (decoded.SortKeys.Count != query.Sort.Count)
                 throw new InvalidCursorException("cursor invalid for current sort/filter; restart without cursor");
             if (direction == CursorDirection.None)
                 direction = CursorDirection.Forward;
@@ -373,7 +391,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
 
         var sortFieldProps = sortWithTiebreaker
-            .Take(sortWithTiebreaker.Count - meta.Key.Count)
+            .Take(query.Sort.Count)
             .Select(s => typeof(T).GetProperty(s.Field) ?? throw new InvalidOperationException(
                 $"Sort field '{s.Field}' has no matching CLR property on '{typeof(T).Name}'."))
             .ToList();
@@ -424,6 +442,15 @@ internal sealed partial class FerretEngine : IFerretEngine
         return (next, true);
     }
 
+    internal static string FormatAnchor(object? value) => value switch
+    {
+        null => "",
+        DateTime d => d.ToString("O", CultureInfo.InvariantCulture),
+        DateTimeOffset d => d.ToString("O", CultureInfo.InvariantCulture),
+        IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? "",
+    };
+
     internal static string EncodeAnchor<T>(
         T row,
         IReadOnlyList<PropertyInfo> sortFieldProps,
@@ -435,7 +462,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         foreach (var p in sortFieldProps)
         {
             var v = p.GetValue(row);
-            sortKeys.Add(v?.ToString() ?? "");
+            sortKeys.Add(FormatAnchor(v));
         }
         var parts = new (object value, Type type)[keyProps.Count];
         for (var i = 0; i < keyProps.Count; i++)
@@ -836,9 +863,9 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// </summary>
     private (SqlFragment? Predicate, SqlFragment? Scope) BuildScope(
         IReadOnlyList<FilterClause> filters, IReadOnlyList<FilterClause> trusted, EntityMetadata meta,
-        string alias, string paramPrefix, int parameterIndex)
+        string alias, string paramPrefix, int parameterIndex, bool fromWire = true)
     {
-        var predicate = PagedSqlBuilder.CompileFilters(filters, trusted, meta, parameterIndex, alias, paramPrefix);
+        var predicate = PagedSqlBuilder.CompileFilters(filters, trusted, meta, parameterIndex, alias, paramPrefix, fromWire);
         var scope = predicate ?? (_options.SourceScoping == SourceScoping.Always ? new SqlFragment(PagedSqlBuilder.UnfilteredScope, []) : null);
         return (predicate, scope);
     }
@@ -1148,6 +1175,16 @@ internal sealed partial class FerretEngine : IFerretEngine
             HasMore = totalCount > (page + 1) * limit,
             HasPrev = page > 0,
         };
+    }
+
+    /// <summary>Compiles each server-supplied authoritative clause once so a misconfigured one fails fast (500).</summary>
+    private static void ValidateAuthoritativeFilters<T, TKey>(PagedQuery<T, TKey> query, EntityMetadata meta)
+        where T : class
+        where TKey : notnull
+    {
+        // Server-supplied: a bad authoritative clause is misconfiguration (500), not a wire fault.
+        foreach (var clause in query.AuthoritativeFilter)
+            PagedSqlBuilder.CompileFilter(clause, meta, 0, fromWire: false);
     }
 
     /// <summary>
@@ -1499,6 +1536,12 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private void RecordFailure(Activity? activity, Exception ex, string table, string mode)
     {
+        if (ex is FerretQueryException)
+        {
+            // A request fault, not a service failure: no Error status, no error log.
+            activity?.AddTag("exception.type", ex.GetType().FullName);
+            return;
+        }
         activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
         activity?.AddTag("exception.type", ex.GetType().FullName);
         _logger.LogError(ex, "Ferret query failed: table={Table} mode={Mode}", table, mode);

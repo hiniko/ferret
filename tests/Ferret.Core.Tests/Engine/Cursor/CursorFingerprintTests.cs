@@ -21,6 +21,17 @@ public class CursorFingerprintTests
     }
 
     [Fact]
+    public void Filter_value_changes_fingerprint()
+    {
+        string Fp(string v) => CursorFingerprint.Compute("products", sort: [],
+            filter: [new FilterClause { Field = "TenantId", Operator = FilterOperator.Equals, Value = v }],
+            keyColumns: ["Id"]);
+
+        Fp("A").Should().NotBe(Fp("B"));
+        Fp("A").Should().Be(Fp("A"));
+    }
+
+    [Fact]
     public void Different_table_changes_fingerprint()
     {
         var a = CursorFingerprint.Compute("products", sort: [], filter: [], keyColumns: ["Id"]);
@@ -40,18 +51,6 @@ public class CursorFingerprintTests
             filter: [],
             keyColumns: ["Id"]);
         a.Should().NotBe(b);
-    }
-
-    [Fact]
-    public void Filter_value_change_does_not_affect_fingerprint()
-    {
-        var a = CursorFingerprint.Compute("products", sort: [],
-            filter: [new FilterClause { Field = "Price", Operator = FilterOperator.LessThan, Value = "50" }],
-            keyColumns: ["Id"]);
-        var b = CursorFingerprint.Compute("products", sort: [],
-            filter: [new FilterClause { Field = "Price", Operator = FilterOperator.LessThan, Value = "60" }],
-            keyColumns: ["Id"]);
-        a.Should().Be(b);
     }
 
     [Fact]

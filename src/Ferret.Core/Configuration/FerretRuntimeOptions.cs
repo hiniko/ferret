@@ -11,4 +11,7 @@ public sealed class FerretRuntimeOptions
 
     /// <summary>When full-text and vector search join the source table. Defaults to <see cref="SourceScoping.Always"/>.</summary>
     public SourceScoping SourceScoping { get; init; } = SourceScoping.Always;
+
+    /// <summary>How offset pages are numbered. Defaults to <see cref="PageNumbering.OneBased"/>.</summary>
+    public PageNumbering PageNumbering { get; init; } = PageNumbering.OneBased;
 }

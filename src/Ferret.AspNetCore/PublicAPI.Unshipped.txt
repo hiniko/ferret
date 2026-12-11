@@ -1,1 +1,15 @@
 #nullable enable
+Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions
+Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions.FerretAspNetCoreOptions() -> void
+Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions.UseFieldNames(Ferret.AspNetCore.FieldNames.IFerretFieldNameResolver! resolver) -> Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions!
+Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions.UseSnakeCaseFieldNames() -> Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions!
+Ferret.AspNetCore.FieldNames.FerretFieldNames
+Ferret.AspNetCore.FieldNames.IFerretFieldNameResolver
+Ferret.AspNetCore.FieldNames.IFerretFieldNameResolver.ToWire(string! propertyName) -> string!
+static Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreExtensions.AddFerretAspNetCore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreExtensions.AddFerretMvcBinding(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Ferret.AspNetCore.DependencyInjection.FerretAspNetCoreOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity.get -> Ferret.AspNetCore.FieldNames.IFerretFieldNameResolver!
+static Ferret.AspNetCore.FieldNames.FerretFieldNames.SnakeCase.get -> Ferret.AspNetCore.FieldNames.IFerretFieldNameResolver!
+Ferret.AspNetCore.FerretProblemDetailsFilter
+Ferret.AspNetCore.FerretProblemDetailsFilter.FerretProblemDetailsFilter() -> void
+Ferret.AspNetCore.FerretProblemDetailsFilter.OnException(Microsoft.AspNetCore.Mvc.Filters.ExceptionContext! context) -> void

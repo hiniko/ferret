@@ -40,7 +40,7 @@ public class DiagnosticsEndToEndTests
         {
             Mode = PaginationMode.Offset,
             Limit = 25,
-            Page = 0,
+            Page = 1,
             Filter = [new FilterClause { Field = "Name", Operator = FilterOperator.Equals, Value = "Blue Widget" }],
         });
 
@@ -75,7 +75,7 @@ public class DiagnosticsEndToEndTests
             Mode = PaginationMode.Offset,
             Search = "BLUE",
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         var candidates = activities.Should()
@@ -99,14 +99,36 @@ public class DiagnosticsEndToEndTests
         {
             Mode = PaginationMode.Offset,
             Limit = 25,
-            Page = 0,
-            Filter = [new FilterClause { Field = "NonExistent", Operator = FilterOperator.Equals, Value = "x" }],
-        });
-        await act.Should().ThrowAsync<InvalidOperationException>();
+            Page = 1,
+        }, new CancellationToken(canceled: true));
+        await act.Should().ThrowAsync<OperationCanceledException>();
 
         var parent = activities.Single(a => a.OperationName == "ferret.search.offset");
         parent.Status.Should().Be(ActivityStatusCode.Error);
         sink.Entries.Should().Contain(e => e.Level == LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task Request_fault_is_not_recorded_as_an_error()
+    {
+        await Seed();
+        var activities = new List<Activity>();
+        using var listener = StartListener(activities);
+
+        var provider = new RecordingLoggerProvider();
+        var engine = BuildEngine(provider);
+
+        var act = async () => await engine.SearchOffsetAsync<Widget, Guid>(NewSession(), new PagedQuery<Widget, Guid>
+        {
+            Mode = PaginationMode.Offset,
+            Limit = 25,
+            Page = 1,
+            Filter = [new FilterClause { Field = "NonExistent", Operator = FilterOperator.Equals, Value = "x" }],
+        });
+        await act.Should().ThrowAsync<Ferret.Abstractions.Models.FerretQueryException>();
+
+        activities.Single(a => a.OperationName == "ferret.search.offset").Status.Should().NotBe(ActivityStatusCode.Error);
+        provider.Logger.Entries.Should().NotContain(e => e.Level == LogLevel.Error);
     }
 
     [Fact]
@@ -121,7 +143,7 @@ public class DiagnosticsEndToEndTests
         {
             Mode = PaginationMode.Offset,
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         var dbSpan = activities.First(a => a.OperationName == "ferret.db.query.ids");
@@ -140,7 +162,7 @@ public class DiagnosticsEndToEndTests
         {
             Mode = PaginationMode.Offset,
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         var dbSpan = activities.First(a => a.OperationName == "ferret.db.query.ids");

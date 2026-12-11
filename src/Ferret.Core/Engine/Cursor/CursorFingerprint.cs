@@ -21,7 +21,7 @@ public static class CursorFingerprint
         sb.Append('|');
         foreach (var f in filter)
         {
-            sb.Append(f.Field).Append(':').Append((int)f.Operator).Append(',');
+            sb.Append(f.Field).Append(':').Append((int)f.Operator).Append(':').Append(f.Value?.Length ?? -1).Append(':').Append(f.Value).Append(',');
         }
         sb.Append('|');
         foreach (var k in keyColumns)

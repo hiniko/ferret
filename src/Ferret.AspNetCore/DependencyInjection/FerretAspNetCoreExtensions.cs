@@ -1,6 +1,8 @@
 using Ferret.AspNetCore.Binding;
+using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Ferret.AspNetCore.DependencyInjection;
 
@@ -14,10 +16,11 @@ public static class FerretAspNetCoreExtensions
     /// MVC controllers taking <c>[FromQuery] OffsetApiQuery</c> should also call
     /// <see cref="AddFerretMvcBinding"/> — see its remarks for why.
     /// </remarks>
-    public static IServiceCollection AddFerretAspNetCore(this IServiceCollection services)
+    public static IServiceCollection AddFerretAspNetCore(
+        this IServiceCollection services, Action<FerretAspNetCoreOptions>? configure = null)
     {
         services.AddSingleton<PaginationDefaultsResolver>();
-        return services;
+        return AddFieldNames(services, configure);
     }
 
     /// <summary>
@@ -31,10 +34,26 @@ public static class FerretAspNetCoreExtensions
     /// <c>q.limit</c>, … the moment a request carries <c>?q=</c>, so every property
     /// silently takes its default and searches quietly return unfiltered pages.
     /// </remarks>
-    public static IServiceCollection AddFerretMvcBinding(this IServiceCollection services)
+    public static IServiceCollection AddFerretMvcBinding(
+        this IServiceCollection services, Action<FerretAspNetCoreOptions>? configure = null)
     {
         services.Configure<MvcOptions>(o =>
-            o.ModelBinderProviders.Insert(0, new FerretQueryModelBinderProvider()));
+        {
+            o.ModelBinderProviders.Insert(0, new FerretQueryModelBinderProvider());
+            o.Filters.Add<FerretProblemDetailsFilter>();
+        });
+        return AddFieldNames(services, configure);
+    }
+
+    // Replace only when configured, so a later call without options never resets an earlier choice.
+    private static IServiceCollection AddFieldNames(
+        IServiceCollection services, Action<FerretAspNetCoreOptions>? configure)
+    {
+        if (configure is null) return services;
+        var options = new FerretAspNetCoreOptions();
+        configure(options);
+        if (options.FieldNames is { } names)
+            services.Replace(ServiceDescriptor.Singleton(names));
         return services;
     }
 }
