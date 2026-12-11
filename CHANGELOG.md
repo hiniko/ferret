@@ -52,6 +52,8 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Fixed
 
+- `q` on an entity with no `[Searchable]` property now throws `FerretQueryException` (field `q`, a 400) instead of `InvalidOperationException` (a 500). (#32)
+- An offset-less `DateTime` filter value is read as UTC (`Kind=Utc`) instead of `Unspecified`, which Npgsql rejected for `timestamptz`; values with an offset are converted to UTC. Applies to `eq`, comparisons and `in` lists. (#34)
 - Keyset cursors on descending or mixed-direction sorts used to re-serve earlier pages instead of advancing; they now advance.
 - A `DateTime` filter value ending in `Z` now parses as UTC (`RoundtripKind`) instead of being converted to local time.
 - Keyset cursors whose sort already contains a key column paired anchor values with the wrong columns; they now align with the effective ORDER BY.

@@ -61,6 +61,9 @@ Field names in `filter` / `sort` are CLR property names (PascalCase). Filter ope
 `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in` (comma-separated list, e.g.
 `filter=Category:in:tools,garden`), `isnull`, `notnull` (no value, e.g. `filter=DeletedAt:isnull`).
 
+Timestamp values (`DateTime`, `DateTimeOffset`) are ISO 8601. A value without an offset
+(`2026-03-01T12:00:00`) is read as UTC; a value with an offset is converted to UTC.
+
 ### Pagination defaults
 
 ```csharp

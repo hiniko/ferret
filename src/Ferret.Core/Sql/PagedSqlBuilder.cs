@@ -279,11 +279,9 @@ internal static class PagedSqlBuilder
             if (u == typeof(bool)) return bool.Parse(raw);
             if (u == typeof(DateTime))
             {
-                var dt = DateTime.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-                // RoundtripKind turns "+02:00" into Kind=Local in machine time; honour the explicit offset instead.
-                return dt.Kind == DateTimeKind.Local
-                    ? DateTimeOffset.Parse(raw, CultureInfo.InvariantCulture).UtcDateTime
-                    : dt;
+                // Offset-less values are read as UTC (Npgsql rejects Unspecified for timestamptz); offsets convert to UTC.
+                return DateTime.Parse(raw, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
             }
             // Npgsql rejects non-zero offsets for timestamptz, so normalise to UTC.
             if (u == typeof(DateTimeOffset))

@@ -74,6 +74,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (limit > 0 && index >= int.MaxValue / limit)
             throw new FerretQueryException("page", "is too large");
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
+        if (hasSearch && model.SearchableProperties.Count == 0)
+            throw new FerretQueryException("q", "this list does not support search");
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);
@@ -132,6 +134,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         query = ApplyAuthoritativeFilters(query);
         var limit = query.Limit;
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
+        if (hasSearch && model.SearchableProperties.Count == 0)
+            throw new FerretQueryException("q", "this list does not support search");
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.cursor", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);

@@ -284,8 +284,8 @@ public class PagedSqlBuilderTests
     [Theory]
     [InlineData("2026-01-01T00:00:00Z", DateTimeKind.Utc, 0)]
     [InlineData("2026-01-01T02:00:00+02:00", DateTimeKind.Utc, 0)]
-    [InlineData("2026-01-01T00:00:00", DateTimeKind.Unspecified, 0)]
-    public void DateTime_filter_value_with_explicit_offset_is_utc(string raw, DateTimeKind kind, int hourUtc)
+    [InlineData("2026-01-01T00:00:00", DateTimeKind.Utc, 0)]
+    public void DateTime_filter_value_is_utc(string raw, DateTimeKind kind, int hourUtc)
     {
         var f = PagedSqlBuilder.CompileFilter(
             new FilterClause { Field = "Stamp", Operator = FilterOperator.Equals, Value = raw }, Build(), 0);
@@ -293,6 +293,17 @@ public class PagedSqlBuilderTests
         v.Kind.Should().Be(kind);
         v.Hour.Should().Be(hourUtc);
         v.Day.Should().Be(1);
+    }
+
+    [Fact]
+    public void DateTime_in_list_values_are_utc()
+    {
+        var f = PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Stamp", Operator = FilterOperator.In, Value = "2026-01-01T00:00:00,2026-01-02T02:00:00+02:00" }, Build(), 0);
+        var arr = f.Parameters.Should().ContainSingle().Which.Should().BeOfType<DateTime[]>().Subject;
+        arr.Should().OnlyContain(d => d.Kind == DateTimeKind.Utc);
+        arr.Select(d => d.Day).Should().Equal(1, 2);
+        arr.Select(d => d.Hour).Should().Equal(0, 0);
     }
 
     [Fact]

@@ -82,6 +82,18 @@ public sealed class FerretProblemDetailsFilterTests
     }
 
     [Fact]
+    public async Task Search_on_unsearchable_list_returns_400_with_q_field()
+    {
+        await using var app = await StartAsync();
+
+        var response = await app.GetTestClient().GetAsync("/problem-probe/no-search");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        problem.GetProperty("field").GetString().Should().Be("q");
+    }
+
+    [Fact]
     public async Task Invalid_operation_is_not_mapped()
     {
         await using var app = await StartAsync();
@@ -115,6 +127,9 @@ public sealed class ProblemProbeController : ControllerBase
 
     [HttpGet("engine")]
     public IActionResult Engine() => throw new FerretQueryException("CampaignType", "not filterable");
+
+    [HttpGet("no-search")]
+    public IActionResult NoSearch() => throw new FerretQueryException("q", "this list does not support search");
 
     [HttpGet("limit")]
     public IActionResult Limit() => throw new FerretQueryException("limit", "must be at least 1");
