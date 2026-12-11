@@ -210,9 +210,10 @@ public class AmbientTransactionTests
         await using var tx = await ctx.Database.BeginTransactionAsync();
         await ctx.Database.ExecuteSqlRawAsync(SetTenant(RlsHarness.TenantA));
 
-        var r = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10 });
+        var r = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 3 });
 
         r.TotalCount.Should().BeNull();
+        r.HasMore.Should().BeFalse("Limit 3 over the tenant's 3 rows; a scoping leak would see 8");
         r.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
         await tx.CommitAsync();
     }
@@ -230,13 +231,15 @@ public class AmbientTransactionTests
         await ctx.Database.ExecuteSqlRawAsync(SetTenant(RlsHarness.TenantA));
         await ctx.Database.ExecuteSqlRawAsync("SET LOCAL hnsw.ef_search = 17");
 
-        var v = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10 });
+        var v = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 3 });
         (await ctx.Database.SqlQueryRaw<string>(EfSearchSql).SingleAsync()).Should().Be("17");
 
-        var h = await service.SearchOffsetAsync<TxHybridDoc, Guid>(new PagedQuery<TxHybridDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10 });
+        var h = await service.SearchOffsetAsync<TxHybridDoc, Guid>(new PagedQuery<TxHybridDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 3 });
         (await ctx.Database.SqlQueryRaw<string>(EfSearchSql).SingleAsync()).Should().Be("17");
 
+        v.HasMore.Should().BeFalse("Limit 3 over the tenant's 3 rows; a scoping leak would see 8");
         v.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
+        h.HasMore.Should().BeFalse("Limit 3 over the tenant's 3 rows; a scoping leak would see 8");
         h.TotalCount.Should().BeNull("hybrid never counts");
         h.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
         await tx.CommitAsync();
@@ -256,9 +259,10 @@ public class AmbientTransactionTests
             await ctx.Database.OpenConnectionAsync(); // opens inside the scope, so it enlists
             await ctx.Database.ExecuteSqlRawAsync(SetTenant(RlsHarness.TenantA));
 
-            var r = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10 });
+            var r = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 3 });
 
             r.TotalCount.Should().BeNull();
+            r.HasMore.Should().BeFalse("Limit 3 over the tenant's 3 rows; a scoping leak would see 8");
             r.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
             ts.Complete();
         }

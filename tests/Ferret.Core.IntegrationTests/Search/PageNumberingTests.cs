@@ -134,6 +134,25 @@ public class PageNumberingTests
     }
 
     [Fact]
+    public async Task Zero_based_search_path_page_zero_is_first()
+    {
+        PagedQuery<PagedWidget, Guid> Q(int page) => new()
+        {
+            Mode = PaginationMode.Offset, Limit = 2, Page = page, Search = "a",
+        };
+
+        var p0 = await Run(Q(0), PageNumbering.ZeroBased);
+        var p1 = await Run(Q(1), PageNumbering.ZeroBased);
+
+        p0.Page.Should().Be(0);
+        p0.HasPrev.Should().BeFalse();
+        p0.Items.Should().HaveCount(2);
+        p1.Page.Should().Be(1);
+        p1.Items.Should().HaveCount(2);
+        p0.Items.Select(i => i.Id).Should().NotIntersectWith(p1.Items.Select(i => i.Id), "page 1 is the second slice");
+    }
+
+    [Fact]
     public async Task Search_page_past_the_end_keeps_total()
     {
         var r = await Run(new PagedQuery<PagedWidget, Guid>

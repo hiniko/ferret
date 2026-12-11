@@ -280,6 +280,19 @@ public class PagedSqlBuilderCursorTests
     }
 
     [Fact]
+    public void Null_anchor_at_nonzero_parameter_index_uses_that_index()
+    {
+        var (meta, sort) = BuildScored(SortDirection.Ascending);
+        var cursor = new CursorPayload { SortKeys = [null], PrimaryKeys = ["5"], Fingerprint = "fp" };
+
+        var fragment = PagedSqlBuilder.BuildCursorPredicate(meta, sort, cursor, CursorDirection.Forward, parameterIndex: 3);
+
+        fragment.Sql.Should().Contain("\"score\" IS NULL AND \"id\" > @p3");
+        fragment.Sql.Should().NotContain("@p0").And.NotContain("@p4");
+        fragment.Parameters.Should().Equal([5]); // the null anchor binds nothing, only the key
+    }
+
+    [Fact]
     public void Value_anchor_forward_asc_includes_nulls()
     {
         var (meta, sort) = BuildScored(SortDirection.Ascending);

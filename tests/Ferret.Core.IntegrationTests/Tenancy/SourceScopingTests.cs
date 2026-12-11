@@ -132,9 +132,11 @@ public class SourceScopingTests
         var (engine, session) = Engine(RlsHarness.TenantA);
         await using var _ = session;
 
-        var r = await engine.SearchOffsetAsync<ScopeVDoc, Guid>(session, Query<ScopeVDoc>("report"));
+        // Limit 3: unscoped the arm sees all 8 rows (HasMore true); scoped only the tenant's 3.
+        var r = await engine.SearchOffsetAsync<ScopeVDoc, Guid>(session, Query<ScopeVDoc>("report") with { Limit = 3 });
 
         r.TotalCount.Should().BeNull();
+        r.HasMore.Should().BeFalse("scoping keeps tenant B's rows out of the candidate set");
         r.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
     }
 
