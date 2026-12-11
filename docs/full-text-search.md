@@ -52,10 +52,85 @@ different groups for hybrid coverage ([vector-search.md](vector-search.md),
 Parser, group selection, and backend choice are configured on `UseFullTextSearch(...)`, not
 per-request. The only request-side knob is `PagedQuery.Search`.
 
+## Joined tables
+
+`[SearchJoin]` on a navigation pulls the related entity's `[Searchable]` columns into the
+owner's group (N:1 reference or 1:N collection):
+
+```csharp
+[SearchableEntity]
+[SearchGroup("content", FullTextConfig = "english")]
+public sealed class Product : ISearchableEntity<Guid>
+{
+    public Guid Id { get; init; }
+
+    [Searchable(Backend = SearchBackend.FullText, Group = "content", Weight = 2.0f)]
+    public string Name { get; init; } = "";
+
+    [SearchJoin(ForeignKey = "product_id")]
+    public List<ProductVersion> Versions { get; init; } = [];
+}
+```
+
+The owner's own columns are kept fresh by a row trigger on the owner table. Joined columns are
+not: how a write to the joined table reaches the sidecar is chosen per join with
+`[SearchJoin(Sync = ...)]`.
+
+- **`JoinSyncMode.Queued`** (default) — a trigger on the joined table enqueues the owner into
+  `ferret_reindex_jobs`. **The sidecar is only refreshed when the reindex worker drains the
+  queue** (`Ferret.Hosting`, or `dotnet ferret reindex`; see
+  [migrations.md](migrations.md#reindex-worker)). Without a worker, joined text stays as it was at
+  the last backfill.
+- **`JoinSyncMode.Inline`** — statement-level triggers on the joined table recompute the affected
+  owners' sidecar rows in the writing transaction, with the same per-owner SQL the reindex job
+  runs. No worker is needed; search sees the change as soon as the write commits (and inside
+  the writing transaction before that). INSERT, UPDATE and DELETE are covered; moving a child to
+  another parent refreshes both parents. An owner-local edit, or a change of the owner's own
+  foreign key for an inline N:1 join, recomputes the group in full, so the joined text is kept.
+
+```csharp
+[SearchJoin(ForeignKey = "product_id", Sync = JoinSyncMode.Inline)]
+public List<ProductVersion> Versions { get; init; } = [];
+```
+
+**Cost of `Inline`.** Every statement on the joined table re-aggregates each distinct owner it
+touches, across all of that owner's joined rows and all of its full-text groups, and rewrites
+the owner's sidecar row. That is write amplification on the joined table: a single-row write
+to a child of an owner with N children reads N rows; any `UPDATE` refreshes its owners, even if
+no searchable column changed. Statement-level triggers dedupe owners, so a bulk statement
+refreshes each owner once rather than once per row. The trigger also takes a `FOR NO KEY UPDATE`
+lock on the owners it refreshes until commit, so concurrent writes to children of one owner
+serialize and the later one recomputes with the earlier one's rows. Under `REPEATABLE READ` or
+`SERIALIZABLE` the later writer cannot see those rows, so it fails with a serialization error
+(`40001`) and must retry, as with any concurrent update. For an inline N:1 join, a write to an
+owner takes a `FOR SHARE` lock on the row it references, so it waits for a concurrent update of
+that row and indexes its committed text; one `UPDATE` of a referenced row (a category, say)
+fans out: it recomputes and locks every owner that references it.
+
+Owners are locked in key order within one statement, but not across statements: a transaction
+that writes children of owner A then B, racing one that writes B then A, can deadlock, and
+Postgres aborts one of them with `40P01`. Callers using `Inline` should retry on `40P01` and
+`40001`. Use `Queued` for high-write child tables, owners with many children, and widely
+referenced lookup rows.
+
+Limits of `Inline` (checked when the entity model is built, `InvalidOperationException`):
+
+- One-hop joins only. An inline join that is part of a deeper chain (an inline navigation
+  whose entity has its own `[SearchJoin]` with searchable columns, or an inline navigation on a
+  joined entity) is rejected; use `Queued` there.
+- A joined table synced inline must be reached by that one `[SearchJoin]` only.
+
+Switching a join between `Queued` and `Inline` is a model change: the next migration drops the
+old trigger(s), creates the new ones and backfills the group per its `ReindexMode`; the down
+migration restores the previous trigger. `[SearchJoin(Where = ...)]` is not applied by the
+full-text sidecar in either mode.
+
 ## Reindex
 
 The migration backfills per the group's `ReindexMode` (`Inline` / `Concurrent` / `Deferred`)
-— see [migrations.md](migrations.md#reindex-modes).
+— see [migrations.md](migrations.md#reindex-modes). `ReindexMode` governs that migration
+backfill only; ongoing freshness of joined columns is `[SearchJoin(Sync = ...)]`
+([above](#joined-tables)).
 
 ## Hybrid
 

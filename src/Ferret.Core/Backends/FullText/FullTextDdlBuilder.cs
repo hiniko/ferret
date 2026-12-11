@@ -100,7 +100,11 @@ public static class FullTextDdlBuilder
         // composes owner-local properties only. Joined properties are maintained
         // by the reindex backfill (enqueued via change-tracking triggers). A group
         // with no owner-local properties is left untouched by this trigger.
+        // A group with an inline-synced join is the exception: it is recomputed
+        // in full with the per-owner refresh, so an owner edit keeps its joined
+        // text and an owner-side FK change picks up the newly referenced row.
         var groupColumns = groups
+            .Where(g => !HasInlineJoin(g))
             .Select(g => (
                 Group: g,
                 Column: Escape(g.Name + columnSuffix),
@@ -108,14 +112,21 @@ public static class FullTextDdlBuilder
             .Where(g => g.LocalProps.Count > 0)
             .ToList();
 
-        if (groupColumns.Count == 0)
+        var inlineGroups = groups
+            .Where(HasInlineJoin)
+            .Select(g => (Group: g, OwnerColumns: OwnerColumnsRead(g)))
+            .Where(g => g.OwnerColumns.Count > 0)
+            .ToList();
+
+        if (groupColumns.Count == 0 && inlineGroups.Count == 0)
         {
             return DropSyncFunctionAndTrigger(sourceTable, sourceSchema, sidecarSchema, functionName, triggerName);
         }
 
-        // Collect all distinct owner-local source columns, sorted deterministically
+        // Collect all distinct owner source columns the trigger depends on, sorted deterministically
         var allColumns = groupColumns
             .SelectMany(g => g.LocalProps.Select(p => p.ColumnName))
+            .Concat(inlineGroups.SelectMany(g => g.OwnerColumns))
             .Distinct(StringComparer.Ordinal)
             .OrderBy(s => s, StringComparer.Ordinal)
             .ToList();
@@ -126,6 +137,65 @@ public static class FullTextDdlBuilder
         sb.AppendLine($"CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$");
         sb.AppendLine("BEGIN");
 
+        if (groupColumns.Count > 0)
+            AppendLocalUpsert(sb, sidecar, keyList, escapedKeys, groupColumns);
+
+        if (inlineGroups.Count > 0)
+        {
+            // The FK check only takes KEY SHARE on an inline N:1 row, which does not wait for a
+            // concurrent UPDATE of it; that UPDATE's own trigger cannot see this uncommitted
+            // owner. FOR SHARE waits for it, and the refresh (a later statement, so a fresh
+            // snapshot under READ COMMITTED) then reads its committed text.
+            foreach (var hop in inlineGroups
+                         .SelectMany(g => g.Group.Properties)
+                         .Select(p => p.Join?.Hops[0])
+                         .OfType<Ferret.Abstractions.Search.JoinHop>()
+                         .Where(h => h.ForeignKeyOwningSide && h.Sync == JoinSyncMode.Inline)
+                         .Select(h => (Table: Qualify(h.Schema, h.TableName), Ref: Escape(h.ReferencedKeyColumn), Fk: Escape(h.ForeignKeyColumn)))
+                         .Distinct()
+                         .OrderBy(h => h.Table, StringComparer.Ordinal))
+            {
+                sb.AppendLine($"    PERFORM 1 FROM {hop.Table} WHERE \"{hop.Ref}\" = NEW.\"{hop.Fk}\" FOR SHARE;");
+            }
+
+            var composed = ComposeGroups(inlineGroups.Select(g => g.Group).ToList(), sourceTable, sourceSchema, keyColumns);
+            var where = "WHERE " + string.Join(" AND ", escapedKeys.Select(k => $"{OwnerKeyRef(composed, k)} = NEW.\"{k}\""));
+            AppendOwnerRefresh(sb, sidecar, source, keyColumns, columnSuffix, composed, where);
+            sb.AppendLine(";");
+        }
+
+        sb.AppendLine("    RETURN NEW;");
+        sb.AppendLine("END;");
+        sb.AppendLine("$$;");
+
+        // ── Trigger ───────────────────────────────────────────────────────────
+        var updateOfCols = string.Join(", ", allColumns.Select(c => $"\"{Escape(c)}\""));
+        sb.AppendLine($"CREATE OR REPLACE TRIGGER \"{Escape(triggerName)}\"");
+        sb.AppendLine($"AFTER INSERT OR UPDATE OF {updateOfCols}");
+        sb.AppendLine($"ON {source}");
+        sb.AppendLine("FOR EACH ROW EXECUTE FUNCTION");
+        sb.AppendLine($"{function}();");
+
+        return sb.ToString();
+    }
+
+    private static bool HasInlineJoin(FullTextGroup group) =>
+        group.Properties.Any(p => p.Join?.Hops.Any(h => h.Sync == JoinSyncMode.Inline) == true);
+
+    // Owner columns the composed per-owner SQL reads: owner-local properties and the FK
+    // columns of N:1 first hops.
+    private static List<string> OwnerColumnsRead(FullTextGroup group) =>
+        group.Properties
+            .Select(p => p.Join is null ? p.ColumnName
+                : p.Join.Hops[0].ForeignKeyOwningSide ? p.Join.Hops[0].ForeignKeyColumn
+                : null)
+            .OfType<string>()
+            .ToList();
+
+    private static void AppendLocalUpsert(
+        StringBuilder sb, string sidecar, string keyList, IReadOnlyList<string> escapedKeys,
+        IReadOnlyList<(FullTextGroup Group, string Column, List<FullTextGroupProperty> LocalProps)> groupColumns)
+    {
         // INSERT INTO sidecar (...) VALUES (...) ON CONFLICT DO UPDATE SET ...
         sb.Append($"    INSERT INTO {sidecar} (").Append(keyList);
         foreach (var (_, col, _) in groupColumns)
@@ -146,20 +216,6 @@ public static class FullTextDdlBuilder
             sb.AppendLine(",");
         }
         sb.AppendLine("        \"updated_at\" = now();");
-
-        sb.AppendLine("    RETURN NEW;");
-        sb.AppendLine("END;");
-        sb.AppendLine("$$;");
-
-        // ── Trigger ───────────────────────────────────────────────────────────
-        var updateOfCols = string.Join(", ", allColumns.Select(c => $"\"{Escape(c)}\""));
-        sb.AppendLine($"CREATE OR REPLACE TRIGGER \"{Escape(triggerName)}\"");
-        sb.AppendLine($"AFTER INSERT OR UPDATE OF {updateOfCols}");
-        sb.AppendLine($"ON {source}");
-        sb.AppendLine("FOR EACH ROW EXECUTE FUNCTION");
-        sb.AppendLine($"{function}();");
-
-        return sb.ToString();
     }
 
     public static string DropSyncFunctionAndTrigger(
@@ -235,7 +291,6 @@ public static class FullTextDdlBuilder
         var source  = Qualify(sourceSchema,  sourceTable);
         var escapedKeys = keyColumns.Select(Escape).ToList();
         var keyColumnList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
-        var columns = groups.Select(g => g.Name + columnSuffix).ToList();
         var op = greaterThan ? ">" : ">=";
         var composed = ComposeGroups(groups, sourceTable, sourceSchema, keyColumns);
 
@@ -255,33 +310,12 @@ public static class FullTextDdlBuilder
         sb.Append("    ORDER BY ").Append(keyColumnList).AppendLine();
         sb.AppendLine("    LIMIT @batch_size");
         sb.AppendLine("), \"_indexed\" AS (");
-        sb.Append("INSERT INTO ").Append(sidecar).Append(" (").Append(keyColumnList).Append(", ");
-        sb.Append(string.Join(", ", columns.Select(c => $"\"{Escape(c)}\""))).AppendLine(", \"updated_at\")");
-        sb.Append("SELECT ").Append(SelectKeyColumns(composed, keyColumns, escapedKeys)).Append(", ");
-        sb.Append(string.Join(", ", composed.Sources.Select(g => BuildGroupSelectExpression(g, composed.HasJoins))));
-        sb.AppendLine(", now()");
-        sb.Append("FROM ").Append(source);
-        AppendJoins(sb, composed);
+        var whereKeyList = string.Join(", ", escapedKeys.Select(k => OwnerKeyRef(composed, k)));
+        var where = escapedKeys.Count == 1
+            ? $"WHERE {whereKeyList} IN (SELECT \"{escapedKeys[0]}\" FROM \"_batch\")"
+            : $"WHERE ({whereKeyList}) IN (SELECT {keyColumnList} FROM \"_batch\")";
+        AppendOwnerRefresh(sb, sidecar, source, keyColumns, columnSuffix, composed, where);
         sb.AppendLine();
-        var whereKey = composed.HasJoins ? OwnerQualify(escapedKeys[0]) : $"\"{escapedKeys[0]}\"";
-        var whereKeyList = composed.HasJoins
-            ? string.Join(", ", escapedKeys.Select(OwnerQualify))
-            : keyColumnList;
-        if (escapedKeys.Count == 1)
-        {
-            sb.Append("WHERE ").Append(whereKey).Append(" IN (SELECT \"").Append(escapedKeys[0]).AppendLine("\" FROM \"_batch\")");
-        }
-        else
-        {
-            sb.Append("WHERE (").Append(whereKeyList).Append(") IN (SELECT ").Append(keyColumnList).AppendLine(" FROM \"_batch\")");
-        }
-        AppendGroupBy(sb, composed, keyColumns);
-        sb.Append("ON CONFLICT (").Append(keyColumnList).AppendLine(") DO UPDATE SET");
-        foreach (var col in columns)
-        {
-            sb.Append("    \"").Append(Escape(col)).Append("\" = EXCLUDED.\"").Append(Escape(col)).AppendLine("\",");
-        }
-        sb.AppendLine("    \"updated_at\" = now()");
         sb.Append("RETURNING ").Append(keyColumnList).AppendLine();
         sb.AppendLine(")");
         if (escapedKeys.Count == 1)
@@ -302,6 +336,40 @@ public static class FullTextDdlBuilder
         }
         return sb.ToString();
     }
+
+    // The per-owner refresh: recompute every composed group for the owners matched by
+    // whereClause and upsert their sidecar rows. The reindex job (BackfillBatch), the owner sync
+    // trigger and inline joined-table triggers all emit this one statement, so the tsvector
+    // expression cannot drift between them. Ends without a terminator.
+    private static void AppendOwnerRefresh(
+        StringBuilder sb, string sidecar, string source,
+        IReadOnlyList<string> keyColumns, string columnSuffix,
+        ComposedGroups composed, string whereClause)
+    {
+        var escapedKeys = keyColumns.Select(Escape).ToList();
+        var keyColumnList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
+        var columns = composed.Sources.Select(g => g.Group.Name + columnSuffix).ToList();
+
+        sb.Append("INSERT INTO ").Append(sidecar).Append(" (").Append(keyColumnList).Append(", ");
+        sb.Append(string.Join(", ", columns.Select(c => $"\"{Escape(c)}\""))).AppendLine(", \"updated_at\")");
+        sb.Append("SELECT ").Append(SelectKeyColumns(composed, keyColumns, escapedKeys)).Append(", ");
+        sb.Append(string.Join(", ", composed.Sources.Select(g => BuildGroupSelectExpression(g, composed.HasJoins))));
+        sb.AppendLine(", now()");
+        sb.Append("FROM ").Append(source);
+        AppendJoins(sb, composed);
+        sb.AppendLine();
+        sb.AppendLine(whereClause);
+        AppendGroupBy(sb, composed, keyColumns);
+        sb.Append("ON CONFLICT (").Append(keyColumnList).AppendLine(") DO UPDATE SET");
+        foreach (var col in columns)
+        {
+            sb.Append("    \"").Append(Escape(col)).Append("\" = EXCLUDED.\"").Append(Escape(col)).AppendLine("\",");
+        }
+        sb.Append("    \"updated_at\" = now()");
+    }
+
+    private static string OwnerKeyRef(ComposedGroups composed, string escapedColumn) =>
+        composed.HasJoins ? OwnerQualify(escapedColumn) : $"\"{escapedColumn}\"";
 
     private sealed record ComposedGroup(FullTextGroup Group, ComposedTextSource Source);
 
@@ -493,6 +561,133 @@ public static class FullTextDdlBuilder
 
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Inline sync for a one-hop <c>[SearchJoin(Sync = JoinSyncMode.Inline)]</c>: one function and
+    /// three statement-level triggers (INSERT, UPDATE, DELETE; Postgres allows transition tables on
+    /// single-event triggers only) on the joined table. Each statement refreshes the distinct owners
+    /// named by its old and new rows with the same per-owner SQL the reindex job runs, in the
+    /// writing transaction. An UPDATE refreshes both the old and the new owner, so moving a child
+    /// between parents refreshes both. <paramref name="groups"/> is every full-text group of the
+    /// owner, as the reindex job recomputes.
+    /// </summary>
+    internal static string CreateInlineJoinSyncFunctionAndTriggers(
+        string joinedTable,
+        string? joinedSchema,
+        string sidecarTable,
+        string? sidecarSchema,
+        string ownerTable,
+        string? ownerSchema,
+        IReadOnlyList<string> ownerKeyColumns,
+        Ferret.Abstractions.Search.JoinPath joinPath,
+        string columnSuffix,
+        IReadOnlyList<FullTextGroup> groups,
+        string functionName,
+        string triggerName,
+        string? functionSchema)
+    {
+        if (joinPath.Hops.Count != 1)
+            throw new ArgumentException(
+                $"Inline join sync supports a join path of exactly one hop; got {joinPath.Hops.Count}.", nameof(joinPath));
+
+        var triggers = InlineTriggerNames(triggerName);
+        foreach (var (name, _) in triggers)
+        {
+            if (Encoding.UTF8.GetByteCount(name) > 63)
+                throw new ArgumentException(
+                    $"Inline sync trigger name '{name}' exceeds the Postgres 63-byte identifier limit; " +
+                    "shorten the owner or joined table name.", nameof(triggerName));
+        }
+
+        var composed = ComposeGroups(groups, ownerTable, ownerSchema, ownerKeyColumns);
+        if (!composed.HasJoins)
+            throw new ArgumentException("Groups must include the joined properties the trigger refreshes.", nameof(groups));
+
+        var hop = joinPath.Hops[0];
+        var sidecar = Qualify(sidecarSchema, sidecarTable);
+        var owner = Qualify(ownerSchema, ownerTable);
+        var joined = Qualify(joinedSchema, joinedTable);
+        var function = Qualify(functionSchema, functionName);
+
+        // N:1: owners whose FK points at a changed row. 1:N: the changed row's FK names its owner.
+        var (ownerColumn, rowColumn) = hop.ForeignKeyOwningSide
+            ? (hop.ForeignKeyColumn, hop.ReferencedKeyColumn)
+            : (ownerKeyColumns[0], hop.ForeignKeyColumn);
+        string Where(params string[] transitionTables) =>
+            $"WHERE {OwnerQualify(Escape(ownerColumn))} IN (" +
+            string.Join(" UNION ", transitionTables.Select(t => $"SELECT \"{Escape(rowColumn)}\" FROM \"{t}\"")) + ")";
+
+        var ownerOrder = string.Join(", ", ownerKeyColumns.Select(k => OwnerQualify(Escape(k))));
+        var sb = new StringBuilder();
+
+        // Lock the owners first (in key order, so one statement's locks are taken in a stable
+        // order; transactions that write several owners' children in different orders can still
+        // deadlock, 40P01, and callers retry), then
+        // refresh in a separate statement: under READ COMMITTED it takes a fresh snapshot, so a
+        // concurrent writer's committed children are included instead of being overwritten.
+        // NO KEY UPDATE does not block the KEY SHARE locks child-row FK checks take.
+        void Branch(string where)
+        {
+            sb.AppendLine($"PERFORM 1 FROM {owner} \"{ComposedTextSource.OwnerAlias}\" {where} ORDER BY {ownerOrder} FOR NO KEY UPDATE;");
+            AppendOwnerRefresh(sb, sidecar, owner, ownerKeyColumns, columnSuffix, composed, where);
+            sb.AppendLine(";");
+        }
+
+        sb.AppendLine($"CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$");
+        sb.AppendLine("BEGIN");
+        sb.AppendLine("    IF (TG_OP = 'INSERT') THEN");
+        Branch(Where(NewRows));
+        sb.AppendLine("    ELSIF (TG_OP = 'UPDATE') THEN");
+        Branch(Where(NewRows, OldRows));
+        sb.AppendLine("    ELSE");
+        Branch(Where(OldRows));
+        sb.AppendLine("    END IF;");
+        sb.AppendLine("    RETURN NULL;");
+        sb.AppendLine("END;");
+        sb.AppendLine("$$;");
+
+        foreach (var (name, evt) in triggers)
+        {
+            var referencing = evt switch
+            {
+                "INSERT" => $"NEW TABLE AS \"{NewRows}\"",
+                "UPDATE" => $"OLD TABLE AS \"{OldRows}\" NEW TABLE AS \"{NewRows}\"",
+                _ => $"OLD TABLE AS \"{OldRows}\"",
+            };
+            sb.AppendLine($"CREATE OR REPLACE TRIGGER \"{Escape(name)}\"");
+            sb.AppendLine($"AFTER {evt} ON {joined}");
+            sb.AppendLine($"REFERENCING {referencing}");
+            sb.AppendLine("FOR EACH STATEMENT EXECUTE FUNCTION");
+            sb.AppendLine($"{function}();");
+        }
+
+        return sb.ToString();
+    }
+
+    internal static string DropInlineJoinSyncFunctionAndTriggers(
+        string joinedTable,
+        string? joinedSchema,
+        string? functionSchema,
+        string functionName,
+        string triggerName)
+    {
+        var joined = Qualify(joinedSchema, joinedTable);
+        var sb = new StringBuilder();
+        foreach (var (name, _) in InlineTriggerNames(triggerName))
+            sb.Append($"DROP TRIGGER IF EXISTS \"{Escape(name)}\" ON {joined};\n");
+        sb.Append($"DROP FUNCTION IF EXISTS {Qualify(functionSchema, functionName)}();\n");
+        return sb.ToString();
+    }
+
+    private const string NewRows = "_ferret_new";
+    private const string OldRows = "_ferret_old";
+
+    private static (string Name, string Event)[] InlineTriggerNames(string triggerName) =>
+    [
+        (triggerName + "_ins", "INSERT"),
+        (triggerName + "_upd", "UPDATE"),
+        (triggerName + "_del", "DELETE"),
+    ];
 
     public static string DropChangeTrackingFunctionAndTrigger(
         string joinedTable,
