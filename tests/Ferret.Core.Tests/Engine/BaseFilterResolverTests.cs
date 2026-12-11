@@ -44,6 +44,13 @@ public class BaseFilterResolverTests
     }
 
     [Fact]
+    public void Attribute_provider_caches_per_type()
+    {
+        var p = new AttributeBaseFilterProvider();
+        ((object)p.GetBaseFilters(typeof(Attributed))).Should().BeSameAs(p.GetBaseFilters(typeof(Attributed)));
+    }
+
+    [Fact]
     public void Nothing_declared_resolves_nothing() =>
         Resolver(new BaseFilterOptions()).Resolve(typeof(Plain)).Should().BeEmpty();
 

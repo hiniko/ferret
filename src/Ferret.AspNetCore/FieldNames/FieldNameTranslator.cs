@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Ferret.Abstractions.Models;
 
 namespace Ferret.AspNetCore.FieldNames;
@@ -10,17 +11,20 @@ internal sealed class FerretWireFieldException(string field, string reason) : Fe
 
 internal static class FieldNameTranslator
 {
-    // ponytail: the property map is rebuilt per call; cache it per (T, resolver) if a profile shows it.
+    // ponytail: keyed by resolver instance; resolvers are singletons. A per-request resolver would grow this map.
+    private static readonly ConcurrentDictionary<(Type Type, IFerretFieldNameResolver Names), IReadOnlyDictionary<string, string>> Maps = new();
+
     public static string ToProperty<T>(IFerretFieldNameResolver names, string wire, string parameter)
         => TryMap<T>(names, wire) ?? throw new FerretWireFieldException(wire, $"unknown {parameter} field");
 
     public static string? TryMap<T>(IFerretFieldNameResolver names, string wire)
-    {
-        foreach (var p in typeof(T).GetProperties())
-            if (p.GetIndexParameters().Length == 0 && string.Equals(names.ToWire(p.Name), wire, StringComparison.Ordinal))
-                return p.Name;
-        return null;
-    }
+        => Maps.GetOrAdd((typeof(T), names), static k =>
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var p in k.Type.GetProperties())
+                if (p.GetIndexParameters().Length == 0) map.TryAdd(k.Names.ToWire(p.Name), p.Name); // first wins
+            return map;
+        }).GetValueOrDefault(wire);
 
     public static IReadOnlyList<FilterClause> Filters<T>(IFerretFieldNameResolver names, IReadOnlyList<FilterClause> clauses)
         => clauses.Select(c => c with { Field = ToProperty<T>(names, c.Field, "filter") }).ToArray();

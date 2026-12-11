@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using Ferret.Abstractions.Attributes;
 using Ferret.Abstractions.Models;
@@ -26,20 +27,27 @@ public sealed class BaseFilterResolver(IEnumerable<IFerretBaseFilterProvider> pr
 
 internal sealed class AttributeBaseFilterProvider : IFerretBaseFilterProvider
 {
+    private static readonly ConcurrentDictionary<Type, BaseFilter[]> Cache = new();
+
     public IEnumerable<BaseFilter> GetBaseFilters(Type entityType) =>
-        entityType.GetCustomAttributes<BaseFilterAttribute>(inherit: false)
-            .GroupBy(a => a.Name, StringComparer.Ordinal)
-            .Select(g => new BaseFilter(g.Key,
-                [.. g.Select(a => new FilterClause { Field = a.Property, Operator = a.Operator, Value = a.Value })]));
+        Cache.GetOrAdd(entityType, static t =>
+            [.. t.GetCustomAttributes<BaseFilterAttribute>(inherit: false)
+                .GroupBy(a => a.Name, StringComparer.Ordinal)
+                .Select(g => new BaseFilter(g.Key,
+                    [.. g.Select(a => new FilterClause { Field = a.Property, Operator = a.Operator, Value = a.Value })]))]);
 }
 
 internal sealed class SoftDeleteConventionProvider(BaseFilterOptions options) : IFerretBaseFilterProvider
 {
-    public IEnumerable<BaseFilter> GetBaseFilters(Type entityType)
-    {
-        if (options.SoftDeleteConvention is not var (property, kind, name)) yield break;
-        if (entityType.GetProperty(property, BindingFlags.Public | BindingFlags.Instance) is null) yield break;
-        yield return new BaseFilter(name,
-            [kind == SoftDeleteKind.NullTimestamp ? Filters.IsNull(property) : Filters.Eq(property, false)]);
-    }
+    // Instance cache: options are per container.
+    private readonly ConcurrentDictionary<Type, BaseFilter[]> _cache = new();
+
+    public IEnumerable<BaseFilter> GetBaseFilters(Type entityType) =>
+        _cache.GetOrAdd(entityType, t =>
+        {
+            if (options.SoftDeleteConvention is not var (property, kind, name)) return [];
+            if (t.GetProperty(property, BindingFlags.Public | BindingFlags.Instance) is null) return [];
+            return [new BaseFilter(name,
+                [kind == SoftDeleteKind.NullTimestamp ? Filters.IsNull(property) : Filters.Eq(property, false)])];
+        });
 }

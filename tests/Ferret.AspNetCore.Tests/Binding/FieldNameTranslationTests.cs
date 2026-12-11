@@ -30,6 +30,20 @@ public class FieldNameTranslationTests
     }
 
     [Fact]
+    public void Translator_cache_is_per_resolver()
+    {
+        foreach (var (first, second, wire1, wire2) in new[]
+        {
+            (FerretFieldNames.Identity, FerretFieldNames.SnakeCase, "CampaignType", "campaign_type"),
+            (FerretFieldNames.SnakeCase, FerretFieldNames.Identity, "campaign_type", "CampaignType"),
+        })
+        {
+            FieldNameTranslator.TryMap<Campaign>(first, wire1).Should().Be("CampaignType");
+            FieldNameTranslator.TryMap<Campaign>(second, wire2).Should().Be("CampaignType");
+        }
+    }
+
+    [Fact]
     public void Identity_keeps_clr_names()
         => Bind("filter=CampaignType:eq:x", FerretFieldNames.Identity).Filter[0].Field.Should().Be("CampaignType");
 
