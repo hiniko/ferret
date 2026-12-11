@@ -69,6 +69,27 @@ public sealed class IjDbContext<TProduct>(DbContextOptions options) : DbContext(
     }
 }
 
+// The queued product as a snapshot written before the owner sync trigger revision existed.
+public sealed class IjLegacyQueuedContext(DbContextOptions options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder mb)
+    {
+        mb.Entity<IjQueuedProduct>(e =>
+        {
+            e.ToTable("ij_products");
+            e.HasKey(p => p.Id);
+            e.Property(p => p.Id).HasColumnName("id");
+            e.Property(p => p.Name).HasColumnName("name");
+            e.Ignore(p => p.Versions);
+        });
+        mb.UseFerretSearchableAnnotations(typeof(IjQueuedProduct).Assembly);
+        var entity = mb.Model.FindEntityType(typeof(IjQueuedProduct))!;
+        var json = System.Text.Json.Nodes.JsonNode.Parse((string)entity[Ferret.Migrations.Annotations.SearchableAnnotationKeys.FullTextGroupsV1]!)!;
+        json.AsObject().Remove("SyncRevision");
+        entity.SetAnnotation(Ferret.Migrations.Annotations.SearchableAnnotationKeys.FullTextGroupsV1, json.ToJsonString());
+    }
+}
+
 // N:1 inline: many products reference one category row.
 [SearchableEntity(Table = "ij_categories")]
 public sealed class IjCategory
@@ -263,6 +284,81 @@ public class InlineSearchJoinEndToEndTests(PostgresFixture fx)
         await ApplyAsync(inlineCtx, inline, null);
         (await conn.QuerySingleAsync<int>("SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ij\\_%'")).Should().Be(0);
         (await conn.QuerySingleAsync<int>("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ij\\_%'")).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Queued_join_text_survives_an_owner_edit_without_a_worker()
+    {
+        await using var conn = await ResetAsync();
+        await using var ctx = Context<IjQueuedProduct>();
+
+        // The migration's inline backfill indexes the existing child: the state a drained queue leaves.
+        var a = Guid.NewGuid();
+        await conn.ExecuteAsync("INSERT INTO ij_products (id, name) VALUES (@a, 'alpha')", new { a });
+        await conn.ExecuteAsync(
+            "INSERT INTO ij_versions (id, product_id, description) VALUES (@id, @a, 'turbocharger')", new { id = Guid.NewGuid(), a });
+        await ApplyAsync(ctx, null, Model(ctx));
+        (await Matches(conn, a, "turbocharger")).Should().BeTrue();
+
+        // Owner-local edit recomputes the joined text instead of wiping it.
+        await conn.ExecuteAsync("UPDATE ij_products SET name = 'gamma' WHERE id = @a", new { a });
+        (await Matches(conn, a, "gamma")).Should().BeTrue();
+        (await Matches(conn, a, "turbocharger")).Should().BeTrue();
+        (await PendingJobs(conn)).Should().Be(0);
+
+        // Child writes still go through the queue.
+        await conn.ExecuteAsync(
+            "INSERT INTO ij_versions (id, product_id, description) VALUES (@id, @a, 'supercharger')", new { id = Guid.NewGuid(), a });
+        (await PendingJobs(conn)).Should().BeGreaterThan(0);
+        (await Matches(conn, a, "supercharger")).Should().BeFalse();
+
+        // An owner INSERT is composed from its children too (none yet) and stays searchable by name.
+        var b = Guid.NewGuid();
+        await conn.ExecuteAsync("INSERT INTO ij_products (id, name) VALUES (@b, 'beta')", new { b });
+        (await Matches(conn, b, "beta")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Upgrading_a_queued_entity_recreates_the_owner_trigger_that_wiped_joined_text()
+    {
+        await using var conn = await ResetAsync();
+        await using var legacyCtx = new IjLegacyQueuedContext(
+            new DbContextOptionsBuilder<IjLegacyQueuedContext>().UseNpgsql(fx.ConnectionString).EnableServiceProviderCaching(false).Options);
+        await using var ctx = Context<IjQueuedProduct>();
+        var legacy = Model(legacyCtx);
+        var current = Model(ctx);
+
+        var a = Guid.NewGuid();
+        await conn.ExecuteAsync("INSERT INTO ij_products (id, name) VALUES (@a, 'alpha')", new { a });
+        await conn.ExecuteAsync(
+            "INSERT INTO ij_versions (id, product_id, description) VALUES (@id, @a, 'turbocharger')", new { id = Guid.NewGuid(), a });
+        await ApplyAsync(legacyCtx, null, legacy);
+        // The owner sync function an older Ferret generated: owner columns only.
+        await conn.ExecuteAsync("""
+            CREATE OR REPLACE FUNCTION "ij_products_search_sync"() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                INSERT INTO "ij_products_search" ("id", "content_tsv", "updated_at")
+                VALUES (NEW."id", setweight(to_tsvector('simple', coalesce(NEW."name", '')), 'A'), now())
+                ON CONFLICT ("id") DO UPDATE SET "content_tsv" = EXCLUDED."content_tsv", "updated_at" = now();
+                RETURN NEW;
+            END;
+            $$;
+            """);
+        await conn.ExecuteAsync("UPDATE ij_products SET name = 'gamma' WHERE id = @a", new { a });
+        (await Matches(conn, a, "turbocharger")).Should().BeFalse();
+
+        // The upgrade migration: one statement, the owner trigger re-created; no backfill.
+        var up = MigrationApply.Differ(ctx).GetDifferences(legacy, current).OfType<SqlOperation>().ToList();
+        up.Should().ContainSingle().Which.Sql.Should().StartWith("CREATE OR REPLACE FUNCTION \"ij_products_search_sync\"()");
+        await MigrationApply.ApplyAsync(ctx, up, current.Model);
+        (await Matches(conn, a, "turbocharger")).Should().BeFalse();
+
+        await conn.ExecuteAsync("UPDATE ij_products SET name = 'delta' WHERE id = @a", new { a });
+        (await Matches(conn, a, "delta")).Should().BeTrue();
+        (await Matches(conn, a, "turbocharger")).Should().BeTrue();
+
+        // Once the snapshot carries the revision, the next migration is empty again.
+        MigrationApply.Differ(ctx).GetDifferences(current, current).OfType<SqlOperation>().Should().BeEmpty();
     }
 
     [Fact]

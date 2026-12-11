@@ -143,6 +143,7 @@ public static class FerretMigrationsModelBuilderExtensions
                 IdColumn = idColumn,
                 IdColumnType = idColumnType,
                 ColumnSuffix = fullTextOptions.ColumnSuffix,
+                SyncRevision = FullTextEntityGroupsDto.CurrentSyncRevision,
                 KeyParts = keyParts,
                 Groups = model.FullTextGroups.Select(g =>
                 {

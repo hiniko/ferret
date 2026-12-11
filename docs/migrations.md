@@ -132,8 +132,8 @@ had an explicit design-time services class, swap the call; otherwise nothing els
 ```
 
 Existing migrations are unaffected. Confirm your snapshot carries over cleanly: run
-`dotnet ef migrations add FerretUpgradeCheck`, check its `Up`/`Down` are empty, then
-`dotnet ef migrations remove`.
+`dotnet ef migrations add FerretUpgradeCheck`, check its `Up`/`Down` are empty apart from
+[owner sync trigger re-creates](#owner-sync-trigger-revisions), then `dotnet ef migrations remove`.
 
 Databases migrated by 0.1.x have joined-table trigger functions that enqueue the entity type
 name into `ferret_reindex_jobs.entity`; 0.2.0 enqueues the source table name (see the 0.2.0
@@ -152,6 +152,21 @@ logged as errors. Delete them (then rerun `dotnet ferret reindex` for any group 
 ```sql
 DELETE FROM ferret_reindex_jobs j WHERE NOT EXISTS (SELECT 1 FROM information_schema.tables t WHERE t.table_name = j.entity);
 ```
+
+### Owner sync trigger revisions
+
+Ferret records a revision of the generated owner sync trigger in the model snapshot. When a
+release changes that trigger, your next `dotnet ef migrations add` re-creates it
+(`CREATE OR REPLACE FUNCTION <table>_search_sync()` and its trigger, no backfill) for each entity
+whose trigger changed. Nothing else is needed; a migration you add only for this has just those
+statements.
+
+- **Revision 1:** an owner edit no longer wipes `[SearchJoin]` text in `Queued` mode. Older owner
+  triggers rebuilt the sidecar row from owner columns only, so joined text stayed missing until a
+  child row changed. Snapshots from before this revision re-create the owner trigger of every
+  entity with a `[SearchJoin]` group. Text an owner edit already wiped stays missing until that
+  owner is reindexed: run `dotnet ferret reindex` for those groups
+  ([below](#reindex-worker)).
 
 ## Reindex modes
 

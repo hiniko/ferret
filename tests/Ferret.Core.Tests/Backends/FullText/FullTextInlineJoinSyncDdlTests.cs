@@ -192,29 +192,28 @@ public class FullTextInlineJoinSyncDdlTests
     }
 
     [Fact]
-    public void Owner_sync_trigger_keeps_local_values_path_for_queued_groups()
+    public void Owner_sync_trigger_recomputes_queued_joined_groups_with_the_reindex_sql()
     {
+        // A queued join is only refreshed by a reindex job, and an owner write enqueues none, so
+        // a local-only upsert would drop the joined text until some child row changed.
         var queued = Group(LinesHop(JoinSyncMode.Queued));
         var local = new FullTextGroup
         {
             Name = "meta", FullTextConfig = "simple", Reindex = ReindexMode.Inline,
             Properties = [new() { PropertyName = "Ref", ColumnName = "ref", Weight = FullTextWeightBucket.A }],
         };
-        var inline = Group(LinesHop()) with { Name = "lines" };
 
         var mixed = FullTextDdlBuilder.CreateSyncFunctionAndTrigger(
             "orders_search", null, "orders", null, ["id"],
-            "orders_search_sync", "orders_search_sync_t", "_tsv", [queued, local, inline]);
+            "orders_search_sync", "orders_search_sync_t", "_tsv", [queued, local]);
 
-        // queued + local groups: unchanged VALUES upsert; inline group: per-owner refresh.
-        mixed.Should().Contain("INSERT INTO \"orders_search\" (\"id\", \"content_tsv\", \"meta_tsv\", \"updated_at\")");
+        // local group: VALUES upsert; queued joined group: the per-owner reindex SQL.
+        mixed.Should().Contain("INSERT INTO \"orders_search\" (\"id\", \"meta_tsv\", \"updated_at\")");
         mixed.Should().Contain("VALUES (NEW.\"id\"");
-        mixed.Should().Contain("INSERT INTO \"orders_search\" (\"id\", \"lines_tsv\", \"updated_at\")");
+        mixed.Should().Contain(ReindexSelectLine([queued]));
         mixed.Should().Contain("WHERE \"e\".\"id\" = NEW.\"id\"");
-
-        var queuedOnly = FullTextDdlBuilder.CreateSyncFunctionAndTrigger(
-            "orders_search", null, "orders", null, ["id"],
-            "orders_search_sync", "orders_search_sync_t", "_tsv", [queued]);
-        queuedOnly.Should().NotContain("WHERE \"e\"");
+        mixed.Should().Contain("AFTER INSERT OR UPDATE OF \"ref\", \"title\"\n");
+        // No row lock: a racing child write enqueues a job whose later recompute heals the row.
+        mixed.Should().NotContain("FOR SHARE");
     }
 }

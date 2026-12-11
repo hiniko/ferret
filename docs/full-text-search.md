@@ -72,9 +72,10 @@ public sealed class Product : ISearchableEntity<Guid>
 }
 ```
 
-The owner's own columns are kept fresh by a row trigger on the owner table. Joined columns are
-not: how a write to the joined table reaches the sidecar is chosen per join with
-`[SearchJoin(Sync = ...)]`.
+The owner's own columns are kept fresh by a row trigger on the owner table. An owner `INSERT` or
+`UPDATE` of a searchable column (or of the foreign key of an N:1 join) recomputes each of the
+owner's groups with a join in full, joined text included, in either sync mode. How a write to
+the joined table reaches the sidecar is chosen per join with `[SearchJoin(Sync = ...)]`.
 
 - **`JoinSyncMode.Queued`** (default) — a trigger on the joined table enqueues the owner into
   `ferret_reindex_jobs`. **The sidecar is only refreshed when the reindex worker drains the
@@ -85,8 +86,7 @@ not: how a write to the joined table reaches the sidecar is chosen per join with
   owners' sidecar rows in the writing transaction, with the same per-owner SQL the reindex job
   runs. No worker is needed; search sees the change as soon as the write commits (and inside
   the writing transaction before that). INSERT, UPDATE and DELETE are covered; moving a child to
-  another parent refreshes both parents. An owner-local edit, or a change of the owner's own
-  foreign key for an inline N:1 join, recomputes the group in full, so the joined text is kept.
+  another parent refreshes both parents.
 
 ```csharp
 [SearchJoin(ForeignKey = "product_id", Sync = JoinSyncMode.Inline)]

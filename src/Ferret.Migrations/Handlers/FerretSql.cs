@@ -28,6 +28,8 @@ internal static class FerretSql
         EnsureReindexJobsTableOperation => [Sql(FullTextDdlBuilder.EnsureReindexJobsTable(ferretSchema))],
         CreateFullTextGroupOperation c => CreateGroup(c, ferretSchema),
         AlterFullTextGroupOperation a => AlterGroup(a, ferretSchema),
+        RecreateSyncTriggerOperation r => [Sql(SyncTrigger(r.SidecarTable, r.SidecarSchema, r.SourceTable, r.SourceSchema,
+            r.KeyColumns, r.ColumnSuffix, r.AllGroups))],
         DropFullTextGroupOperation d => DropGroup(d),
         CreateJoinedTableTriggerOperation cj => CreateJoined(cj, ferretSchema),
         DropJoinedTableTriggerOperation dj => [Sql(DropJoined(dj))],
