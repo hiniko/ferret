@@ -52,7 +52,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Fixed
 
-- Authoritative filters may target any mapped property (#35). Like base filters, they are trusted: no `[Filterable]` check and no per-property operator restriction; `[Filterable]` governs only caller filters. They apply on every path (offset and cursor browse, counts, cursor fingerprints, trigram, full-text, vector and hybrid search) and count as filtered under `SourceScoping.WhenFiltered`. An authoritative clause naming an unmapped property still throws `InvalidOperationException`.
+- Authoritative filters may target any mapped property (#35). Like base filters, they are trusted: no `[Filterable]` check and no per-property operator restriction; `[Filterable]` governs only caller filters. They apply on every path (offset and cursor browse, counts, cursor fingerprints, trigram, full-text, vector and hybrid search) and count as filtered under `SourceScoping.WhenFiltered`. An authoritative clause naming an unmapped property still throws `InvalidOperationException`. Per-entity multi-search filters (static and `FerretMultiSearch` per-request) are server-only and trusted the same way.
 - Keyset cursors on descending or mixed-direction sorts used to re-serve earlier pages instead of advancing; they now advance.
 - A `DateTime` filter value ending in `Z` now parses as UTC (`RoundtripKind`) instead of being converted to local time.
 - Keyset cursors whose sort already contains a key column paired anchor values with the wrong columns; they now align with the effective ORDER BY.

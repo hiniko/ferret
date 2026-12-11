@@ -207,6 +207,51 @@ public class BaseFilterEndToEndTests
     }
 
     [Fact]
+    public async Task MultiSearch_entity_filter_on_non_filterable_field_applies()
+    {
+        // Per-entity multi-search filters are server-only (set in code), so trusted like base
+        // filters. With the base filter off, only the entity filter can hide the deleted rows.
+        await SeedAsync();
+        var (engine, session) = Engine();
+
+        var built = new MultiSearchQueryBuilder()
+            .Search("alpha")
+            .PerEntityLimit(10)
+            .Entity<BfTrigramDoc>(d => new BfTrigramDoc { Id = d.Id, DeletedAt = d.DeletedAt },
+                o => o.Filter(Filters.IsNull(nameof(BfTrigramDoc.DeletedAt))))
+            .Entity<BfFtDoc>(d => new BfFtDoc { Id = d.Id, DeletedAt = d.DeletedAt },
+                o => o.Filter(Filters.IsNull(nameof(BfFtDoc.DeletedAt))))
+            .Build();
+
+        var r = await engine.MultiSearchAsync(session, new MultiSearchQuery
+        {
+            Search = built.Search,
+            PerEntityLimit = built.PerEntityLimit,
+            Entities = built.Entities,
+            DisabledBaseFilters = ["SoftDelete"],
+        });
+
+        r.HitsOf<BfTrigramDoc>().Should().HaveCount(4).And.OnlyContain(d => d.DeletedAt == null);
+        r.HitsOf<BfFtDoc>().Should().HaveCount(4).And.OnlyContain(d => d.DeletedAt == null);
+    }
+
+    [Fact]
+    public async Task MultiSearch_entity_filter_on_unmapped_property_is_a_server_fault()
+    {
+        await SeedAsync();
+        var (engine, session) = Engine();
+
+        var act = () => engine.MultiSearchAsync(session, new MultiSearchQueryBuilder()
+            .Search("alpha")
+            .Entity<BfTrigramDoc>(d => new BfTrigramDoc { Id = d.Id }, o => o.Filter(Filters.IsNull("Nope")))
+            .Build());
+
+        var ex = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
+        ex.Should().NotBeAssignableTo<ArgumentException>();
+        ex.Message.Should().Contain("Nope");
+    }
+
+    [Fact]
     public async Task Base_filter_counts_as_filtered_under_WhenFiltered()
     {
         await SeedAsync();

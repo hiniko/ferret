@@ -38,9 +38,11 @@ var users = result.HitsOf<User>();            // typed access, best-match first
 - `PerEntityLimit` caps each group independently (default 5). There is no overall
   ranking across types: groups are independent, so entities with different backends
   can share one call.
-- Per-entity `Filter` clauses use the same `[Filterable]` fields and operators as
-  single-entity queries. Filters apply after the per-arm top-k ranking, so a
-  heavily filtered entity can return fewer than `PerEntityLimit` hits.
+- Per-entity `Filter` clauses (and `FerretMultiSearch` per-request filters) are
+  server-only: set in code, never bound from the query string. Like base filters
+  they are trusted, so they may target any mapped property with any operator;
+  `[Filterable]` does not apply. A clause naming an unmapped property throws
+  `InvalidOperationException`. Filters restrict each arm before its top-k ranking.
 - The `Types` subset (builder `.Types("users")` or query property) narrows which
   registered entities run; an unknown name throws `ArgumentException` listing the
   valid set.
