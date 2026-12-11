@@ -87,6 +87,19 @@ public class MapFerretMultiSearchTests : IClassFixture<MapFerretMultiSearchTests
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    [Theory]
+    [InlineData("/api/search?q=", "q")]
+    [InlineData("/api/search?q=x&limit=0", "limit")]
+    public async Task Request_faults_return_the_standard_400_shape(string url, string field)
+    {
+        var response = await _factory.CreateClient().GetAsync(url);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        problem.GetProperty("title").GetString().Should().Be("Invalid query");
+        problem.GetProperty("field").GetString().Should().Be(field);
+    }
+
     [Fact]
     public async Task Limit_over_max_returns_400_with_max_in_detail()
     {

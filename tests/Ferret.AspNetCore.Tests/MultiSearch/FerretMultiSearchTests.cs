@@ -62,6 +62,13 @@ public class FerretMultiSearchTests
     }
 
     [Fact]
+    public void For_rejects_null_clauses()
+    {
+        FluentActions.Invoking(() => new MultiSearchRequestFilters().For<Author>(Filters.Eq("Name", "x"), null!))
+            .Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
     public async Task Missing_q_throws_FerretQueryException()
     {
         var act = () => Create(new FakeMultiSearchService()).SearchAsync(new MultiSearchApiQuery(), Options());
