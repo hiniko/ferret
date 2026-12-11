@@ -237,7 +237,7 @@ public class AmbientTransactionTests
         (await ctx.Database.SqlQueryRaw<string>(EfSearchSql).SingleAsync()).Should().Be("17");
 
         v.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
-        h.TotalCount.Should().Be(3);
+        h.TotalCount.Should().BeNull("hybrid never counts");
         h.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
         await tx.CommitAsync();
     }

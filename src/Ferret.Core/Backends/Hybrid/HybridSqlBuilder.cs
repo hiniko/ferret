@@ -40,8 +40,7 @@ internal sealed class HybridSqlBuilder
 
         sb.Append("fused AS (\n");
         sb.Append("  SELECT ").Append(keyCols).Append(",\n");
-        sb.Append("         SUM(r.w * 1.0 / (").Append(ctx.RrfK).Append(" + r.rnk)) AS rrf,\n");
-        sb.Append("         COUNT(*) OVER() AS total_count\n");
+        sb.Append("         SUM(r.w * 1.0 / (").Append(ctx.RrfK).Append(" + r.rnk)) AS rrf\n");
         sb.Append("  FROM (\n");
         for (var i = 0; i < ctx.Backends.Count; i++)
         {
@@ -55,7 +54,7 @@ internal sealed class HybridSqlBuilder
         sb.Append("  ) r\n");
         sb.Append("  GROUP BY ").Append(keyCols).Append('\n');
         sb.Append(")\n");
-        sb.Append("SELECT ").Append(keyCols).Append(", total_count\n");
+        sb.Append("SELECT ").Append(keyCols).Append('\n');
         sb.Append("FROM fused\n");
         sb.Append("ORDER BY rrf DESC, ").Append(keyCols).Append('\n');
         sb.Append("LIMIT ").Append(ctx.Limit).Append(" OFFSET ").Append(ctx.Offset);

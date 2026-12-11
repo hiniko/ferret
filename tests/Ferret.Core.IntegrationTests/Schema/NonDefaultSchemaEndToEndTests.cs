@@ -141,7 +141,7 @@ public class NonDefaultSchemaEndToEndTests
         var r = await engine.SearchOffsetAsync<NsHybrid, Guid>(session, Query<NsHybrid>("alpha"));
 
         r.Items.Select(i => i.Id).Should().Equal(A);
-        r.TotalCount.Should().Be(1);
+        r.TotalCount.Should().BeNull("hybrid never counts");
     }
 
     [SkippableFact]

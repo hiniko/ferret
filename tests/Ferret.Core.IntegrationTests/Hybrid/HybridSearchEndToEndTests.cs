@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Globalization;
 using Dapper;
 using Ferret.Abstractions;
+using Ferret.Abstractions.Embeddings;
 using Ferret.Core.Backends.Hybrid;
 using Ferret.Core.Backends.Vector;
 using Ferret.Core.Embeddings;
@@ -121,7 +122,7 @@ public class HybridSearchEndToEndTests
         var result = await SearchAsync<HDocFiltered>(sp, term, limit: 2,
             [new FilterClause { Field = "Category", Operator = FilterOperator.Equals, Value = "keep" }]);
 
-        result.TotalCount.Should().Be(2);
+        result.TotalCount.Should().BeNull("hybrid never counts");
         result.Items.Select(d => d.Id).Should().BeEquivalentTo([keep1.Id, keep2.Id]);
     }
 
@@ -152,11 +153,13 @@ public class HybridSearchEndToEndTests
     [SkippableFact]
     public async Task Ef_search_caps_vector_arm_in_the_fused_query()
     {
-        // GATE 2 (non-negotiable): proves the vector CTE inside the FUSED query still uses the
-        // HNSW index + SET LOCAL hnsw.ef_search. pgvector's HNSW scan returns at most ef_search
-        // candidates, so with ef_search=1 the vector arm contributes ~1 row and the fused union
-        // shrinks below LIMIT; with ef_search=1000 it returns the full page. If SET LOCAL never
-        // reached the fused SELECT both runs would return the full LIMIT — the gap is the proof.
+        // GATE 2 (non-negotiable): proves the vector CTE inside the FUSED query still runs under
+        // SET LOCAL hnsw.ef_search. Paging now floors ef_search at the window the page reads
+        // (offset + limit + 1), so a tiny configured ef_search can no longer shrink the fused union
+        // below the page; the old row-count gap (ef=1 short, ef=1000 full) is gone by design. The
+        // proof moves to the statements themselves: the value that reaches the fused SELECT is the
+        // floored one (21, not the configured 1), and a configured value above pgvector's cap is
+        // clamped to 1000 on the unscoped arm too (raw, it would make SET LOCAL fail).
         var provider = new FakeEmbeddingProvider(8);
 
         const int n = 1000;
@@ -171,22 +174,112 @@ public class HybridSearchEndToEndTests
         await SeedAsync(conn, provider, rows);
 
         const int limit = 20;
-        // Search term has NO full-text match (FT arm empty) so the fused union is driven purely by
-        // the vector arm — isolating the ef_search row-count signal.
+        // Search term has NO full-text match (FT arm empty): the fused union is the vector arm alone.
         var term = rows[500].Body;
 
         // WhenFiltered: under Always, Auto routing sends this 1000-row table to the exact scan,
         // which ef_search does not bound; the gate needs the unscoped HNSW path.
         await using var spLow  = BuildServices<HDoc>(provider, efSearch: 1, SourceScoping.WhenFiltered);
-        await using var spHigh = BuildServices<HDoc>(provider, efSearch: 1000, SourceScoping.WhenFiltered);
+        await using var spHigh = BuildServices<HDoc>(provider, efSearch: 5000, SourceScoping.WhenFiltered);
 
-        var low  = await SearchAsync<HDoc>(spLow,  term, limit);
+        using var captureLow = new NpgsqlCommandCapture();
+        var low = await SearchAsync<HDoc>(spLow, term, limit);
+        using var captureHigh = new NpgsqlCommandCapture();
         var high = await SearchAsync<HDoc>(spHigh, term, limit);
 
-        high.Items.Should().HaveCount(limit,
-            "ef_search=1000 >= LIMIT so the HNSW scan yields the full page through the fused query");
-        low.Items.Count.Should().BeLessThan(high.Items.Count,
-            "ef_search=1 caps the vector CTE's candidate list below LIMIT={0}, shrinking the fused union — proving SET LOCAL hnsw.ef_search reached the fused SELECT and the vector CTE uses HNSW", limit);
+        low.Items.Should().HaveCount(limit);
+        high.Items.Should().HaveCount(limit);
+        captureLow.Texts.Should().Contain(t => t.Contains("SET LOCAL hnsw.ef_search = 21;"),
+            "the configured ef_search=1 is floored at offset + limit + 1 and reaches the fused SELECT");
+        captureHigh.Texts.Should().Contain(t => t.Contains("SET LOCAL hnsw.ef_search = 1000;"),
+            "an over-cap ef_search is clamped to pgvector's maximum on the unscoped arm");
+    }
+
+    [SkippableFact]
+    public async Task Hybrid_ignores_RequestTotalCount()
+    {
+        var provider = new FakeEmbeddingProvider(8);
+        await SeedMatchingAsync(provider, 4);
+        await using var sp = BuildServices<HDoc>(provider, efSearch: 40);
+
+        var result = await SearchAsync<HDoc>(sp, "reindexing", limit: 2, requestTotalCount: true);
+
+        result.TotalCount.Should().BeNull();
+        result.Items.Should().HaveCount(2);
+        result.HasMore.Should().BeTrue();
+    }
+
+    [SkippableFact]
+    public async Task Hybrid_exact_last_page_has_no_more()
+    {
+        var provider = new FakeEmbeddingProvider(8);
+        await SeedMatchingAsync(provider, 4);
+        await using var sp = BuildServices<HDoc>(provider, efSearch: 40);
+
+        var result = await SearchAsync<HDoc>(sp, "reindexing", limit: 2, page: 2);
+
+        result.Items.Should().HaveCount(2);
+        result.HasMore.Should().BeFalse();
+    }
+
+    [SkippableFact]
+    public async Task Hybrid_past_end_embeds_once()
+    {
+        var counting = new CountingEmbeddingProvider(new FakeEmbeddingProvider(8));
+        await SeedMatchingAsync(new FakeEmbeddingProvider(8), 4);
+        await using var sp = BuildServices<HDoc>(counting, efSearch: 40);
+
+        var result = await SearchAsync<HDoc>(sp, "reindexing", limit: 2, page: 9);
+
+        result.Items.Should().BeEmpty();
+        result.HasMore.Should().BeFalse();
+        result.TotalCount.Should().BeNull();
+        counting.Calls.Should().Be(1);
+    }
+
+    [SkippableTheory]
+    [InlineData(SourceScoping.WhenFiltered)]
+    [InlineData(SourceScoping.Always)]
+    public async Task Fused_pages_walk_every_row_once_and_has_more_ends_on_the_last_page(SourceScoping scoping)
+    {
+        var provider = new FakeEmbeddingProvider(8);
+        const int rows = 12, limit = 5;
+        await SeedMatchingAsync(provider, rows);
+        await using var sp = BuildServices<HDoc>(provider, efSearch: 40, scoping);
+
+        var seen = new List<Guid>();
+        for (var page = 1; page <= 3; page++)
+        {
+            var result = await SearchAsync<HDoc>(sp, "reindexing", limit, page: page);
+            seen.AddRange(result.Items.Select(d => d.Id));
+            result.HasMore.Should().Be(page < 3, "only the last page within the candidate depth ends HasMore");
+        }
+
+        seen.Should().HaveCount(rows);
+        seen.Should().OnlyHaveUniqueItems("a page boundary never drops or repeats a row");
+    }
+
+    private async Task SeedMatchingAsync(FakeEmbeddingProvider provider, int count)
+    {
+        // Every row matches the full-text arm and has its own embedding, so both arms rank them all.
+        var rows = Enumerable.Range(0, count)
+            .Select(i => (Id: Guid.NewGuid(), Title: $"reindexing patterns {i}", Body: $"distinct body number {i}"))
+            .ToList();
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await SeedAsync(conn, provider, rows);
+    }
+
+    private sealed class CountingEmbeddingProvider(IEmbeddingProvider inner) : IEmbeddingProvider
+    {
+        public int Calls;
+        public int Dimensions => inner.Dimensions;
+        public string ModelId => inner.ModelId;
+        public Task<float[]> EmbedAsync(string text, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            return inner.EmbedAsync(text, ct);
+        }
     }
 
     [SkippableFact]
@@ -242,7 +335,7 @@ public class HybridSearchEndToEndTests
     }
 
     private static ServiceProvider BuildServices<T>(
-        FakeEmbeddingProvider provider, int efSearch, SourceScoping scoping = SourceScoping.Always)
+        IEmbeddingProvider provider, int efSearch, SourceScoping scoping = SourceScoping.Always)
         where T : class
     {
         var sc = new ServiceCollection();
@@ -256,7 +349,8 @@ public class HybridSearchEndToEndTests
     }
 
     private async Task<OffsetResult<T>> SearchAsync<T>(
-        ServiceProvider sp, string term, int limit, IReadOnlyList<FilterClause>? filter = null)
+        ServiceProvider sp, string term, int limit, IReadOnlyList<FilterClause>? filter = null,
+        int page = 1, bool requestTotalCount = false)
         where T : class
     {
         var engine = sp.GetRequiredService<IFerretEngine>();
@@ -266,7 +360,11 @@ public class HybridSearchEndToEndTests
             ct => Task.FromResult<DbConnection>(new NpgsqlConnection(csb.ConnectionString)),
             dialect);
         return await engine.SearchOffsetAsync<T, Guid>(session,
-            new PagedQuery<T, Guid> { Mode = PaginationMode.Offset, Search = term, Limit = limit, Filter = filter ?? [] });
+            new PagedQuery<T, Guid>
+            {
+                Mode = PaginationMode.Offset, Search = term, Limit = limit, Page = page,
+                RequestTotalCount = requestTotalCount, Filter = filter ?? [],
+            });
     }
 
     private static Task SeedAsync(

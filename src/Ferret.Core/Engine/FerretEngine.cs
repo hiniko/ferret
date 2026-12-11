@@ -710,17 +710,20 @@ internal sealed partial class FerretEngine : IFerretEngine
         return column;
     }
 
+    /// <summary>Per-arm candidate depth for a hybrid page: <c>(offset + fetch) * candidateDepth</c>, clamped so a huge offset cannot overflow.</summary>
+    internal static int HybridDepth(int offset, int fetch, int candidateDepth) =>
+        (int)Math.Min(((long)offset + fetch) * candidateDepth, int.MaxValue);
+
     private (SearchSqlFragment Fragment, bool VectorParticipates) BuildHybridFragment(
         EntityModel model, HybridConfig config, HybridOptions opts, ISqlDialect dialect,
-        string term, int limit, int offset, EntityMetadata meta, string? resolvedVectorColumn,
+        string term, int fetch, int offset, EntityMetadata meta, string? resolvedVectorColumn,
         SqlFragment? predicate, SqlFragment? scope)
     {
         var keyColumns = meta.IsComposite
             ? meta.Key.Select(k => k.ColumnName).ToList()
             : new List<string> { model.KeyColumnName };
 
-        var depth = (limit + offset) * opts.CandidateDepth;
-        if (depth <= 0) depth = opts.CandidateDepth;
+        var depth = HybridDepth(offset, fetch, opts.CandidateDepth);
 
         var vectorParticipates = false;
         var fragments = new List<HybridBackendFragment>(config.Backends.Count);
@@ -771,7 +774,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                         IdColumn = model.KeyColumnName,
                         SearchTerm = term,
                         Groups = model.FullTextGroups,
-                        Limit = limit,
+                        Limit = fetch,
                         Offset = offset,
                         SidecarSchema = ftSchema,
                         KeyColumns = meta.IsComposite ? keyColumns : null,
@@ -827,7 +830,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var hybridCtx = new HybridSqlContext
         {
             KeyColumns = keyColumns,
-            Limit = limit,
+            Limit = fetch,
             Offset = offset,
             RrfK = opts.RrfK,
             Backends = fragments,
@@ -992,14 +995,14 @@ internal sealed partial class FerretEngine : IFerretEngine
         // SourceScoping.Always), decide whether to run the ranking query as an exact scan
         // (index disabled) or through the index with iterative_scan.
         List<TKey> rankedIds;
-        int? totalCount;
+        int? totalCount = null; // vector never counts
         if (vectorBackend is not null && candidatePredicate is { } predicateForRouting)
         {
             // The exact scan gets the distance-then-key window (ties page deterministically); the
             // index path keeps the distance-only window HNSW can serve.
-            (rankedIds, totalCount) = await ExecuteVectorFilteredRankingAsync<TKey>(
+            rankedIds = await ExecuteVectorFilteredRankingAsync<TKey>(
                 connection, session.CurrentTransaction, vectorBackend, model, session.Dialect, predicateForRouting,
-                fragment.Sql, Build(vectorKeyTiebreak: true).Sql, executionParams, meta, offset, limit + 1, readCount: false, ct);
+                fragment.Sql, Build(vectorKeyTiebreak: true).Sql, executionParams, meta, offset, limit + 1, ct);
         }
         else
         {
@@ -1040,10 +1043,10 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// disabled, correct by construction) or the HNSW index path (with iterative_scan, when
     /// configured) per <see cref="VectorFilterStrategy"/>. See docs/vector-filtering.md.
     /// </summary>
-    private async Task<(List<TKey> Ids, int? TotalCount)> ExecuteVectorFilteredRankingAsync<TKey>(
+    private async Task<List<TKey>> ExecuteVectorFilteredRankingAsync<TKey>(
         DbConnection connection, DbTransaction? transaction, VectorSearchBackend vectorBackend, EntityModel model, ISqlDialect dialect,
         SqlFragment candidatePredicate, string indexSql, string exactSql, List<KeyValuePair<string, object?>> executionParams,
-        EntityMetadata meta, int offset, int fetch, bool readCount, CancellationToken ct)
+        EntityMetadata meta, int offset, int fetch, CancellationToken ct)
         where TKey : notnull
     {
         var opts = vectorBackend.Options;
@@ -1059,11 +1062,11 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         if (useExactScan)
         {
-            var (ids, total, timedOut) = await ExecuteExactScanAsync<TKey>(
-                connection, transaction, "ferret.db.query.search", exactSql, executionParams, meta.Key.Count, readCount, ct,
+            var (ids, _, timedOut) = await ExecuteExactScanAsync<TKey>(
+                connection, transaction, "ferret.db.query.search", exactSql, executionParams, meta.Key.Count, readCount: false, ct,
                 ExactScanStatementTimeoutMs);
             if (!timedOut)
-                return (ids, total);
+                return ids;
 
             // MaxExactScanRows safety valve fired: the estimate said "small enough" but the
             // real filtered set is pathologically large (measured up to 144x under-estimate
@@ -1073,10 +1076,11 @@ internal sealed partial class FerretEngine : IFerretEngine
                 "falling back to the HNSW index path.", model.TableName, opts.MaxExactScanRows);
         }
 
-        return await ExecuteIdsAndCountNamedAsync<TKey>(
-            connection, transaction, "ferret.db.query.search", indexSql, executionParams, meta.Key.Count, readCount, ct,
+        var (indexIds, _) = await ExecuteIdsAndCountNamedAsync<TKey>(
+            connection, transaction, "ferret.db.query.search", indexSql, executionParams, meta.Key.Count, readCount: false, ct,
             efSearch: EfSearchFor(opts.EfSearch, offset, fetch),
             vectorSettings: new VectorSessionSettings(DisableIndexScan: false, opts.IterativeScan, opts.MaxScanTuples));
+        return indexIds;
     }
 
     /// <summary>pgvector's upper bound for <c>hnsw.ef_search</c>.</summary>
@@ -1121,6 +1125,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         where T : class where TKey : notnull
     {
         var page = limit > 0 ? offset / limit : 0;
+        var fetch = limit + 1; // one extra row tells HasMore; hybrid never counts
 
         var opts = _hybridOptions
             ?? throw new InvalidOperationException(
@@ -1148,7 +1153,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
 
         var (fragment, vectorParticipates) = BuildHybridFragment(
-            model, config, opts, session.Dialect, term, limit, offset, meta, resolvedVectorColumn, predicate, scope);
+            model, config, opts, session.Dialect, term, fetch, offset, meta, resolvedVectorColumn, predicate, scope);
 
         var executionParams = fragment.Parameters.ToList();
         if (scope is { } sc)
@@ -1165,15 +1170,22 @@ internal sealed partial class FerretEngine : IFerretEngine
                 executionParams.Add(new KeyValuePair<string, object?>("qvec", FormatVector(searchVector)));
         }
 
-        // A scoped vector arm routes like single-backend vector search (exact scan vs HNSW).
-        var (rankedIds, totalCount) = vectorParticipates && scope is { } routingScope
-            ? await ExecuteVectorFilteredRankingAsync<TKey>(
+        // A scoped vector arm routes like single-backend vector search (exact scan vs HNSW);
+        // both routes size ef_search with EfSearchFor, so one rule covers scoped and unscoped.
+        List<TKey> fetchedIds;
+        if (vectorParticipates && scope is { } routingScope)
+        {
+            fetchedIds = await ExecuteVectorFilteredRankingAsync<TKey>(
                 connection, session.CurrentTransaction, vectorBackend!, model, session.Dialect, routingScope,
-                // offset/fetch 0: hybrid keeps its configured ef_search (Task 6 owns hybrid paging).
-                fragment.Sql, fragment.Sql, executionParams, meta, offset: 0, fetch: 0, readCount: true, ct)
-            : await ExecuteIdsAndCountNamedAsync<TKey>(
-                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, readCount: true, ct,
-                efSearch: vectorParticipates ? vectorBackend!.Options.EfSearch : null);
+                fragment.Sql, fragment.Sql, executionParams, meta, offset, fetch, ct);
+        }
+        else
+        {
+            (fetchedIds, _) = await ExecuteIdsAndCountNamedAsync<TKey>(
+                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, readCount: false, ct,
+                efSearch: vectorParticipates ? EfSearchFor(vectorBackend!.Options.EfSearch, offset, fetch) : null);
+        }
+        var (rankedIds, hasMore) = SplitExtraRow(fetchedIds, limit);
         backendActivity?.SetTag(Tags.RowCount, rankedIds.Count);
 
         if (rankedIds.Count == 0)
@@ -1183,7 +1195,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 Items = [],
                 Limit = limit,
                 Page = page,
-                TotalCount = totalCount,
+                TotalCount = null,
                 HasMore = false,
                 HasPrev = page > 0,
             };
@@ -1195,8 +1207,8 @@ internal sealed partial class FerretEngine : IFerretEngine
             Items = ordered,
             Limit = limit,
             Page = page,
-            TotalCount = totalCount,
-            HasMore = totalCount > (page + 1) * limit,
+            TotalCount = null,
+            HasMore = hasMore,
             HasPrev = page > 0,
         };
     }

@@ -25,9 +25,26 @@ public class HybridSqlBuilderTests
         frag.Sql.Should().Contain("vec AS");
         frag.Sql.Should().Contain("UNION ALL");
         frag.Sql.Should().Contain("(60 + r.rnk)");
-        frag.Sql.Should().Contain("COUNT(*) OVER() AS total_count");
         frag.Sql.Should().Contain("ORDER BY rrf DESC");
         frag.Sql.Should().Contain("LIMIT 20 OFFSET 0");
+    }
+
+    [Fact]
+    public void Fused_query_has_no_count_and_uses_ctx_limit()
+    {
+        var b = new HybridSqlBuilder(new PostgresDialect());
+        var frag = b.Build(new HybridSqlContext
+        {
+            KeyColumns = new[] { "id" },
+            Limit = 11, Offset = 20, RrfK = 60,
+            Backends = new[]
+            {
+                new HybridBackendFragment { CteName = "ft", Body = new SearchSqlFragment("SELECT id, row_number() OVER (ORDER BY rank DESC) AS rnk FROM ftcore", System.Array.Empty<System.Collections.Generic.KeyValuePair<string, object?>>()), Weight = 1.0 },
+            },
+        });
+
+        frag.Sql.Should().NotContain("total_count");
+        frag.Sql.Should().EndWith("LIMIT 11 OFFSET 20");
     }
 
     [Fact]
