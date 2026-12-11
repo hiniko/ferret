@@ -232,9 +232,50 @@ public class FullTextOperationHandlerTests
         var queued = System.Text.Json.JsonSerializer.Serialize(Joined(JoinSyncMode.Queued));
         var inline = System.Text.Json.JsonSerializer.Serialize(Joined(JoinSyncMode.Inline));
 
-        queued.Should().NotContain("Sync");
+        queued.Should().NotContain("\"Sync\"");
         inline.Should().Contain("\"Sync\":1");
         System.Text.Json.JsonSerializer.Deserialize<FullTextEntityGroupsDto>(inline)!
             .Groups[0].Properties[1].Join!.Hops[0].ToDomain().Sync.Should().Be(JoinSyncMode.Inline);
+    }
+
+    [Theory]
+    [InlineData(JoinSyncMode.Queued)]
+    [InlineData(JoinSyncMode.Inline)]
+    public void Older_sync_revision_recreates_the_owner_trigger_of_a_joined_entity_only(JoinSyncMode sync)
+    {
+        var current = Joined(sync) with { SyncRevision = FullTextEntityGroupsDto.CurrentSyncRevision };
+
+        var ops = Handler().GetOperations(
+            ModelFixtures.ModelWithGroups(Joined(sync)),
+            ModelFixtures.ModelWithGroups(current),
+            Array.Empty<MigrationOperation>());
+
+        // No backfill, no reindex, no joined-trigger rebuild: the owner trigger only.
+        var recreate = ops.Should().ContainSingle().Which.Should().BeOfType<RecreateSyncTriggerOperation>().Subject;
+        recreate.SourceTable.Should().Be("articles");
+        recreate.AllGroups.Single().Name.Should().Be("default");
+    }
+
+    [Fact]
+    public void Older_sync_revision_emits_nothing_for_an_entity_without_joins()
+    {
+        var ops = Handler().GetOperations(
+            ModelFixtures.ModelWithGroups(ModelFixtures.OneGroup()),
+            ModelFixtures.ModelWithGroups(ModelFixtures.OneGroup() with { SyncRevision = FullTextEntityGroupsDto.CurrentSyncRevision }),
+            Array.Empty<MigrationOperation>());
+
+        ops.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Older_sync_revision_with_a_group_change_relies_on_the_group_op()
+    {
+        var ops = Handler().GetOperations(
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Queued, "english")),
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Queued, "simple") with { SyncRevision = FullTextEntityGroupsDto.CurrentSyncRevision }),
+            Array.Empty<MigrationOperation>());
+
+        ops.OfType<AlterFullTextGroupOperation>().Should().ContainSingle();
+        ops.OfType<RecreateSyncTriggerOperation>().Should().BeEmpty();
     }
 }

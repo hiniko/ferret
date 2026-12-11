@@ -6,6 +6,18 @@ namespace Ferret.Migrations.Annotations;
 /// </summary>
 internal sealed record FullTextEntityGroupsDto
 {
+    /// <summary>
+    /// Revision of the generated owner sync trigger body. Bump it whenever
+    /// <c>FullTextDdlBuilder.CreateSyncFunctionAndTrigger</c> emits a different body for the same
+    /// model: a migration from an older revision re-creates the owner trigger of every entity
+    /// with a <c>[SearchJoin]</c> group, so existing databases pick up the new body.
+    /// 1: queued joined groups are recomputed on an owner write instead of losing their joined text.
+    /// </summary>
+    public const int CurrentSyncRevision = 1;
+
+    // Absent from snapshots written before revision 1, which reads back as 0.
+    public int SyncRevision { get; init; }
+
     public required string SidecarTable { get; init; }
     public string? SidecarSchema { get; init; }
     public required string SourceTable { get; init; }

@@ -96,15 +96,13 @@ public static class FullTextDdlBuilder
         var escapedKeys = keyColumns.Select(Escape).ToList();
         var keyList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
 
-        // The owner sync trigger can only reference NEW.* owner columns, so it
-        // composes owner-local properties only. Joined properties are maintained
-        // by the reindex backfill (enqueued via change-tracking triggers). A group
-        // with no owner-local properties is left untouched by this trigger.
-        // A group with an inline-synced join is the exception: it is recomputed
-        // in full with the per-owner refresh, so an owner edit keeps its joined
-        // text and an owner-side FK change picks up the newly referenced row.
+        // A group of owner-local properties only is upserted from NEW.* values. A group
+        // with a [SearchJoin] is recomputed in full with the per-owner refresh, so an owner
+        // edit keeps its joined text and an owner-side FK change picks up the newly
+        // referenced row. Queued joins need no row lock here: a child write racing this
+        // owner write enqueues a reindex job, and the worker's later recompute heals the row.
         var groupColumns = groups
-            .Where(g => !HasInlineJoin(g))
+            .Where(g => !HasJoin(g))
             .Select(g => (
                 Group: g,
                 Column: Escape(g.Name + columnSuffix),
@@ -112,13 +110,13 @@ public static class FullTextDdlBuilder
             .Where(g => g.LocalProps.Count > 0)
             .ToList();
 
-        var inlineGroups = groups
-            .Where(HasInlineJoin)
+        var joinedGroups = groups
+            .Where(HasJoin)
             .Select(g => (Group: g, OwnerColumns: OwnerColumnsRead(g)))
             .Where(g => g.OwnerColumns.Count > 0)
             .ToList();
 
-        if (groupColumns.Count == 0 && inlineGroups.Count == 0)
+        if (groupColumns.Count == 0 && joinedGroups.Count == 0)
         {
             return DropSyncFunctionAndTrigger(sourceTable, sourceSchema, sidecarSchema, functionName, triggerName);
         }
@@ -126,7 +124,7 @@ public static class FullTextDdlBuilder
         // Collect all distinct owner source columns the trigger depends on, sorted deterministically
         var allColumns = groupColumns
             .SelectMany(g => g.LocalProps.Select(p => p.ColumnName))
-            .Concat(inlineGroups.SelectMany(g => g.OwnerColumns))
+            .Concat(joinedGroups.SelectMany(g => g.OwnerColumns))
             .Distinct(StringComparer.Ordinal)
             .OrderBy(s => s, StringComparer.Ordinal)
             .ToList();
@@ -140,13 +138,13 @@ public static class FullTextDdlBuilder
         if (groupColumns.Count > 0)
             AppendLocalUpsert(sb, sidecar, keyList, escapedKeys, groupColumns);
 
-        if (inlineGroups.Count > 0)
+        if (joinedGroups.Count > 0)
         {
             // The FK check only takes KEY SHARE on an inline N:1 row, which does not wait for a
             // concurrent UPDATE of it; that UPDATE's own trigger cannot see this uncommitted
             // owner. FOR SHARE waits for it, and the refresh (a later statement, so a fresh
             // snapshot under READ COMMITTED) then reads its committed text.
-            foreach (var hop in inlineGroups
+            foreach (var hop in joinedGroups
                          .SelectMany(g => g.Group.Properties)
                          .Select(p => p.Join?.Hops[0])
                          .OfType<Ferret.Abstractions.Search.JoinHop>()
@@ -158,7 +156,7 @@ public static class FullTextDdlBuilder
                 sb.AppendLine($"    PERFORM 1 FROM {hop.Table} WHERE \"{hop.Ref}\" = NEW.\"{hop.Fk}\" FOR SHARE;");
             }
 
-            var composed = ComposeGroups(inlineGroups.Select(g => g.Group).ToList(), sourceTable, sourceSchema, keyColumns);
+            var composed = ComposeGroups(joinedGroups.Select(g => g.Group).ToList(), sourceTable, sourceSchema, keyColumns);
             var where = "WHERE " + string.Join(" AND ", escapedKeys.Select(k => $"{OwnerKeyRef(composed, k)} = NEW.\"{k}\""));
             AppendOwnerRefresh(sb, sidecar, source, keyColumns, columnSuffix, composed, where);
             sb.AppendLine(";");
@@ -179,8 +177,8 @@ public static class FullTextDdlBuilder
         return sb.ToString();
     }
 
-    private static bool HasInlineJoin(FullTextGroup group) =>
-        group.Properties.Any(p => p.Join?.Hops.Any(h => h.Sync == JoinSyncMode.Inline) == true);
+    private static bool HasJoin(FullTextGroup group) =>
+        group.Properties.Any(p => p.Join is not null);
 
     // Owner columns the composed per-owner SQL reads: owner-local properties and the FK
     // columns of N:1 first hops.

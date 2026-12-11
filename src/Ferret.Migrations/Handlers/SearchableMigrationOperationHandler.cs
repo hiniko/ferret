@@ -139,6 +139,7 @@ internal sealed class SearchableMigrationOperationHandler
             else
             {
                 // Both have it — diff by group name
+                var groupOpsBefore = ftOps.Count;
                 var sourceByName = sourceDto.Groups.ToDictionary(g => g.Name, StringComparer.Ordinal);
                 var targetByName = targetDto.Groups.ToDictionary(g => g.Name, StringComparer.Ordinal);
 
@@ -200,6 +201,25 @@ internal sealed class SearchableMigrationOperationHandler
                         });
                     }
                 }
+
+                // A database migrated by an older Ferret holds an older owner trigger body. Only
+                // entities with a [SearchJoin] group have a body that changed; a group op above
+                // already re-emits the trigger.
+                if (sourceDto.SyncRevision < targetDto.SyncRevision
+                    && targetDto.Groups.Any(g => g.Properties.Any(p => p.Join is not null))
+                    && ftOps.Count == groupOpsBefore)
+                {
+                    ftOps.Add(new RecreateSyncTriggerOperation
+                    {
+                        SidecarTable = targetDto.SidecarTable,
+                        SidecarSchema = targetDto.SidecarSchema,
+                        SourceTable = targetDto.SourceTable,
+                        SourceSchema = targetDto.SourceSchema,
+                        KeyColumns = KeyColumnsOf(targetDto),
+                        ColumnSuffix = targetDto.ColumnSuffix,
+                        AllGroups = allGroupsAfter,
+                    });
+                }
             }
         }
 
@@ -216,8 +236,10 @@ internal sealed class SearchableMigrationOperationHandler
             var targetTables = JoinedTables(targetDto);
             var owner = targetDto ?? sourceDto;
             if (owner is null) continue;
+            // SyncRevision versions the owner trigger only; it does not rebuild joined triggers.
             var entityChanged = sourceDto is null || targetDto is null ||
-                !string.Equals(JsonSerializer.Serialize(sourceDto), JsonSerializer.Serialize(targetDto), StringComparison.Ordinal);
+                !string.Equals(JsonSerializer.Serialize(sourceDto with { SyncRevision = 0 }),
+                    JsonSerializer.Serialize(targetDto with { SyncRevision = 0 }), StringComparison.Ordinal);
 
             bool Rebuild(JoinedTable before, JoinedTable after) =>
                 before.Sync != after.Sync || (after.Sync == JoinSyncMode.Inline && entityChanged);
