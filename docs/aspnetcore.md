@@ -57,9 +57,18 @@ public Task<CursorResult<Product>> Stream(
 }
 ```
 
+With `q`, results are in rank order unless `sort` is given: an explicit `sort` wins. Trigram and
+full-text sort every match; vector and hybrid sort a fixed window of the most relevant rows
+(`WithSortedSearchCandidateLimit`, default 1000), see
+[vector-search.md](vector-search.md#sorting-results).
+
 Field names in `filter` / `sort` are CLR property names (PascalCase). Filter operators: `eq`,
 `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in` (comma-separated list, e.g.
 `filter=Category:in:tools,garden`), `isnull`, `notnull` (no value, e.g. `filter=DeletedAt:isnull`).
+
+Timestamp values (`DateTime`, `DateTimeOffset`) are ISO 8601. A value without an offset
+(`2026-03-01T12:00:00`) is read as UTC; a value with an offset is converted to UTC. This holds for
+`timestamptz` and `timestamp` columns alike.
 
 ### Pagination defaults
 
@@ -106,7 +115,7 @@ would add an `IFerretQueryService` that builds a `DapperSession` per call, mirro
 | `q`          | both       | Full-text / trigram search term |
 | `fields`     | both       | Property names to search: comma-separated and/or repeated (`fields=Name,Sku`) |
 | `filter`     | both       | `Field:op:value`, repeatable. Ops: `eq`, `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in`, `isnull`, `notnull` (`isnull`/`notnull` take no value: `field:isnull`) |
-| `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable |
+| `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable. Wins over rank when `q` is set |
 | `limit`      | both       | Page size; `400` if above the configured max |
 | `page`       | offset     | 1-based page number |
 | `count`      | offset     | `true` to compute `totalCount` (off by default; vector and hybrid never count); anything other than `true`/`false` is `400` |
@@ -124,6 +133,18 @@ Cursor → `CursorResult<T>` (`items`, `limit`, `nextCursor`, `prevCursor`, `has
 `hasPrev`). Feed `nextCursor` back as `after`, `prevCursor` as `before`. An invalid or tampered
 token returns `400 Problem`.
 
+### Error handling
+
+A request fault (bad operator, unsortable field, unparseable value, ...) throws
+`FerretQueryException`. `MapFerret` and `AddFerretMvcBinding` (via `FerretProblemDetailsFilter`)
+turn it into a `400` ProblemDetails whose `field` extension is the wire name.
+
+An app that catches the exception itself sees the same spelling: `Field` is the name the caller
+sent (`display_title` under snake_case), and `PropertyName` is the CLR property
+(`DisplayTitle`), or `null` when the fault is not about an entity property. Parameter faults
+(`q`, `sort`, `limit`, ...) keep the parameter name in `Field`. Only queries built by
+`ToPagedQuery` carry the mapping; a `PagedQuery` you build yourself reports property names.
+
 ### Sibling routes & OpenAPI
 
 Pick the mode per route with the `configure` overload:
@@ -137,6 +158,17 @@ app.MapFerret<Product, Guid>("/api/products/stream",
 With `AddOpenApi()` registered, `MapFerret` documents every parameter for the chosen mode and
 the `200`/`400` responses. Customize via the `configure` callback (`o.Name`, `o.Tag`,
 `o.Summary`).
+
+### OpenAPI for MVC controllers
+
+`AddFerretMvcBinding()` also registers `FerretMvcOpenApiOperationTransformer` for every
+OpenAPI document (`Microsoft.AspNetCore.OpenApi`; inert without `AddOpenApi()`). An action taking
+`OffsetApiQuery`, `CursorApiQuery` or `MultiSearchApiQuery` gets the same query parameters and
+descriptions as `MapFerret`, with filter/sort field lists in the app's wire names. The entity
+type comes from the action's response type, so declare it:
+`ActionResult<OffsetResult<Product>>`, or `[ProducesResponseType<OffsetResult<Product>>(200)]`
+on an `IActionResult` action. Without one, the parameters are still documented but the
+field lists are omitted. The response schema itself comes from that declaration.
 
 ## Mapping into an existing response DTO
 

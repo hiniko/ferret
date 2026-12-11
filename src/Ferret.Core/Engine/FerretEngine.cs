@@ -56,6 +56,29 @@ internal sealed partial class FerretEngine : IFerretEngine
         where T : class
         where TKey : notnull
     {
+        try
+        {
+            return await SearchOffsetCoreAsync(session, query, ct);
+        }
+        catch (FerretQueryException ex) when (query.WireFieldName is not null)
+        {
+            throw WithWireField(ex, query.WireFieldName);
+        }
+    }
+
+    // Every field fault below names the property; the caller sent the wire spelling, so report that.
+    private static FerretQueryException WithWireField(FerretQueryException ex, Func<string, string> toWire)
+        => ex.Field is { } property && toWire(property) is var wire && wire != property
+            ? new FerretQueryException(wire, ex.Reason, property, ex)
+            : ex;
+
+    private async Task<OffsetResult<T>> SearchOffsetCoreAsync<T, TKey>(
+        IFerretSession session,
+        PagedQuery<T, TKey> query,
+        CancellationToken ct)
+        where T : class
+        where TKey : notnull
+    {
         if (query.Mode != PaginationMode.Offset)
             throw new InvalidOperationException(
                 $"SearchOffsetAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Offset}.");
@@ -77,6 +100,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (((long)index + 1) * limit >= int.MaxValue)
             throw new FerretQueryException("page", "is too large");
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
+        if (hasSearch && model.SearchableProperties.Count == 0)
+            throw new FerretQueryException("q", "this list does not support search");
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);
@@ -90,7 +115,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var sw = Stopwatch.StartNew();
         try
         {
-            var baseClauses = ResolveBaseClauses(model, query.DisabledBaseFilters);
+            var baseClauses = ResolveServerClauses(model, query);
             var result = hasSearch
                 ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct)
                 : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct);
@@ -124,6 +149,23 @@ internal sealed partial class FerretEngine : IFerretEngine
         where T : class
         where TKey : notnull
     {
+        try
+        {
+            return await SearchCursorCoreAsync(session, query, ct);
+        }
+        catch (FerretQueryException ex) when (query.WireFieldName is not null)
+        {
+            throw WithWireField(ex, query.WireFieldName);
+        }
+    }
+
+    private async Task<CursorResult<T>> SearchCursorCoreAsync<T, TKey>(
+        IFerretSession session,
+        PagedQuery<T, TKey> query,
+        CancellationToken ct)
+        where T : class
+        where TKey : notnull
+    {
         if (query.Mode != PaginationMode.Cursor)
             throw new InvalidOperationException(
                 $"SearchCursorAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Cursor}.");
@@ -136,6 +178,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         query = ApplyAuthoritativeFilters(query);
         var limit = query.Limit;
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
+        if (hasSearch && model.SearchableProperties.Count == 0)
+            throw new FerretQueryException("q", "this list does not support search");
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.cursor", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);
@@ -148,7 +192,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var sw = Stopwatch.StartNew();
         try
         {
-            var baseClauses = ResolveBaseClauses(model, query.DisabledBaseFilters);
+            var baseClauses = ResolveServerClauses(model, query);
             var result = hasSearch
                 ? await ExecuteSearchCursorAsync<T, TKey>(session, model, meta, query, baseClauses, limit, activity, ct)
                 : await ExecuteCursorAsync<T, TKey>(session, model, meta, query, baseClauses, limit, activity, ct);
@@ -241,9 +285,19 @@ internal sealed partial class FerretEngine : IFerretEngine
             BatchSize     = batchSize,
             BatchDelay    = batchDelay,
             StartAfterId  = options.StartAfterId,
+            JobGroup      = group,
         };
 
         var connection = (NpgsqlConnection)await session.OpenConnectionAsync(ct);
+
+        // Migrations create ferret_reindex_jobs only for non-Inline groups and queued joins.
+        // Without it a batch cannot re-enqueue owners another transaction holds, so it waits.
+        await using (var jobsTable = connection.CreateCommand())
+        {
+            jobsTable.CommandText = "SELECT to_regclass(@jobs) IS NOT NULL;";
+            jobsTable.Parameters.AddWithValue("jobs", FullTextDdlBuilder.ReindexJobsTableName(_options.FerretSchema));
+            request = request with { RequeueSkipped = (bool)(await jobsTable.ExecuteScalarAsync(ct))! };
+        }
 
         var processor = new ReindexJobProcessor(_options.FerretSchema);
         await processor.RunRangeAsync(connection, request, onBatchCommitted: null, ct);
@@ -454,8 +508,9 @@ internal sealed partial class FerretEngine : IFerretEngine
         return (next, true);
     }
 
-    internal static string FormatAnchor(object value) => value switch
+    internal static string? FormatAnchor(object? value) => value switch
     {
+        null => null,
         DateTime d => d.ToString("O", CultureInfo.InvariantCulture),
         DateTimeOffset d => d.ToString("O", CultureInfo.InvariantCulture),
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
@@ -472,8 +527,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var sortKeys = new List<string?>(sortFieldProps.Count);
         foreach (var p in sortFieldProps)
         {
-            var v = p.GetValue(row);
-            sortKeys.Add(v is null ? null : FormatAnchor(v));
+            sortKeys.Add(FormatAnchor(p.GetValue(row)));
         }
         var parts = new (object value, Type type)[keyProps.Count];
         for (var i = 0; i < keyProps.Count; i++)
@@ -619,7 +673,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         float[]? searchVector, int limit, int offset, bool hasCandidateIds,
         EntityMetadata meta, IReadOnlyList<string>? candidateKeyParameterNames,
         string? resolvedVectorColumn, IReadOnlyList<string> searchFields,
-        SqlFragment? candidatePredicate, bool includeCount, bool vectorKeyTiebreak = false)
+        SqlFragment? candidatePredicate, bool includeCount, string? sortSql, int sortWindow, bool vectorKeyTiebreak = false)
     {
         var keyColumns = meta.IsComposite ? meta.Key.Select(k => k.ColumnName).ToList() : null;
         var predicateSql = candidatePredicate?.Sql;
@@ -641,6 +695,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 CandidateKeyParameterNames = hasCandidateIds ? candidateKeyParameterNames : null,
                 CandidatePredicateSql = predicateSql,
                 IncludeTotalCount = includeCount,
+                SortSql = sortSql,
             });
         }
 
@@ -660,8 +715,10 @@ internal sealed partial class FerretEngine : IFerretEngine
                 CandidateIdsParameterName = hasCandidateIds ? "@candidate_ids" : null,
                 CandidateKeyParameterNames = hasCandidateIds ? candidateKeyParameterNames : null,
                 CandidatePredicateSql = predicateSql,
-                QuotedBaseTable = predicateSql is not null ? model.QuotedTable(dialect) : null,
+                QuotedBaseTable = predicateSql is not null || sortSql is not null ? model.QuotedTable(dialect) : null,
                 KeyTiebreak = vectorKeyTiebreak,
+                SortSql = sortSql,
+                SortWindow = sortWindow,
             });
         }
 
@@ -681,7 +738,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             CandidatePredicateSql = predicateSql,
             IncludeTotalCount = includeCount,
         };
-        return backend.BuildRankingQuery(ctx);
+        return backend is TrigramSearchBackend tg ? tg.BuildRankingQuery(ctx, sortSql) : backend.BuildRankingQuery(ctx);
     }
 
     private async Task<string> ResolveActiveVectorColumnAsync(
@@ -718,13 +775,17 @@ internal sealed partial class FerretEngine : IFerretEngine
     private (SearchSqlFragment Fragment, bool VectorParticipates) BuildHybridFragment(
         EntityModel model, HybridConfig config, HybridOptions opts, ISqlDialect dialect,
         string term, int fetch, int offset, EntityMetadata meta, string? resolvedVectorColumn,
-        SqlFragment? predicate, SqlFragment? scope)
+        SqlFragment? predicate, SqlFragment? scope, string? sortSql = null, bool emitRank = false)
     {
         var keyColumns = meta.IsComposite
             ? meta.Key.Select(k => k.ColumnName).ToList()
             : new List<string> { model.KeyColumnName };
 
-        var depth = HybridDepth(offset, fetch, opts.CandidateDepth);
+        // A sorted search fuses a fixed window, the same per-arm depth an unsorted first page of
+        // SortedSearchCandidateLimit rows uses, so the window does not move with the page.
+        var depth = sortSql is null
+            ? HybridDepth(offset, fetch, opts.CandidateDepth)
+            : HybridDepth(0, _options.SortedSearchCandidateLimit, opts.CandidateDepth);
 
         var vectorParticipates = false;
         var fragments = new List<HybridBackendFragment>(config.Backends.Count);
@@ -825,6 +886,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 CteName = cteName,
                 Body = body,
                 Weight = weight,
+                CteKeyColumns = bc.Backend == SearchBackend.FullText && !meta.IsComposite ? ["id"] : null,
             });
         }
 
@@ -834,7 +896,11 @@ internal sealed partial class FerretEngine : IFerretEngine
             Limit = fetch,
             Offset = offset,
             RrfK = opts.RrfK,
+            EmitRank = emitRank,
             Backends = fragments,
+            SortSql = sortSql,
+            SortWindow = _options.SortedSearchCandidateLimit,
+            QuotedSourceTable = model.QuotedTable(dialect),
         };
 
         var fragment = new HybridSqlBuilder(dialect).Build(hybridCtx);
@@ -906,9 +972,16 @@ internal sealed partial class FerretEngine : IFerretEngine
     {
         var page = limit > 0 ? offset / limit : 0;
 
+        // An explicit sort wins over rank (issue #31). Compiled before any round trip, through
+        // the same CompileSort as browse ([Sortable] check, wire-name errors), against the source
+        // table aliased "e" that every builder joins for the sort values.
+        var sortSql = query.Sort.Count == 0
+            ? null
+            : string.Join(", ", query.Sort.Select(s => PagedSqlBuilder.CompileSort(s, meta, "e").Sql));
+
         if (ResolveHybrid(model, query.Backend) is { } hybridConfig)
             return await ExecuteOffsetHybridCoreAsync<T, TKey>(
-                session, model, meta, hybridConfig, query, baseClauses, offset, limit, ct);
+                session, model, meta, hybridConfig, query, baseClauses, offset, limit, sortSql, ct);
 
         var backend = query.Backend is { } forced
             ? ResolveBackendByEnum(model, forced)
@@ -965,7 +1038,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             backend, model, session.Dialect, query.Search!.Trim(),
             searchVector, limit + 1, offset, candidateKeys is not null,
             meta, candidateKeyParameterNames, resolvedVectorColumn, query.SearchFields,
-            candidatePredicate, counted, vectorKeyTiebreak);
+            candidatePredicate, counted, sortSql, _options.SortedSearchCandidateLimit, vectorKeyTiebreak);
         var fragment = Build(vectorKeyTiebreak: false);
 
         var executionParams = fragment.Parameters.ToList();
@@ -1122,7 +1195,8 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<OffsetResult<T>> ExecuteOffsetHybridCoreAsync<T, TKey>(
         IFerretSession session, EntityModel model, EntityMetadata meta, HybridConfig config,
-        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int offset, int limit, CancellationToken ct)
+        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int offset, int limit, string? sortSql,
+        CancellationToken ct)
         where T : class where TKey : notnull
     {
         var page = limit > 0 ? offset / limit : 0;
@@ -1154,7 +1228,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count + baseClauses.Count);
 
         var (fragment, vectorParticipates) = BuildHybridFragment(
-            model, config, opts, session.Dialect, term, fetch, offset, meta, resolvedVectorColumn, predicate, scope);
+            model, config, opts, session.Dialect, term, fetch, offset, meta, resolvedVectorColumn, predicate, scope, sortSql);
 
         var executionParams = fragment.Parameters.ToList();
         if (scope is { } sc)
@@ -1219,19 +1293,25 @@ internal sealed partial class FerretEngine : IFerretEngine
         where T : class
         where TKey : notnull
     {
-        // Server-supplied: a bad authoritative clause is misconfiguration (500), not a wire fault.
+        // Server-supplied and trusted like base filters: any mapped property, any operator.
+        // A bad clause is misconfiguration (500), not a wire fault.
         foreach (var clause in query.AuthoritativeFilter)
-            PagedSqlBuilder.CompileFilter(clause, meta, 0, fromWire: false);
+        {
+            if (!meta.ColumnByPropertyName.ContainsKey(clause.Field))
+                throw new InvalidOperationException(
+                    $"Authoritative filter on '{meta.TableName}' names unknown property '{clause.Field}'.");
+            PagedSqlBuilder.CompileFilter(clause, meta, 0, trusted: true);
+        }
     }
 
     /// <summary>
-    /// Folds <see cref="PagedQuery{T,TKey}.AuthoritativeFilter"/> into <c>Filter</c> once, at the
-    /// entry point, so every downstream consumer (SQL builders, cursor fingerprint, diagnostics)
-    /// sees one already-merged list and cannot accidentally honour an un-enforced filter.
+    /// Drops every caller clause on a field the server enforces, once, at the entry point.
     /// Authoritative clauses REPLACE any caller clause on the same field: a caller-supplied
     /// tenant filter must not survive alongside the server's, or it could widen the result set.
+    /// The authoritative clauses themselves stay out of <c>Filter</c>: they travel with the
+    /// base-filter clauses (<see cref="ResolveServerClauses{T,TKey}"/>), compiled trusted.
     /// </summary>
-    private static PagedQuery<T, TKey> ApplyAuthoritativeFilters<T, TKey>(PagedQuery<T, TKey> query)
+    internal static PagedQuery<T, TKey> ApplyAuthoritativeFilters<T, TKey>(PagedQuery<T, TKey> query)
         where T : class
         where TKey : notnull
     {
@@ -1241,13 +1321,19 @@ internal sealed partial class FerretEngine : IFerretEngine
             .Select(f => f.Field)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var merged = query.Filter
-            .Where(f => !enforced.Contains(f.Field))
-            .Concat(query.AuthoritativeFilter)
-            .ToList();
-
-        return query with { Filter = merged, AuthoritativeFilter = [] };
+        return query with { Filter = query.Filter.Where(f => !enforced.Contains(f.Field)).ToList() };
     }
+
+    /// <summary>
+    /// The server's clauses for this query: authoritative filters, then base filters. Every path
+    /// (SQL, counts, source scope, cursor fingerprint) takes them as one trusted list. Keep the
+    /// order: the cursor fingerprint hashes [caller, authoritative, base] as it did before
+    /// authoritative clauses were carried separately, so existing cursors stay valid.
+    /// </summary>
+    private IReadOnlyList<FilterClause> ResolveServerClauses<T, TKey>(EntityModel model, PagedQuery<T, TKey> query)
+        where T : class
+        where TKey : notnull =>
+        [.. query.AuthoritativeFilter, .. ResolveBaseClauses(model, query.DisabledBaseFilters)];
 
     private async Task<List<TKey>> ExecuteIdReaderAsync<TKey>(
         DbConnection connection, DbTransaction? transaction, string activityName, string sql,
@@ -1511,9 +1597,15 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// failure is querying before pg_trgm/vector is installed; the raw Postgres error
     /// doesn't say that. Does not attempt to identify which extension — the same SQL
     /// state covers both, and naming both is cheap and correct either way.
+    /// The SQL state alone is not enough (an operator type mismatch such as
+    /// <c>enum = integer</c> is also 42883), so the message must name a trigram or vector object.
     /// </summary>
-    private static bool IsMissingExtensionError(PostgresException pgEx) =>
-        pgEx.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject;
+    internal static bool IsMissingExtensionError(PostgresException pgEx) =>
+        pgEx.SqlState is PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject
+        && ExtensionMarkers.Any(m => pgEx.MessageText.Contains(m, StringComparison.OrdinalIgnoreCase));
+
+    private static readonly string[] ExtensionMarkers =
+        ["similarity", "trgm", "vector", " % ", "<=>", "<->", "<#>"];
 
     private static InvalidOperationException MissingExtensionException(PostgresException pgEx) =>
         new(

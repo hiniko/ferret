@@ -6,6 +6,7 @@ namespace Ferret.Core.Engine.Cursor;
 public sealed record CursorPayload
 {
     [JsonPropertyName("v")] public int Version { get; init; } = 1;
+    /// <summary>The anchor row's sort values, invariant-formatted; <c>null</c> for a NULL value.</summary>
     [JsonPropertyName("k")] public IReadOnlyList<string?> SortKeys { get; init; } = [];
     [JsonPropertyName("pks")] public IReadOnlyList<string> PrimaryKeys { get; init; } = [];
     [JsonPropertyName("fp")] public string Fingerprint { get; init; } = "";

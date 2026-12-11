@@ -132,8 +132,8 @@ had an explicit design-time services class, swap the call; otherwise nothing els
 ```
 
 Existing migrations are unaffected. Confirm your snapshot carries over cleanly: run
-`dotnet ef migrations add FerretUpgradeCheck`, check its `Up`/`Down` are empty, then
-`dotnet ef migrations remove`.
+`dotnet ef migrations add FerretUpgradeCheck`, check its `Up`/`Down` are empty apart from
+[owner sync trigger re-creates](#owner-sync-trigger-revisions), then `dotnet ef migrations remove`.
 
 Databases migrated by 0.1.x have joined-table trigger functions that enqueue the entity type
 name into `ferret_reindex_jobs.entity`; 0.2.0 enqueues the source table name (see the 0.2.0
@@ -153,6 +153,21 @@ logged as errors. Delete them (then rerun `dotnet ferret reindex` for any group 
 DELETE FROM ferret_reindex_jobs j WHERE NOT EXISTS (SELECT 1 FROM information_schema.tables t WHERE t.table_name = j.entity);
 ```
 
+### Owner sync trigger revisions
+
+Ferret records a revision of the generated owner sync trigger in the model snapshot. When a
+release changes that trigger, your next `dotnet ef migrations add` re-creates it
+(`CREATE OR REPLACE FUNCTION <table>_search_sync()` and its trigger, no backfill) for each entity
+whose trigger changed. Nothing else is needed; a migration you add only for this has just those
+statements.
+
+- **Revision 1:** an owner edit no longer wipes `[SearchJoin]` text in `Queued` mode. Older owner
+  triggers rebuilt the sidecar row from owner columns only, so joined text stayed missing until a
+  child row changed. Snapshots from before this revision re-create the owner trigger of every
+  entity with a `[SearchJoin]` group. Text an owner edit already wiped stays missing until that
+  owner is reindexed: run `dotnet ferret reindex` for those groups
+  ([below](#reindex-worker)).
+
 ## Reindex modes
 
 Full-text groups choose how the migration backfills (per group via
@@ -164,6 +179,11 @@ Full-text groups choose how the migration backfills (per group via
   reindex worker ([below](#reindex-worker)) — no long transaction during migration.
 - **`Deferred`** — migration emits schema + trigger only; you trigger the backfill.
 
+`ReindexMode` is about the migration's backfill only. After that, writes to the owner table
+refresh the sidecar through its trigger, but writes to a `[SearchJoin]` table only enqueue a job
+for the [reindex worker](#reindex-worker) unless the join uses `Sync = JoinSyncMode.Inline`
+([full-text-search.md](full-text-search.md#joined-tables)).
+
 Vector groups are **explicit-only**: the migration creates the column/index/registry, and you
 run `engine.ReindexAsync<T>(session, "<group>")` to populate embeddings (embeddings need an
 out-of-process provider the migration can't call).
@@ -172,7 +192,19 @@ out-of-process provider the migration can't call).
 
 `Ferret.Hosting` provides a `BackgroundService` that drains `ferret_reindex_jobs` (advisory-lock
 claim, keyset chunks, batch + throttle, resumable). Register it with
-`AddFerretReindexHostedService`. Or run it once from the CLI:
+`AddFerretReindexHostedService`. It is required for full-text groups with queued (default)
+`[SearchJoin]` columns: without it, joined-table writes are queued but never applied. Services
+that run no background workers should use `[SearchJoin(Sync = JoinSyncMode.Inline)]`
+([full-text-search.md](full-text-search.md#joined-tables)). Each batch locks its owner rows
+`FOR SHARE SKIP LOCKED` (in key order) until the batch commits: it never waits on an owner row.
+An owner `UPDATE` that starts during the batch waits for the batch to commit. An owner that
+another transaction holds is skipped and re-enqueued as a job for that owner, which the next
+drain picks up. If that transaction changed indexed columns, its sync trigger has already
+indexed the new text. Without a `ferret_reindex_jobs` table (an `Inline`-only setup reindexed
+with `engine.ReindexAsync`) there is nowhere to re-enqueue a held owner, so
+the batch locks `FOR SHARE` and waits for it instead, then indexes its committed text. While that
+manual reindex runs, an app transaction that updates owners in a different key order can deadlock
+with it (`40P01`), and a long one stalls it. Or run it once from the CLI:
 
 ```bash
 dotnet ferret reindex --entity Product --group content

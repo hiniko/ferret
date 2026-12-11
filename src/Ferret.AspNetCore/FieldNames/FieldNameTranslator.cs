@@ -26,6 +26,10 @@ internal static class FieldNameTranslator
             return map;
         }).GetValueOrDefault(wire);
 
+    // Request parameter names (q, page, ...) are already wire spellings; only field names are mapped.
+    public static Func<string, string> WireName(IFerretFieldNameResolver names)
+        => property => FerretProblems.IsParameter(property) ? property : names.ToWire(property);
+
     public static IReadOnlyList<FilterClause> Filters<T>(IFerretFieldNameResolver names, IReadOnlyList<FilterClause> clauses)
         => clauses.Select(c => c with { Field = ToProperty<T>(names, c.Field, "filter") }).ToArray();
 

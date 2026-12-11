@@ -139,6 +139,7 @@ internal sealed class SearchableMigrationOperationHandler
             else
             {
                 // Both have it — diff by group name
+                var groupOpsBefore = ftOps.Count;
                 var sourceByName = sourceDto.Groups.ToDictionary(g => g.Name, StringComparer.Ordinal);
                 var targetByName = targetDto.Groups.ToDictionary(g => g.Name, StringComparer.Ordinal);
 
@@ -200,11 +201,32 @@ internal sealed class SearchableMigrationOperationHandler
                         });
                     }
                 }
+
+                // A database migrated by an older Ferret holds an older owner trigger body. Only
+                // entities with a [SearchJoin] group have a body that changed; a group op above
+                // already re-emits the trigger.
+                if (sourceDto.SyncRevision < targetDto.SyncRevision
+                    && targetDto.Groups.Any(g => g.Properties.Any(p => p.Join is not null))
+                    && ftOps.Count == groupOpsBefore)
+                {
+                    ftOps.Add(new RecreateSyncTriggerOperation
+                    {
+                        SidecarTable = targetDto.SidecarTable,
+                        SidecarSchema = targetDto.SidecarSchema,
+                        SourceTable = targetDto.SourceTable,
+                        SourceSchema = targetDto.SourceSchema,
+                        KeyColumns = KeyColumnsOf(targetDto),
+                        ColumnSuffix = targetDto.ColumnSuffix,
+                        AllGroups = allGroupsAfter,
+                    });
+                }
             }
         }
 
         // Joined-table trigger diff: per entity, compute the set of joined tables referenced by
-        // any property's JoinPath and emit create/drop trigger ops for added/removed tables.
+        // any property's JoinPath and emit create/drop trigger ops for added/removed tables. A
+        // table whose sync mode flips is dropped (old mode) then created (new mode). An inline
+        // trigger embeds every group's tsvector SQL, so any change to the entity rebuilds it.
         foreach (var entityKey in sourceGroups.Keys.Union(targetGroups.Keys, StringComparer.Ordinal))
         {
             sourceGroups.TryGetValue(entityKey, out var sourceDto);
@@ -214,10 +236,34 @@ internal sealed class SearchableMigrationOperationHandler
             var targetTables = JoinedTables(targetDto);
             var owner = targetDto ?? sourceDto;
             if (owner is null) continue;
+            // SyncRevision versions the owner trigger only; it does not rebuild joined triggers.
+            var entityChanged = sourceDto is null || targetDto is null ||
+                !string.Equals(JsonSerializer.Serialize(sourceDto with { SyncRevision = 0 }),
+                    JsonSerializer.Serialize(targetDto with { SyncRevision = 0 }), StringComparison.Ordinal);
 
-            foreach (var table in targetTables.Keys.Except(sourceTables.Keys))
+            bool Rebuild(JoinedTable before, JoinedTable after) =>
+                before.Sync != after.Sync || (after.Sync == JoinSyncMode.Inline && entityChanged);
+
+            foreach (var (table, entry) in sourceTables)
             {
-                var entry = targetTables[table];
+                if (targetTables.TryGetValue(table, out var next) && !Rebuild(entry, next)) continue;
+                ftOps.Add(new DropJoinedTableTriggerOperation
+                {
+                    Entity = entityKey,
+                    SidecarTable = owner.SidecarTable,
+                    SidecarSchema = owner.SidecarSchema,
+                    SourceTable = owner.SourceTable,
+                    SourceSchema = owner.SourceSchema,
+                    IdColumn = owner.IdColumn,
+                    JoinedTable = entry.Table,
+                    JoinedSchema = entry.Schema,
+                    Sync = entry.Sync,
+                });
+            }
+
+            foreach (var (table, entry) in targetTables)
+            {
+                if (sourceTables.TryGetValue(table, out var prev) && !Rebuild(prev, entry)) continue;
                 ftOps.Add(new CreateJoinedTableTriggerOperation
                 {
                     Entity = entityKey,
@@ -230,22 +276,10 @@ internal sealed class SearchableMigrationOperationHandler
                     JoinedSchema = entry.Schema,
                     GroupName = entry.GroupName,
                     JoinPath = entry.JoinPath,
-                });
-            }
-
-            foreach (var table in sourceTables.Keys.Except(targetTables.Keys))
-            {
-                var entry = sourceTables[table];
-                ftOps.Add(new DropJoinedTableTriggerOperation
-                {
-                    Entity = entityKey,
-                    SidecarTable = owner.SidecarTable,
-                    SidecarSchema = owner.SidecarSchema,
-                    SourceTable = owner.SourceTable,
-                    SourceSchema = owner.SourceSchema,
-                    IdColumn = owner.IdColumn,
-                    JoinedTable = entry.Table,
-                    JoinedSchema = entry.Schema,
+                    Sync = entry.Sync,
+                    KeyColumns = KeyColumnsOf(owner),
+                    ColumnSuffix = owner.ColumnSuffix,
+                    AllGroups = owner.Groups.Select(g => g.ToDomain()).ToList(),
                 });
             }
         }
@@ -257,7 +291,8 @@ internal sealed class SearchableMigrationOperationHandler
                 op is AlterFullTextGroupOperation a && a.ReindexMode != ReindexMode.Inline ||
                 // A joined-table trigger's body INSERTs into ferret_reindex_jobs, so the
                 // table must exist regardless of the group's reindex mode (Inline included).
-                op is CreateJoinedTableTriggerOperation);
+                // An inline-synced join's triggers refresh the sidecar directly instead.
+                op is CreateJoinedTableTriggerOperation { Sync: JoinSyncMode.Queued });
 
             if (needsJobsTable)
             {
@@ -270,10 +305,11 @@ internal sealed class SearchableMigrationOperationHandler
         return operations;
     }
 
-    private static IReadOnlyDictionary<string, (string Table, string? Schema, JoinPath JoinPath, string GroupName)> JoinedTables(
-        FullTextEntityGroupsDto? dto)
+    private sealed record JoinedTable(string Table, string? Schema, JoinPath JoinPath, string GroupName, JoinSyncMode Sync);
+
+    private static IReadOnlyDictionary<string, JoinedTable> JoinedTables(FullTextEntityGroupsDto? dto)
     {
-        var result = new Dictionary<string, (string, string?, JoinPath, string)>(StringComparer.Ordinal);
+        var result = new Dictionary<string, JoinedTable>(StringComparer.Ordinal);
         if (dto is null) return result;
 
         foreach (var group in dto.Groups)
@@ -290,7 +326,7 @@ internal sealed class SearchableMigrationOperationHandler
                     {
                         Hops = hops.Take(i + 1).Select(h => h.ToDomain()).ToList(),
                     };
-                    result[key] = (hop.TableName, hop.Schema, subPath, group.Name);
+                    result[key] = new JoinedTable(hop.TableName, hop.Schema, subPath, group.Name, hop.Sync);
                 }
             }
         }

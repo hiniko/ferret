@@ -37,6 +37,16 @@ internal sealed record VectorSqlContext
     /// index path orders by distance alone.
     /// </summary>
     public bool KeyTiebreak { get; init; }
+
+    /// <summary>
+    /// Compiled caller sort against the base table aliased <c>e</c>, or <c>null</c> for
+    /// distance order. Vector search has no match threshold, so a sort orders the
+    /// <see cref="SortWindow"/> nearest rows, then pages them (issue #31).
+    /// </summary>
+    public string? SortSql { get; init; }
+
+    /// <summary>How many nearest rows a sorted search orders and pages over.</summary>
+    public int SortWindow { get; init; }
 }
 
 internal sealed class VectorSqlBuilder
@@ -110,6 +120,31 @@ internal sealed class VectorSqlBuilder
         // the order, with the key for a stable order within the page, because a subquery's order is
         // not otherwise guaranteed. The candidates CTE is referenced once, so Postgres inlines it.
         var innerOrder = ctx.KeyTiebreak ? $"{distance}, {innerKeyList}" : distance;
+        if (ctx.SortSql is { } sortSql)
+        {
+            // A fixed window of nearest rows (independent of the page, so pages stay disjoint),
+            // still an index-eligible ORDER BY <=> LIMIT; the outer query sorts and pages it.
+            // Vector search never counts. LEFT JOIN: the sort reads values, never filters.
+            var keyJoin = string.Join(" AND ", keyColumns.Select(k =>
+            {
+                var q = _dialect.QuoteIdentifier(k);
+                return $"e.{q} = knn.{q}";
+            }));
+            return new SearchSqlFragment($"""
+                {preSql}SELECT {outerKeyList}
+                FROM (
+                    SELECT {innerKeyList}, {distance} AS ferret_distance
+                    FROM {sidecar} s
+                    WHERE {where}
+                    ORDER BY {innerOrder}
+                    LIMIT {ctx.SortWindow}
+                ) knn
+                LEFT JOIN {ctx.QuotedBaseTable!} e ON {keyJoin}
+                ORDER BY {sortSql}, knn.ferret_distance, {outerKeyList}
+                LIMIT {ctx.Limit} OFFSET {ctx.Offset}
+                """, Array.Empty<KeyValuePair<string, object?>>());
+        }
+
         var sql = $"""
             {preSql}SELECT {outerKeyList}
             FROM (

@@ -61,6 +61,15 @@ internal static class PagedSqlBuilder
             var raws = filter.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (raws.Length == 0)
                 throw Fault(fromWire, filter.Field, "operator 'in' requires at least one value");
+            var u = Nullable.GetUnderlyingType(clr) ?? clr;
+            if (u == typeof(DateTime) || u.IsEnum)
+            {
+                // No array form: an unknown-typed timestamp array does not infer, and an enum[] binds as integers.
+                // One parameter per value binds exactly as `eq` does, and keeps the column indexable.
+                var values = raws.Select(r => ConvertFilterValue(r, u, filter.Field, fromWire)).ToList();
+                var names = string.Join(", ", values.Select((_, i) => $"@{parameterPrefix}{parameterIndex + i}"));
+                return new SqlFragment($"{col} IN ({names})", values, parameterIndex);
+            }
             var arr = BuildTypedArray(raws, clr, filter.Field, fromWire);
             return new SqlFragment($"{col} = {meta.Dialect.ArrayParameter(paramName)}", [arr], parameterIndex);
         }
@@ -118,7 +127,7 @@ internal static class PagedSqlBuilder
         return arr;
     }
 
-    public static SqlFragment CompileSort(SortClause sort, EntityMetadata meta)
+    public static SqlFragment CompileSort(SortClause sort, EntityMetadata meta, string? tableAlias = null)
     {
         ArgumentNullException.ThrowIfNull(sort);
         ArgumentNullException.ThrowIfNull(meta);
@@ -129,6 +138,7 @@ internal static class PagedSqlBuilder
         }
 
         var col = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sort.Field]);
+        if (tableAlias is not null) col = $"{tableAlias}.{col}";
         var dir = sort.Direction == SortDirection.Descending ? "DESC" : "ASC";
         return new SqlFragment($"{col} {dir}", []);
     }
@@ -216,44 +226,50 @@ internal static class PagedSqlBuilder
         var cols = new string[totalValues];
         var ops = new char[totalValues];
         // Placeholder per column; null when the anchor row's value was SQL NULL (binds nothing).
-        var placeholders = new string?[totalValues];
-        var nullable = new bool[totalValues];
+        var ps = new string?[totalValues];
+        // A key part, a non-nullable value type, or a reference type declared non-null cannot hold
+        // NULL; anything else might.
+        var notNull = new bool[totalValues];
         for (int i = 0; i < totalValues; i++)
         {
-            cols[i] = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sortWithTiebreaker[i].Field]);
+            var field = sortWithTiebreaker[i].Field;
+            cols[i] = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[field]);
             // Forward past a descending column means "smaller"; Backward is the mirror.
             var desc = sortWithTiebreaker[i].Direction == SortDirection.Descending;
             ops[i] = (direction == CursorDirection.Forward) != desc ? '>' : '<';
+            var isKey = meta.Key.Any(k => k.PropertyName == field);
             string? raw;
             Type clr;
             if (i < cursor.SortKeys.Count)
             {
                 raw = cursor.SortKeys[i];
-                clr = meta.ClrTypeByPropertyName[sortWithTiebreaker[i].Field];
+                clr = meta.ClrTypeByPropertyName[field];
                 // ponytail: a property declared non-null in C# is treated as non-null (row-value form, can seek
-                // a btree). If the DB holds NULL there, paging still works but takes the null-aware OR form
+                // a btree). If the DB holds NULL there, paging still works but takes the null-aware form
                 // once a NULL anchor appears, losing the index seek; ASC from a non-null anchor ends early at
                 // the NULLs. Consumer action: annotate nullable sort columns as nullable (`string?`).
                 // Unknown (oblivious) counts as nullable.
-                nullable[i] = (!clr.IsValueType || Nullable.GetUnderlyingType(clr) is not null)
-                    && (meta.EntityType?.GetProperty(sortWithTiebreaker[i].Field) is not { } prop || AllowsNull(prop));
+                notNull[i] = isKey
+                    || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null)
+                    || (!clr.IsValueType && meta.EntityType?.GetProperty(field) is { } prop && !AllowsNull(prop));
             }
             else
             {
                 var keyIndex = -1;
                 for (var k = 0; k < meta.Key.Count; k++)
-                    if (meta.Key[k].PropertyName == sortWithTiebreaker[i].Field) { keyIndex = k; break; }
+                    if (meta.Key[k].PropertyName == field) { keyIndex = k; break; }
                 if (keyIndex < 0) throw new InvalidCursorException(Invalid);
                 raw = cursor.PrimaryKeys[keyIndex];
                 clr = meta.Key[keyIndex].ClrType;
+                notNull[i] = true;
             }
             if (raw is null)
             {
                 // Forged on a key or a non-nullable value type: reject. On a reference type declared
                 // non-null the DB holds NULL anyway, so take the null-aware form rather than 400 every time.
-                if (i >= cursor.SortKeys.Count || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null))
+                if (isKey || i >= cursor.SortKeys.Count || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null))
                     throw new InvalidCursorException(Invalid);
-                nullable[i] = true;
+                notNull[i] = false;
                 continue;
             }
             try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true)); }
@@ -261,39 +277,42 @@ internal static class PagedSqlBuilder
             {
                 throw new InvalidCursorException(Invalid);
             }
-            placeholders[i] = $"@p{parameterIndex + parameters.Count - 1}";
+            ps[i] = $"@p{parameterIndex + parameters.Count - 1}";
         }
 
-        string sql;
-        if (ops.All(o => o == ops[0]) && !nullable.Contains(true))
+        // Postgres sorts NULL above every value (ASC NULLS LAST, DESC NULLS FIRST), and the
+        // backward walk flips both, so "after" a column value v means:
+        //   '>' : v NULL -> nothing;     v set -> col > v, plus NULLs if the column may hold them
+        //   '<' : v NULL -> col NOT NULL; v set -> col < v (a NULL never compares smaller)
+        // The rows are the lexicographic OR of "equal on every earlier column, after on this one".
+        // The longest trailing run of NULL-free, same-direction columns keeps the index-friendly
+        // row-value comparison.
+        var suffix = totalValues;
+        while (suffix > 0 && notNull[suffix - 1] && ps[suffix - 1] is not null && ops[suffix - 1] == ops[^1])
+            suffix--;
+
+        var terms = new List<string>();
+        void Term(int i, string after) => terms.Add(string.Join(" AND ", Enumerable.Range(0, i)
+            .Select(j => ps[j] is null ? $"{cols[j]} IS NULL" : $"{cols[j]} = {ps[j]}")
+            .Append(after)));
+        for (int i = 0; i < suffix; i++)
         {
-            // Uniform direction over non-null columns: one row-value comparison.
-            sql = $"({string.Join(", ", cols)}) {ops[0]} ({string.Join(", ", placeholders)})";
-        }
-        else
-        {
-            // Lexicographic expansion. NULL is the largest value, matching the ORDER BY's
-            // NULLS LAST (ascending) / NULLS FIRST (descending), so nothing is "> NULL".
-            var disjuncts = new List<string>();
-            for (int i = 0; i < totalValues; i++)
+            if (ps[i] is null)
             {
-                var cmp = (placeholders[i], ops[i]) switch
-                {
-                    (null, '>') => null,
-                    (null, _) => $"{cols[i]} IS NOT NULL",
-                    (var p, '>') when nullable[i] => $"({cols[i]} > {p} OR {cols[i]} IS NULL)",
-                    (var p, var op) => $"{cols[i]} {op} {p}",
-                };
-                if (cmp is null) continue;
-                if (i == 0 && cmp[0] == '(') { disjuncts.Add(cmp); continue; }
-                var terms = Enumerable.Range(0, i)
-                    .Select(j => placeholders[j] is { } p ? $"{cols[j]} = {p}" : $"{cols[j]} IS NULL")
-                    .Append(cmp);
-                disjuncts.Add($"({string.Join(" AND ", terms)})");
+                if (ops[i] == '<') Term(i, $"{cols[i]} IS NOT NULL");
+                continue;
             }
-            sql = disjuncts.Count == 0 ? "FALSE" : $"({string.Join(" OR ", disjuncts)})";
+            Term(i, $"{cols[i]} {ops[i]} {ps[i]}");
+            if (ops[i] == '>' && !notNull[i]) Term(i, $"{cols[i]} IS NULL");
         }
+        if (suffix < totalValues)
+            Term(suffix, suffix == totalValues - 1
+                ? $"{cols[suffix]} {ops[suffix]} {ps[suffix]}"
+                : $"({string.Join(", ", cols[suffix..])}) {ops[suffix]} ({string.Join(", ", ps[suffix..])})");
 
+        var sql = suffix == 0
+            ? terms[0]
+            : terms.Count == 0 ? "FALSE" : $"({string.Join(" OR ", terms.Select(t => $"({t})"))})";
         return new SqlFragment(sql, parameters, parameterIndex);
     }
 
@@ -316,11 +335,11 @@ internal static class PagedSqlBuilder
             if (u == typeof(bool)) return bool.Parse(raw);
             if (u == typeof(DateTime))
             {
-                var dt = DateTime.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-                // RoundtripKind turns "+02:00" into Kind=Local in machine time; honour the explicit offset instead.
-                return dt.Kind == DateTimeKind.Local
-                    ? DateTimeOffset.Parse(raw, CultureInfo.InvariantCulture).UtcDateTime
-                    : dt;
+                // Offset-less values are read as UTC; offsets convert to UTC. Sent as unknown-typed UTC text so
+                // Postgres infers timestamptz or timestamp from the column (a typed Kind would fit only one).
+                var dt = DateTime.Parse(raw, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+                return new UtcTimestampText(dt.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture));
             }
             // Npgsql rejects non-zero offsets for timestamptz, so normalise to UTC.
             if (u == typeof(DateTimeOffset))

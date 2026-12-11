@@ -291,4 +291,41 @@ public class TrigramSqlBuilderTests
         // path, so every trigram search returned the whole match set.
         backend.BuildRankingQuery(ctx).Sql.Should().Contain("LIMIT 5").And.Contain("OFFSET 15");
     }
+
+    [Fact]
+    public void Explicit_sort_orders_all_matches_by_source_columns_then_distance_then_key()
+    {
+        var b = new TrigramSqlBuilder(new PostgresDialect(), new TrigramOptions());
+        var ctx = new SearchContext
+        {
+            Properties = Model().SearchableProperties,
+            SearchTerm = "blue",
+            IdColumn = Model().KeyColumnName,
+            QuotedTable = Model().QuotedTable(new PostgresDialect()),
+        };
+
+        var sql = b.BuildRanking(ctx, limit: 25, offset: 25, sortSql: "e.\"name\" ASC").Sql;
+
+        // Issue #31: sort values come from the source row; the join never changes membership.
+        sql.Should().Contain("FROM search_results sr\nLEFT JOIN \"products\" e ON e.\"id\" = sr.\"id\"")
+           .And.Contain("ORDER BY e.\"name\" ASC, sr.distance, sr.\"id\"")
+           .And.Contain("LIMIT 25 OFFSET 25");
+    }
+
+    [Fact]
+    public void No_sort_keeps_rank_order_and_no_source_join()
+    {
+        var b = new TrigramSqlBuilder(new PostgresDialect(), new TrigramOptions());
+        var ctx = new SearchContext
+        {
+            Properties = Model().SearchableProperties,
+            SearchTerm = "blue",
+            IdColumn = Model().KeyColumnName,
+            QuotedTable = Model().QuotedTable(new PostgresDialect()),
+        };
+
+        var sql = b.BuildRanking(ctx, limit: 25, offset: 0).Sql;
+
+        sql.Should().Contain("ORDER BY sr.distance, sr.\"id\"").And.NotContain("LEFT JOIN");
+    }
 }

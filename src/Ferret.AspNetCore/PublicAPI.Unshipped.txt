@@ -1,1 +1,4 @@
 #nullable enable
+Ferret.AspNetCore.FerretMvcOpenApiOperationTransformer
+Ferret.AspNetCore.FerretMvcOpenApiOperationTransformer.FerretMvcOpenApiOperationTransformer() -> void
+Ferret.AspNetCore.FerretMvcOpenApiOperationTransformer.TransformAsync(Microsoft.OpenApi.OpenApiOperation! operation, Microsoft.AspNetCore.OpenApi.OpenApiOperationTransformerContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

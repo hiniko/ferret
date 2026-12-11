@@ -51,6 +51,17 @@ public class MapFerretOpenApiTests
         paramNames.Should().Contain(new[] { "q", "fields", "filter", "sort", "limit" });
         paramNames.Should().Contain("page");
         paramNames.Should().Contain("count");
+
+        var types = operation.GetProperty("parameters").EnumerateArray().ToDictionary(
+            p => p.GetProperty("name").GetString()!,
+            p => p.GetProperty("schema").GetProperty("type").GetString());
+        types["limit"].Should().Be("integer");
+        types["page"].Should().Be("integer");
+        types["count"].Should().Be("boolean");
+        types["q"].Should().Be("string");
+        types["filter"].Should().Be("array");
+        types["sort"].Should().Be("array");
+        types["fields"].Should().Be("array");
     }
 
     [Fact]

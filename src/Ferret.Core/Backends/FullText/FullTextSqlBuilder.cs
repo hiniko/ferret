@@ -31,6 +31,12 @@ internal sealed record FullTextSqlContext
 
     /// <summary>Emit <c>COUNT(*) OVER() AS total_count</c>; off by default, the count is opt-in.</summary>
     public bool IncludeTotalCount { get; init; }
+
+    /// <summary>
+    /// Compiled caller sort against the source table aliased <c>e</c>, or <c>null</c> for rank
+    /// order. When set, every match is ordered by it, then rank, then key (issue #31).
+    /// </summary>
+    public string? SortSql { get; init; }
 }
 
 internal sealed class FullTextSqlBuilder
@@ -136,9 +142,25 @@ internal sealed class FullTextSqlBuilder
         sb.AppendLine();
         sb.AppendLine(")");
 
-        sb.Append("SELECT ").Append(outerProjection)
-          .Append(ctx.IncludeTotalCount ? ", COUNT(*) OVER() AS total_count" : "")
-          .Append(" FROM candidates ORDER BY rank DESC, ").Append(outerProjection).Append(' ');
+        var countSql = ctx.IncludeTotalCount ? ", COUNT(*) OVER() AS total_count" : "";
+        if (ctx.SortSql is { } sortSql)
+        {
+            // Sort columns live on the source row; LEFT JOIN so the sort never changes which rows match.
+            var candProjection = composite
+                ? string.Join(", ", keyCols.Select(c => $"cand.{_dialect.QuoteIdentifier(c)}"))
+                : "cand.id";
+            var join = composite
+                ? string.Join(" AND ", keyCols.Select(c => $"e.{_dialect.QuoteIdentifier(c)} = cand.{_dialect.QuoteIdentifier(c)}"))
+                : $"e.{idQuoted} = cand.id";
+            sb.Append("SELECT ").Append(candProjection).Append(countSql).Append(" FROM candidates cand LEFT JOIN ")
+              .Append(ctx.QuotedSourceTable).Append(" e ON ").Append(join)
+              .Append(" ORDER BY ").Append(sortSql).Append(", cand.rank DESC, ").Append(candProjection).Append(' ');
+        }
+        else
+        {
+            sb.Append("SELECT ").Append(outerProjection).Append(countSql)
+              .Append(" FROM candidates ORDER BY rank DESC, ").Append(outerProjection).Append(' ');
+        }
         sb.Append(_dialect.PagingClause(ctx.Limit, ctx.Offset));
 
         var parameters = new List<KeyValuePair<string, object?>>

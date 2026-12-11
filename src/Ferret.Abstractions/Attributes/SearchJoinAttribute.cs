@@ -23,4 +23,25 @@ public sealed class SearchJoinAttribute : Attribute
     /// join backends (trigram); index-time backends (full-text sidecar) do not apply it.
     /// </summary>
     public string? Where { get; init; }
+
+    /// <summary>
+    /// How the full-text sidecar learns about writes to this joined table. Default
+    /// <see cref="JoinSyncMode.Queued"/>: a trigger enqueues the owner into
+    /// <c>ferret_reindex_jobs</c> and the <c>Ferret.Hosting</c> reindex worker refreshes it.
+    /// <see cref="JoinSyncMode.Inline"/>: statement-level triggers on the joined table recompute
+    /// the affected owners' sidecar rows in the writing transaction, so no worker is needed.
+    /// Inline costs one owner re-aggregation per affected owner per statement on the joined
+    /// table (write amplification). Inline is supported only on a one-hop join; a deeper chain
+    /// that includes an inline join is rejected when the entity model is built.
+    /// </summary>
+    public JoinSyncMode Sync { get; init; } = JoinSyncMode.Queued;
+}
+
+/// <summary>How the full-text sidecar is kept fresh when a <see cref="SearchJoinAttribute"/> joined table changes.</summary>
+public enum JoinSyncMode
+{
+    /// <summary>Writes enqueue a reindex job; the <c>Ferret.Hosting</c> worker refreshes the owner.</summary>
+    Queued = 0,
+    /// <summary>Triggers refresh the owner's sidecar row in the same transaction; no worker needed.</summary>
+    Inline = 1,
 }

@@ -38,9 +38,11 @@ var users = result.HitsOf<User>();            // typed access, best-match first
 - `PerEntityLimit` caps each group independently (default 5). There is no overall
   ranking across types: groups are independent, so entities with different backends
   can share one call.
-- Per-entity `Filter` clauses use the same `[Filterable]` fields and operators as
-  single-entity queries. Filters apply after the per-arm top-k ranking, so a
-  heavily filtered entity can return fewer than `PerEntityLimit` hits.
+- Per-entity `Filter` clauses (and `FerretMultiSearch` per-request filters) are
+  server-only: set in code, never bound from the query string. Like base filters
+  they are trusted, so they may target any mapped property with any operator;
+  `[Filterable]` does not apply. A clause naming an unmapped property throws
+  `InvalidOperationException`. Filters restrict each arm before its top-k ranking.
 - The `Types` subset (builder `.Types("users")` or query property) narrows which
   registered entities run; an unknown name throws `ArgumentException` listing the
   valid set.
@@ -102,9 +104,12 @@ EF/Dapper path.
 
 ## v1 limits
 
-- Backends: trigram and fulltext arms only. A vector or hybrid-configured entity in
-  a multisearch throws `NotSupportedException`. Single-backend-per-entity rules
-  match normal search (`AsPrimary()` for multi-backend entities).
+- Backends: trigram, fulltext and hybrid (trigram + fulltext) arms. A hybrid arm is
+  ranked by the same reciprocal-rank fusion as a single-entity hybrid search (same
+  weights and thresholds), within the entity's group only; groups are never merged
+  across entities. An entity with a vector backend, alone or in a hybrid, throws
+  `NotSupportedException`. Other multi-backend entities follow normal search
+  (`AsPrimary()`).
 - No offset/cursor paging, no total counts, no scores, no `MatchInfo`, no
   `CandidateKeys`.
 - Projections: member-init (or constructor call, core-only) over direct entity
