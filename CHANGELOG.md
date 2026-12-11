@@ -46,6 +46,9 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - `MapFerretMultiSearch` is now a thin wrapper over `FerretMultiSearch`. A blank `q` or bad `limit` now returns the standard 400 (title "Invalid query", `field` extension, detail `q: is required` / `limit: ...`) instead of an untitled problem. When a field-name resolver is configured, multi-search hit keys use it; otherwise they still follow the JSON naming policy.
 - Every Ferret query command (search, listing, cursor, vector registry read, filter estimate, multi-search batch) now runs in the session's current transaction, so it sees the caller's `SET LOCAL` settings and uncommitted writes.
 - **Breaking:** `ReindexAsync` throws `InvalidOperationException` when called inside an open transaction (an open `DbTransaction`, or a `TransactionScope` the connection is enlisted in), because it commits per batch. Call it outside the transaction.
+- **Breaking:** `VectorVersionRegistry.GetActiveAsync` gained a required `DbTransaction?` parameter, so it runs inside the caller's transaction. This is a source break for direct callers: pass the session's `CurrentTransaction` (or `null` to keep the old behaviour).
+- Without a configured `IFerretFieldNameResolver`, multi-search hit keys follow the minimal-API `JsonOptions`, not MVC's. MVC hosts that serialise snake_case should call `UseSnakeCaseFieldNames()` so hit keys and request field names agree.
+- `FerretQueryException` is no longer logged at Error and no longer sets the activity status to Error: it is a client fault (400), not a server failure.
 
 ### Fixed
 
@@ -72,6 +75,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - A transaction the caller opened with raw `BEGIN`, or a connection enlisted in an outer `TransactionScope` but called under `TransactionScopeOption.Suppress`, is not detected: Ferret then uses its own transaction for vector settings. Pass the `DbTransaction` through the session (`DapperSession(DbTransaction, ...)`, or the EF context's current transaction).
 - Single-backend vector search on an entity with an active base filter (every entity the `SoftDelete` convention matches, or any `[BaseFilter]` / provider filter) never uses the HNSW index. The base filter makes the search filtered, so it goes through the `candidates_ids` CTE, which Postgres materialises and joins to the whole sidecar before ranking, in both `SourceScoping` modes (`WhenFiltered` does not help). Cost grows with table size, not with `k`. The hybrid vector arm is unaffected (it uses `EXISTS`). A fix is planned: an index-friendly filtered-vector query shape using pgvector's iterative scan.
 - Dapper through DI (`AddFerretDapper`) does not pick up an ambient transaction; construct `DapperSession(DbTransaction, ISqlDialect)` yourself to run Ferret inside one.
+- Null values in `[Sortable]` sort keys are not handled on cursor paths. A nullable string key ends paging early; other nullable types give a 400 restart loop. Sort cursor pages on non-null columns.
 
 ## [0.2.0] - Unreleased
 

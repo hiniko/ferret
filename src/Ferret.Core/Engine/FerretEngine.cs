@@ -70,6 +70,9 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (page < first)
             throw new FerretQueryException("page", $"must be at least {first}");
         var index = page - first; // internal paths are 0-based
+        // Keep (index + 1) * limit inside int: OFFSET and HasMore math would otherwise wrap negative.
+        if (limit > 0 && index >= int.MaxValue / limit)
+            throw new FerretQueryException("page", "is too large");
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
@@ -92,6 +95,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             {
                 // Past the end: the count rides on the page rows, so re-ask for the first
                 // page (limit 1, same filters, scope and search) to keep TotalCount intact.
+                // ponytail: on the vector and hybrid paths this embeds the query a second time; reuse the first embedding if it shows up in profiles.
                 var probe = hasSearch
                     ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, 0, 1, ct)
                     : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, 0, 1, ct);
@@ -1411,12 +1415,12 @@ internal sealed partial class FerretEngine : IFerretEngine
         }
         catch (PostgresException pgEx) when (IsMissingExtensionError(pgEx))
         {
-            if (tx is not null) await tx.RollbackAsync(ct);
+            if (tx is not null) await tx.RollbackAsync(CancellationToken.None);
             throw MissingExtensionException(pgEx);
         }
         catch
         {
-            if (tx is not null) await tx.RollbackAsync(ct);
+            if (tx is not null) await tx.RollbackAsync(CancellationToken.None);
             throw;
         }
         finally

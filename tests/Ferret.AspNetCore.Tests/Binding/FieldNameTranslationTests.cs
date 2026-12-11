@@ -61,6 +61,14 @@ public class FieldNameTranslationTests
     }
 
     [Fact]
+    public void Bad_operator_echoes_the_wire_field_as_sent()
+    {
+        var act = () => Bind("filter=CampaignType:like:x", FerretFieldNames.SnakeCase);
+        var ex = act.Should().Throw<FerretQueryException>().Which;
+        FerretProblems.WireField(ex, FerretFieldNames.SnakeCase).Should().Be("CampaignType");
+    }
+
+    [Fact]
     public void Translator_rejection_is_marked_as_wire_spelled()
     {
         var act = () => Bind("sort=nope", FerretFieldNames.SnakeCase);

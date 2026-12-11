@@ -49,6 +49,7 @@ public sealed class FerretMultiSearch(IFerretQueryService queries, IServiceProvi
                         $"Per-request multi-search filter targets {type.Name}, which is not registered in the multi-search options.");
                 }
             }
+            // ponytail: hand copy of MultiSearchEntityDefinition; a new property would be silently dropped here. Add a copy helper on the definition if it grows.
             entities = options.Definitions.Select(d => extra.ByType.TryGetValue(d.EntityType, out var more)
                 ? new MultiSearchEntityDefinition
                 {

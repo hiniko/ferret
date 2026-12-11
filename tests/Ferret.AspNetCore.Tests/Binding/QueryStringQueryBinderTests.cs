@@ -10,6 +10,24 @@ namespace Ferret.AspNetCore.Tests.Binding;
 
 public class QueryStringQueryBinderTests
 {
+    [Theory]
+    [InlineData("page")]
+    [InlineData("limit")]
+    public void BindOffset_rejects_unparseable_int(string key)
+    {
+        var query = new FakeQueryCollection(new Dictionary<string, StringValues> { [key] = "abc" });
+        var act = () => QueryStringQueryBinder.BindOffset(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity);
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be(key);
+    }
+
+    [Fact]
+    public void BindCursor_rejects_unparseable_limit()
+    {
+        var query = new FakeQueryCollection(new Dictionary<string, StringValues> { ["limit"] = "abc" });
+        var act = () => QueryStringQueryBinder.BindCursor(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity);
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("limit");
+    }
+
     [Fact]
     public void BindOffset_maps_all_scalar_params()
     {

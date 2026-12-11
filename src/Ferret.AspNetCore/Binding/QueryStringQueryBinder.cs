@@ -76,8 +76,14 @@ internal static class QueryStringQueryBinder
 
     private static IEnumerable<string?> Values(IQueryCollection query, string key) => query[key];
 
+    // First value wins for a repeated key (matches multi-search); a present-but-unparseable value is a 400.
     private static int? Int(IQueryCollection query, string key)
-        => int.TryParse(query[key].ToString(), out var value) ? value : null;
+    {
+        if (!query.TryGetValue(key, out var raw) || raw.Count == 0 || string.IsNullOrEmpty(raw[0])) return null;
+        return int.TryParse(raw[0], out var value)
+            ? value
+            : throw new FerretQueryException(key, $"must be an integer; got '{raw[0]}'");
+    }
 
     private static bool? Bool(IQueryCollection query, string key)
         => bool.TryParse(query[key].ToString(), out var value) ? value : null;
