@@ -386,7 +386,7 @@ public class SourceScopingTests
     }
 
     private static PagedQuery<T, Guid> Query<T>(string term) where T : class =>
-        new() { Mode = PaginationMode.Offset, Search = term, Limit = 10 };
+        new() { Mode = PaginationMode.Offset, Search = term, Limit = 10, RequestTotalCount = true };
 
     private (IFerretEngine Engine, DapperSession Session) Engine(
         Guid tenant, SourceScoping scoping = SourceScoping.Always, Action<VectorOptions>? configureVector = null) =>

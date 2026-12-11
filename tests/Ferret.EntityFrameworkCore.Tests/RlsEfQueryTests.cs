@@ -67,7 +67,7 @@ public sealed class RlsEfQueryTests
             $"SET ROLE ferret_app; SELECT set_config('app.tenant_id', {RlsHarness.TenantA.ToString()}, false)");
 
         var result = await scope.ServiceProvider.GetRequiredService<IFerretQueryService>()
-            .SearchOffsetAsync(new PagedQuery<RlsDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10 });
+            .SearchOffsetAsync(new PagedQuery<RlsDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10, RequestTotalCount = true });
 
         result.TotalCount.Should().Be(3);
         result.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);

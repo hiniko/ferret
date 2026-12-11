@@ -28,6 +28,9 @@ internal sealed record FullTextSqlContext
     /// materialised key array.
     /// </summary>
     public string? CandidatePredicateSql { get; init; }
+
+    /// <summary>Emit <c>COUNT(*) OVER() AS total_count</c>; off by default, the count is opt-in.</summary>
+    public bool IncludeTotalCount { get; init; }
 }
 
 internal sealed class FullTextSqlBuilder
@@ -47,8 +50,9 @@ internal sealed class FullTextSqlBuilder
         {
             var emptyKeyCols = ctx.KeyColumns is { Count: > 1 } ? ctx.KeyColumns : new[] { ctx.IdColumn };
             var emptyProjection = string.Join(", ", emptyKeyCols.Select(c => _dialect.QuoteIdentifier(c)));
+            var emptyCount = ctx.IncludeTotalCount ? ", 0 AS total_count" : "";
             return new SearchSqlFragment(
-                $"SELECT {emptyProjection}, 0 AS total_count FROM {ctx.QuotedSourceTable} WHERE 1 = 0",
+                $"SELECT {emptyProjection}{emptyCount} FROM {ctx.QuotedSourceTable} WHERE 1 = 0",
                 []);
         }
 
@@ -132,7 +136,9 @@ internal sealed class FullTextSqlBuilder
         sb.AppendLine();
         sb.AppendLine(")");
 
-        sb.Append("SELECT ").Append(outerProjection).Append(", COUNT(*) OVER() AS total_count FROM candidates ORDER BY rank DESC, ").Append(outerProjection).Append(' ');
+        sb.Append("SELECT ").Append(outerProjection)
+          .Append(ctx.IncludeTotalCount ? ", COUNT(*) OVER() AS total_count" : "")
+          .Append(" FROM candidates ORDER BY rank DESC, ").Append(outerProjection).Append(' ');
         sb.Append(_dialect.PagingClause(ctx.Limit, ctx.Offset));
 
         var parameters = new List<KeyValuePair<string, object?>>

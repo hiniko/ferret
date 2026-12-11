@@ -160,7 +160,7 @@ public class NonDefaultSchemaEndToEndTests
     }
 
     private static PagedQuery<T, Guid> Query<T>(string term) where T : class =>
-        new() { Mode = PaginationMode.Offset, Search = term, Limit = 10 };
+        new() { Mode = PaginationMode.Offset, Search = term, Limit = 10, RequestTotalCount = true };
 
     [SkippableFact]
     public async Task Vector_search_falls_back_to_bare_registry_row()

@@ -3,6 +3,7 @@ using Dapper;
 using Ferret.Abstractions;
 using Ferret.Abstractions.Configuration;
 using Ferret.Abstractions.Models;
+using Ferret.Core.Backends.FullText;
 using Ferret.Core.IntegrationTests.Fixtures;
 using Ferret.Hydration.Dapper;
 using FluentAssertions;
@@ -24,6 +25,14 @@ public class CountOptInTests
     {
         public Guid Id { get; init; }
         [Searchable, Filterable, Sortable] public string Name { get; init; } = "";
+    }
+
+    [SearchableEntity(Table = "count_ft_docs")]
+    [SearchGroup("content", FullTextConfig = "simple")]
+    public sealed class CountFtDoc : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; init; }
+        [Searchable(Backend = SearchBackend.FullText, Group = "content")] public string Body { get; init; } = "";
     }
 
     private static PagedQuery<CountTrgmDoc, Guid> Q(int page, bool count = false) => new()
@@ -82,6 +91,74 @@ public class CountOptInTests
 
         r.Items.Should().BeEmpty();
         r.TotalCount.Should().Be(4);
+    }
+
+    private static PagedQuery<CountFtDoc, Guid> FtQ(int page, bool count = false) => new()
+    {
+        Mode = PaginationMode.Offset, Search = "alpha", Limit = 2, Page = page, RequestTotalCount = count,
+    };
+
+    [Fact]
+    public async Task FullText_is_uncounted_by_default()
+    {
+        var r = await RunFt(FtQ(1));
+
+        r.Items.Should().HaveCount(2);
+        r.TotalCount.Should().BeNull();
+        r.HasMore.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task FullText_exact_last_page_has_no_more()
+    {
+        var r = await RunFt(FtQ(2));
+
+        r.Items.Should().HaveCount(2);
+        r.HasMore.Should().BeFalse();
+        r.HasPrev.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task FullText_counts_on_request()
+    {
+        var r = await RunFt(FtQ(1, count: true));
+
+        r.TotalCount.Should().Be(4);
+        r.HasMore.Should().BeTrue();
+    }
+
+    private async Task<OffsetResult<CountFtDoc>> RunFt(PagedQuery<CountFtDoc, Guid> query)
+    {
+        var ft = new FullTextOptions { DefaultConfig = "simple" };
+        var ftTable = FullTextSidecarNaming.TableName("count_ft_docs", ft);
+        var ftCol = FullTextSidecarNaming.ColumnName("content", ft);
+
+        await using (var conn = new NpgsqlConnection(_fx.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync($"""
+                DROP TABLE IF EXISTS count_ft_docs, "{ftTable}" CASCADE;
+                CREATE TABLE count_ft_docs (id uuid PRIMARY KEY, body text NOT NULL);
+                {FullTextDdlBuilder.CreateSidecarTable(ftTable, null, "count_ft_docs", null, "id", "uuid")}
+                {FullTextDdlBuilder.AddGroupColumn(ftTable, null, ftCol)}
+                """);
+            await conn.ExecuteAsync(
+                "INSERT INTO count_ft_docs (id, body) VALUES (@Id, @Body)",
+                Enumerable.Range(0, 4).Select(i => new { Id = Guid.NewGuid(), Body = $"alpha {i}" }));
+            await conn.ExecuteAsync(
+                $"""INSERT INTO "{ftTable}" (id, "{ftCol}") SELECT id, to_tsvector('simple', body) FROM count_ft_docs;""");
+        }
+
+        var sc = new ServiceCollection();
+        sc.AddLogging();
+        sc.AddFerret(o => o.ScanAssembly(typeof(CountFtDoc).Assembly).UseTrigramSearch()
+            .UseFullTextSearch(f => f.DefaultConfig = "simple"));
+        var sp = sc.BuildServiceProvider();
+
+        await using var session = new DapperSession(
+            _ => Task.FromResult<DbConnection>(new NpgsqlConnection(_fx.ConnectionString)),
+            sp.GetRequiredService<ISqlDialect>());
+        return await sp.GetRequiredService<IFerretEngine>().SearchOffsetAsync<CountFtDoc, Guid>(session, query);
     }
 
     private async Task<(OffsetResult<CountTrgmDoc> Result, IReadOnlyList<string> Statements)> Run(PagedQuery<CountTrgmDoc, Guid> query)

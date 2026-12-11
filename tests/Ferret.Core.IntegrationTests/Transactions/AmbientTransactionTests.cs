@@ -317,7 +317,7 @@ public class AmbientTransactionTests
     }
 
     private static PagedQuery<TxDoc, Guid> Query(string? term) =>
-        new() { Mode = PaginationMode.Offset, Search = term, Limit = 10 };
+        new() { Mode = PaginationMode.Offset, Search = term, Limit = 10, RequestTotalCount = true };
 
     private ServiceProvider Services()
     {

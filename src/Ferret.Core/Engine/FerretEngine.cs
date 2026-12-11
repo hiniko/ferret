@@ -618,7 +618,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         float[]? searchVector, int limit, int offset, bool hasCandidateIds,
         EntityMetadata meta, IReadOnlyList<string>? candidateKeyParameterNames,
         string? resolvedVectorColumn, IReadOnlyList<string> searchFields,
-        SqlFragment? candidatePredicate)
+        SqlFragment? candidatePredicate, bool includeCount)
     {
         var keyColumns = meta.IsComposite ? meta.Key.Select(k => k.ColumnName).ToList() : null;
         var predicateSql = candidatePredicate?.Sql;
@@ -639,6 +639,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 KeyColumns = keyColumns,
                 CandidateKeyParameterNames = hasCandidateIds ? candidateKeyParameterNames : null,
                 CandidatePredicateSql = predicateSql,
+                IncludeTotalCount = includeCount,
             });
         }
 
@@ -914,6 +915,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var connection = await session.OpenConnectionAsync(ct);
 
         var candidateKeys = query.CandidateKeys?.ToList();
+        var counted = query.RequestTotalCount || backend is VectorSearchBackend; // Task 5 drops the vector clause
 
         // Filter pushdown: compile Filter into a parameterised predicate (aliased against the
         // base table as "e") and pass it through to the backend's candidates CTE instead of
@@ -933,7 +935,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 Items = [],
                 Limit = limit,
                 Page = page,
-                TotalCount = 0,
+                TotalCount = counted ? 0 : null,
                 HasMore = false,
                 HasPrev = page > 0,
             };
@@ -955,9 +957,9 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var fragment = BuildSearchFragment(
             backend, model, session.Dialect, query.Search!.Trim(),
-            searchVector, limit, offset, candidateKeys is not null,
+            searchVector, vectorBackend is null ? limit + 1 : limit, offset, candidateKeys is not null,
             meta, candidateKeyParameterNames, resolvedVectorColumn, query.SearchFields,
-            candidatePredicate);
+            candidatePredicate, counted);
 
         var executionParams = fragment.Parameters.ToList();
         if (vectorBackend is not null && searchVector is not null)
@@ -997,32 +999,37 @@ internal sealed partial class FerretEngine : IFerretEngine
         else
         {
             (rankedIds, totalCount) = await ExecuteIdsAndCountNamedAsync<TKey>(
-                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, readCount: true, ct,
+                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, readCount: counted, ct,
                 efSearch: vectorBackend?.Options.EfSearch);
         }
-        backendActivity?.SetTag(Tags.RowCount, rankedIds.Count);
+        // Vector keeps the exact-limit fetch (and a count-derived HasMore) until Task 5 moves it to
+        // limit+1: its unordered KNN subquery reorders ties when the LIMIT changes.
+        var (pageIds, hasMore) = vectorBackend is null
+            ? SplitExtraRow(rankedIds, limit)
+            : (rankedIds, totalCount > (page + 1) * limit);
+        backendActivity?.SetTag(Tags.RowCount, pageIds.Count);
 
-        if (rankedIds.Count == 0)
+        if (pageIds.Count == 0)
         {
             return new OffsetResult<T>
             {
                 Items = [],
                 Limit = limit,
                 Page = page,
-                TotalCount = totalCount,
+                TotalCount = counted ? totalCount ?? 0 : null,
                 HasMore = false,
                 HasPrev = page > 0,
             };
         }
 
-        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
+        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, pageIds, query.DisabledBaseFilters, ct);
         return new OffsetResult<T>
         {
             Items = ordered,
             Limit = limit,
             Page = page,
-            TotalCount = totalCount,
-            HasMore = totalCount > (page + 1) * limit,
+            TotalCount = counted ? totalCount : null,
+            HasMore = hasMore,
             HasPrev = page > 0,
         };
     }

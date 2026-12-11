@@ -10,6 +10,34 @@ public sealed class FullTextSqlBuilderTests
     private static readonly ISqlDialect Dialect = new PostgresDialect();
     private static readonly FullTextOptions Opts = new();
 
+    private static FullTextSqlContext CountCtx(bool includeCount) => new()
+    {
+        SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
+        Groups =
+        [
+            new() { Name = "content", FullTextConfig = "english", Reindex = ReindexMode.Inline,
+                    Properties = [ new() { PropertyName = "Name", ColumnName = "name", Weight = FullTextWeightBucket.A } ] },
+        ],
+        Limit = 10, Offset = 0, IncludeTotalCount = includeCount,
+    };
+
+    [Fact]
+    public void Ranking_omits_count_unless_requested()
+    {
+        var sql = new FullTextSqlBuilder(Dialect, Opts).BuildRanking(CountCtx(false)).Sql;
+        sql.Should().NotContain("total_count");
+
+        var empty = new FullTextSqlBuilder(Dialect, Opts).BuildRanking(CountCtx(false) with { Groups = [] }).Sql;
+        empty.Should().NotContain("total_count");
+    }
+
+    [Fact]
+    public void Ranking_with_IncludeTotalCount_keeps_window()
+    {
+        new FullTextSqlBuilder(Dialect, Opts).BuildRanking(CountCtx(true)).Sql
+            .Should().Contain("COUNT(*) OVER() AS total_count");
+    }
+
     [Fact]
     public void Single_group_emits_expected_sql()
     {

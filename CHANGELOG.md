@@ -13,6 +13,8 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - **Breaking:** the wire `count` parameter and `OffsetApiQuery.Count` default to `false`. Send `count=true` for a total.
 - **Breaking (behaviour):** listing queries (no `Search`) count only with `RequestTotalCount = true`; before, Core counted every query and ignored the flag. Consumer action: set `RequestTotalCount` where a total is needed.
 - `HasMore` on the listing path is taken from one extra fetched row (`limit + 1`), so an exact last page reports `HasMore == false`.
+- **Breaking (behaviour):** full-text search counts only with `RequestTotalCount = true`; `TotalCount` is null otherwise. Consumer action: set `RequestTotalCount` where a total is needed.
+- `HasMore` on the full-text path is taken from one extra fetched row (`limit + 1`).
 - A past-the-end listing page runs no probe query unless counted.
 
 ## [0.3.0] - 2026-12-11
