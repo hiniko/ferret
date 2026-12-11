@@ -166,8 +166,8 @@ public class PagedSqlBuilderTests
             new SortClause { Field = "Name", Direction = SortDirection.Ascending },
             meta);
 
-        var sql = PagedSqlBuilder.BuildSelectIdsAndCount(
-            meta, new[] { filter }, new[] { sort }, page: 2, pageSize: 10, candidateIds: null).Sql;
+        var sql = PagedSqlBuilder.BuildSelectIds(
+            meta, new[] { filter }, new[] { sort }, offset: 20, fetch: 10, candidateIds: null, includeCount: true).Sql;
 
         sql.Should().Contain("SELECT \"id\"");
         sql.Should().Contain("COUNT(*) OVER() AS total_count");
@@ -177,12 +177,22 @@ public class PagedSqlBuilderTests
     }
 
     [Fact]
+    public void BuildSelectIds_without_count_fetches_one_extra()
+    {
+        var sql = PagedSqlBuilder.BuildSelectIds(
+            Build(), [], [], offset: 4, fetch: 3, candidateIds: null, includeCount: false).Sql;
+
+        sql.Should().NotContain("total_count");
+        sql.TrimEnd().Should().EndWith("LIMIT 3 OFFSET 4");
+    }
+
+    [Fact]
     public void Build_select_with_candidate_ids_adds_any_predicate()
     {
         var meta = Build();
-        var sql = PagedSqlBuilder.BuildSelectIdsAndCount(
-            meta, [], [], page: 0, pageSize: 25,
-            candidateIds: new object[] { Guid.NewGuid() }).Sql;
+        var sql = PagedSqlBuilder.BuildSelectIds(
+            meta, [], [], offset: 0, fetch: 25,
+            candidateIds: new object[] { Guid.NewGuid() }, includeCount: true).Sql;
 
         sql.Should().Contain("\"id\" = ANY(@candidate_ids)");
     }

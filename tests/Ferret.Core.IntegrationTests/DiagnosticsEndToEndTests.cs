@@ -41,6 +41,7 @@ public class DiagnosticsEndToEndTests
             Mode = PaginationMode.Offset,
             Limit = 25,
             Page = 1,
+            RequestTotalCount = true,
             Filter = [new FilterClause { Field = "Name", Operator = FilterOperator.Equals, Value = "Blue Widget" }],
         });
 

@@ -131,13 +131,14 @@ internal static class PagedSqlBuilder
         return new SqlFragment($"{col} {dir}", []);
     }
 
-    public static SqlFragment BuildSelectIdsAndCount(
+    public static SqlFragment BuildSelectIds(
         EntityMetadata meta,
         IReadOnlyList<SqlFragment> filterFragments,
         IReadOnlyList<SqlFragment> sortFragments,
-        int page,
-        int pageSize,
-        object[]? candidateIds)
+        int offset,
+        int fetch,
+        object[]? candidateIds,
+        bool includeCount)
     {
         ArgumentNullException.ThrowIfNull(meta);
         var sql = new StringBuilder();
@@ -145,7 +146,8 @@ internal static class PagedSqlBuilder
 
         var idCol = meta.Dialect.QuoteIdentifier(meta.IdColumnName);
         sql.Append("SELECT ").Append(idCol);
-        sql.Append(", ").Append(meta.Dialect.CountOverWindow()).AppendLine(" AS total_count");
+        if (includeCount) sql.Append(", ").Append(meta.Dialect.CountOverWindow()).Append(" AS total_count");
+        sql.AppendLine();
         sql.Append("FROM ").AppendLine(meta.QuotedTable);
 
         var where = new List<string>();
@@ -159,7 +161,7 @@ internal static class PagedSqlBuilder
 
         var order = sortFragments.Select(s => s.Sql).Append($"{idCol} ASC").ToList();
         sql.Append("ORDER BY ").AppendLine(string.Join(", ", order));
-        sql.Append(meta.Dialect.PagingClause(pageSize, page * pageSize));
+        sql.Append(meta.Dialect.PagingClause(fetch, offset));
         return new SqlFragment(sql.ToString(), parameters);
     }
 
