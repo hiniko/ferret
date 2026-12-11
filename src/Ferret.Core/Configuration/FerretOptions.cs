@@ -74,6 +74,7 @@ public sealed class FerretOptions
     /// Schema holding Ferret's own objects (<c>ferret_reindex_jobs</c>, <c>ferret_vector_versions</c>).
     /// Default <c>public</c>. Created by the Ferret DDL when it is not <c>public</c>.
     /// </summary>
+    /// <remarks>Case-sensitive: Ferret quotes the name, so <c>Public</c> is a different schema from <c>public</c>.</remarks>
     public FerretOptions UseFerretSchema(string schema)
     {
         if (string.IsNullOrWhiteSpace(schema))

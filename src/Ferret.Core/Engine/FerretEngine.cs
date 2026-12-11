@@ -999,7 +999,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         // SourceScoping.Always), decide whether to run the ranking query as an exact scan
         // (index disabled) or through the index with iterative_scan.
         List<TKey> rankedIds;
-        int? totalCount = null; // vector never counts
+        int? totalCount = null; // set only when the ranking query read a count; never for vector
         if (vectorBackend is not null && candidatePredicate is { } predicateForRouting)
         {
             // The exact scan gets the distance-then-key window (ties page deterministically); the

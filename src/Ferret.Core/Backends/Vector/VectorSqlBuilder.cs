@@ -113,13 +113,13 @@ internal sealed class VectorSqlBuilder
         var sql = $"""
             {preSql}SELECT {outerKeyList}
             FROM (
-                SELECT {innerKeyList}, {distance} AS distance
+                SELECT {innerKeyList}, {distance} AS ferret_distance
                 FROM {sidecar} s
                 WHERE {where}
                 ORDER BY {innerOrder}
                 LIMIT {ctx.Limit} OFFSET {ctx.Offset}
             ) knn
-            ORDER BY knn.distance, {outerKeyList}
+            ORDER BY knn.ferret_distance, {outerKeyList}
             """;
 
         return new SearchSqlFragment(sql, Array.Empty<KeyValuePair<string, object?>>());
@@ -184,9 +184,9 @@ internal sealed class VectorSqlBuilder
 
         // Inner ORDER BY <=> LIMIT is required so Postgres uses the HNSW index scan.
         var sql = $"""
-            SELECT {outerKeyList}, row_number() OVER (ORDER BY v.distance, {outerKeyList}) AS rnk
+            SELECT {outerKeyList}, row_number() OVER (ORDER BY v.ferret_distance, {outerKeyList}) AS rnk
             FROM (
-                SELECT {innerKeyList}, {distanceExpr} AS distance
+                SELECT {innerKeyList}, {distanceExpr} AS ferret_distance
                 FROM {sidecar} s
                 WHERE {where}
                 ORDER BY {distanceExpr}

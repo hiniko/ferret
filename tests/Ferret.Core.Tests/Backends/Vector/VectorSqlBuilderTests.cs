@@ -32,7 +32,27 @@ public class VectorSqlBuilderTests
         // Index path: the window orders by distance alone, so HNSW can serve it; the page is
         // re-sorted with the key for a stable order within it.
         frag.Sql.Should().Contain("ORDER BY s.\"content_embedding\" <=> (@qvec)::vector\n");
-        frag.Sql.Should().Contain("ORDER BY knn.distance, knn.\"id\"");
+        frag.Sql.Should().Contain("ORDER BY knn.ferret_distance, knn.\"id\"");
+    }
+
+    [Fact]
+    public void Key_column_named_distance_does_not_collide_with_the_internal_alias()
+    {
+        var builder = new VectorSqlBuilder(new PostgresDialect(), new VectorOptions());
+        var frag = builder.BuildRanking(new VectorSqlContext
+        {
+            SidecarTable = "products_vec",
+            GroupColumn = "content_embedding",
+            IdColumn = "distance",
+            Limit = 26,
+            Offset = 0,
+            QueryVectorParameterName = "@qvec",
+            EfSearch = 40,
+        });
+
+        frag.Sql.Should().Contain("AS ferret_distance");
+        frag.Sql.Should().NotContain("AS distance");
+        frag.Sql.Should().Contain("ORDER BY knn.ferret_distance, knn.\"distance\"");
     }
 
     [Fact]
@@ -53,7 +73,7 @@ public class VectorSqlBuilderTests
 
         // Exact scan: ties are cut by key inside the window, so none straddle a page boundary.
         frag.Sql.Should().Contain("ORDER BY s.\"content_embedding\" <=> (@qvec)::vector, s.\"id\"\n");
-        frag.Sql.Should().Contain("ORDER BY knn.distance, knn.\"id\"");
+        frag.Sql.Should().Contain("ORDER BY knn.ferret_distance, knn.\"id\"");
     }
 
     [Fact]

@@ -231,7 +231,7 @@ internal static class PagedSqlBuilder
                 raw = cursor.SortKeys[i];
                 clr = meta.ClrTypeByPropertyName[sortWithTiebreaker[i].Field];
                 // ponytail: a property declared non-null in C# but holding NULL in the DB is treated as
-                // non-null: paging ends early at the first NULL. Unknown (oblivious) counts as nullable.
+                // non-null: paging ends early at the first NULL (consumer action: annotate nullable sort columns as nullable, `string?`). Unknown (oblivious) counts as nullable.
                 nullable[i] = (!clr.IsValueType || Nullable.GetUnderlyingType(clr) is not null)
                     && (meta.EntityType?.GetProperty(sortWithTiebreaker[i].Field) is not { } prop || AllowsNull(prop));
             }
