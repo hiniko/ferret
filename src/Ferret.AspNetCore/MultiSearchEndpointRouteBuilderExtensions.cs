@@ -1,4 +1,4 @@
-using Ferret.Abstractions.Querying;
+using Ferret.AspNetCore.Binding;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OpenApi;
@@ -28,80 +28,11 @@ public static class MultiSearchEndpointRouteBuilderExtensions
 
         var builder = endpoints.MapGet(pattern, async (HttpContext httpContext, CancellationToken ct) =>
         {
-            var qs = httpContext.Request.Query;
-
-            var search = qs["q"].ToString();
-            if (string.IsNullOrWhiteSpace(search))
-            {
-                return Results.Problem(detail: "q is required.", statusCode: StatusCodes.Status400BadRequest);
-            }
-
-            var limit = options.DefaultPerEntityLimit;
-            if (qs.TryGetValue("limit", out var rawLimit) && rawLimit.Count > 0)
-            {
-                if (!int.TryParse(rawLimit[0], out limit) || limit < 1)
-                {
-                    return Results.Problem(detail: $"limit must be a positive integer; got '{rawLimit[0]}'.",
-                        statusCode: StatusCodes.Status400BadRequest);
-                }
-                if (limit > options.MaxPerEntityLimit)
-                {
-                    return Results.Problem(detail: $"limit exceeds maximum ({options.MaxPerEntityLimit})",
-                        statusCode: StatusCodes.Status400BadRequest);
-                }
-            }
-
-            string[]? types = null;
-            if (qs.TryGetValue("types", out var rawTypes) && rawTypes.Count > 0)
-            {
-                types = rawTypes
-                    .SelectMany(v => (v ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    .ToArray();
-                if (types.Length == 0)
-                {
-                    types = null;
-                }
-            }
-
-            var query = new MultiSearchQuery
-            {
-                Search = search,
-                PerEntityLimit = limit,
-                Entities = options.Definitions,
-                Types = types,
-            };
-
-            var service = httpContext.RequestServices.GetRequiredService<IFerretQueryService>();
             try
             {
-                var result = await service.MultiSearchAsync(query, ct);
-                if (options.Shaper is not null)
-                {
-                    return Results.Json(options.Shaper(result));
-                }
-
-                // Hits are partially-populated entities; only the projected members go on the wire,
-                // looked up by the hit's runtime type and named per the app's JSON naming policy.
-                var policy = httpContext.RequestServices
-                    .GetService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()
-                    ?.Value.SerializerOptions.PropertyNamingPolicy;
-                return Results.Json(new MultiSearchApiResponse
-                {
-                    Groups = result.Groups.Select(g => new MultiSearchApiGroup
-                    {
-                        EntityType = g.EntityType,
-                        Hits = g.Hits.Select(IReadOnlyDictionary<string, object?> (h) =>
-                        {
-                            var fields = options.HitShapes[h.GetType()];
-                            var shaped = new Dictionary<string, object?>(fields.Count);
-                            foreach (var field in fields)
-                            {
-                                shaped[policy?.ConvertName(field.MemberName) ?? field.MemberName] = field.Getter(h);
-                            }
-                            return shaped;
-                        }).ToList(),
-                    }).ToList(),
-                });
+                var ms = ActivatorUtilities.GetServiceOrCreateInstance<FerretMultiSearch>(httpContext.RequestServices);
+                return Results.Json(await ms.SearchAsync(
+                    QueryStringQueryBinder.BindMultiSearch(httpContext.Request.Query), options, null, ct));
             }
             catch (FerretQueryException ex)
             {

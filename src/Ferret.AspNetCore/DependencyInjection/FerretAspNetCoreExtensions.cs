@@ -20,6 +20,7 @@ public static class FerretAspNetCoreExtensions
         this IServiceCollection services, Action<FerretAspNetCoreOptions>? configure = null)
     {
         services.AddSingleton<PaginationDefaultsResolver>();
+        services.TryAddScoped<FerretMultiSearch>();
         return AddFieldNames(services, configure);
     }
 
@@ -37,6 +38,7 @@ public static class FerretAspNetCoreExtensions
     public static IServiceCollection AddFerretMvcBinding(
         this IServiceCollection services, Action<FerretAspNetCoreOptions>? configure = null)
     {
+        services.TryAddScoped<FerretMultiSearch>();
         services.Configure<MvcOptions>(o =>
         {
             o.ModelBinderProviders.Insert(0, new FerretQueryModelBinderProvider());

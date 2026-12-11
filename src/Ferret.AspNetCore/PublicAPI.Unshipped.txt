@@ -13,3 +13,24 @@ static Ferret.AspNetCore.FieldNames.FerretFieldNames.SnakeCase.get -> Ferret.Asp
 Ferret.AspNetCore.FerretProblemDetailsFilter
 Ferret.AspNetCore.FerretProblemDetailsFilter.FerretProblemDetailsFilter() -> void
 Ferret.AspNetCore.FerretProblemDetailsFilter.OnException(Microsoft.AspNetCore.Mvc.Filters.ExceptionContext! context) -> void
+Ferret.AspNetCore.FerretMultiSearch
+Ferret.AspNetCore.FerretMultiSearch.FerretMultiSearch(Ferret.Abstractions.Querying.IFerretQueryService! queries, System.IServiceProvider! services) -> void
+Ferret.AspNetCore.FerretMultiSearch.SearchAsync(Ferret.AspNetCore.MultiSearchApiQuery! request, Ferret.AspNetCore.MultiSearchEndpointOptions! options, System.Action<Ferret.AspNetCore.MultiSearchRequestFilters!>? filters = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<object!>!
+Ferret.AspNetCore.MultiSearchApiQuery
+Ferret.AspNetCore.MultiSearchApiQuery.Limit.get -> int?
+Ferret.AspNetCore.MultiSearchApiQuery.Limit.init -> void
+Ferret.AspNetCore.MultiSearchApiQuery.MultiSearchApiQuery() -> void
+Ferret.AspNetCore.MultiSearchApiQuery.Q.get -> string?
+Ferret.AspNetCore.MultiSearchApiQuery.Q.init -> void
+Ferret.AspNetCore.MultiSearchApiQuery.Types.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Ferret.AspNetCore.MultiSearchApiQuery.Types.init -> void
+Ferret.AspNetCore.MultiSearchRequestFilters
+Ferret.AspNetCore.MultiSearchRequestFilters.For<T>(params Ferret.Abstractions.Models.FilterClause![]! clauses) -> Ferret.AspNetCore.MultiSearchRequestFilters!
+Ferret.AspNetCore.MultiSearchRequestFilters.MultiSearchRequestFilters() -> void
+Ferret.AspNetCore.MultiSearchApiQuery.<Clone>$() -> Ferret.AspNetCore.MultiSearchApiQuery!
+Ferret.AspNetCore.MultiSearchApiQuery.Equals(Ferret.AspNetCore.MultiSearchApiQuery? other) -> bool
+override Ferret.AspNetCore.MultiSearchApiQuery.Equals(object? obj) -> bool
+override Ferret.AspNetCore.MultiSearchApiQuery.GetHashCode() -> int
+override Ferret.AspNetCore.MultiSearchApiQuery.ToString() -> string!
+static Ferret.AspNetCore.MultiSearchApiQuery.operator !=(Ferret.AspNetCore.MultiSearchApiQuery? left, Ferret.AspNetCore.MultiSearchApiQuery? right) -> bool
+static Ferret.AspNetCore.MultiSearchApiQuery.operator ==(Ferret.AspNetCore.MultiSearchApiQuery? left, Ferret.AspNetCore.MultiSearchApiQuery? right) -> bool

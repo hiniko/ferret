@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 namespace Ferret.AspNetCore.Binding;
 
 /// <summary>
-/// Binds <see cref="OffsetApiQuery"/> and <see cref="CursorApiQuery"/> action parameters
+/// Binds <see cref="OffsetApiQuery"/>, <see cref="CursorApiQuery"/> and <see cref="MultiSearchApiQuery"/> action parameters
 /// straight from the query string, bypassing MVC's complex-object binder.
 /// </summary>
 /// <remarks>
@@ -27,6 +27,9 @@ public sealed class FerretQueryModelBinderProvider : IModelBinderProvider
 
         if (context.Metadata.ModelType == typeof(CursorApiQuery))
             return new FerretQueryModelBinder(static (q, n) => QueryStringQueryBinder.BindCursor(q, n));
+
+        if (context.Metadata.ModelType == typeof(MultiSearchApiQuery))
+            return new FerretQueryModelBinder(static (q, _) => QueryStringQueryBinder.BindMultiSearch(q));
 
         return null;
     }

@@ -40,6 +40,31 @@ internal static class QueryStringQueryBinder
         };
     }
 
+    public static MultiSearchApiQuery BindMultiSearch(IQueryCollection query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        int? limit = null;
+        if (query.TryGetValue("limit", out var rawLimit) && rawLimit.Count > 0)
+        {
+            // Only the first value counts, as before.
+            if (!int.TryParse(rawLimit[0], out var parsed))
+            {
+                throw new FerretQueryException("limit", $"must be a positive integer; got '{rawLimit[0]}'");
+            }
+            limit = parsed;
+        }
+
+        return new MultiSearchApiQuery
+        {
+            Q = query["q"].ToString(),
+            Types = query["types"]
+                .SelectMany(v => (v ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                .ToArray(),
+            Limit = limit,
+        };
+    }
+
     private static string? String(IQueryCollection query, string key)
     {
         var value = query[key].ToString();
