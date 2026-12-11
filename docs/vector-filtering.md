@@ -175,7 +175,8 @@ distances are ordered by key, so walking the pages returns every row exactly onc
 the HNSW index path is approximate, like the index itself: each page is a separate index walk, so a
 row near a page boundary can repeat or be skipped, and pages past the 1000-row `ef_search` cap can
 come back short. Under `AlwaysIndex` without iterative scan, a selective filter can also return a
-short page. The vector short-page warning log no longer exists.
+short page. Rows with identical embeddings (boilerplate bodies) can also short-page the index
+path; to be measured in step 2. The vector short-page warning log no longer exists.
 
 The same window applies to a hybrid query's vector leg on the HNSW path: it returns at most
 `hnsw.ef_search` candidates, so a leg deeper than that (offset + limit × `CandidateDepth`) gets

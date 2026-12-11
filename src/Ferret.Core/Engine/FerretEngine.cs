@@ -60,8 +60,8 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidOperationException(
                 $"SearchOffsetAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Offset}.");
 
-        if (query.Limit < 1)
-            throw new FerretQueryException("limit", "must be at least 1");
+        if (query.Limit is < 1 or int.MaxValue)
+            throw new FerretQueryException("limit", "must be between 1 and 2147483646");
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
         ValidateAuthoritativeFilters(query, meta);
@@ -128,8 +128,8 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidOperationException(
                 $"SearchCursorAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Cursor}.");
 
-        if (query.Limit < 1)
-            throw new FerretQueryException("limit", "must be at least 1");
+        if (query.Limit is < 1 or int.MaxValue)
+            throw new FerretQueryException("limit", "must be between 1 and 2147483646");
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
         ValidateAuthoritativeFilters(query, meta);
@@ -283,7 +283,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidCursorException("cursor offset exceeds the maximum search-cursor offset; restart without cursor");
         parent?.SetTag(Tags.CursorDir, "forward");
 
-        var result = await ExecuteOffsetSearchCoreAsync<T, TKey>(session, model, meta, query, baseClauses, offset, limit, ct);
+        var result = await ExecuteOffsetSearchCoreAsync<T, TKey>(session, model, meta, query with { RequestTotalCount = false }, baseClauses, offset, limit, ct);
         var items = result.Items;
 
         var (nextCursor, hasMore) = ComputeNextSearchCursor(offset, limit, result.HasMore, maxOffset, fp);
@@ -384,10 +384,8 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var rankedIds = await ExecuteIdReaderAsync<TKey>(
             connection, session.CurrentTransaction, "ferret.db.query.ids", commandText, allParams, meta.Key.Count, ct);
-        var totalCount = 0;
-
-        var fetchedExtra = rankedIds.Count > limit;
-        if (fetchedExtra) rankedIds = rankedIds.Take(limit).ToList();
+        var (page, fetchedExtra) = SplitExtraRow(rankedIds, limit);
+        rankedIds = page;
         if (direction == CursorDirection.Backward) rankedIds.Reverse();
 
         if (rankedIds.Count == 0)
@@ -435,7 +433,6 @@ internal sealed partial class FerretEngine : IFerretEngine
             hasPrev = decoded is not null;
         }
 
-        _ = totalCount;
         return new CursorResult<T>
         {
             Items = ordered,

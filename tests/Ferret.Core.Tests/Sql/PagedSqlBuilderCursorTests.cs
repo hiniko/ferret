@@ -327,6 +327,30 @@ public class PagedSqlBuilderCursorTests
     }
 
     [Fact]
+    public void Null_anchor_on_a_non_null_declared_string_takes_the_null_aware_form_not_a_400()
+    {
+        var meta = Build();
+        var sort = PagedSqlBuilder.EnsureTiebreaker(meta, [new SortClause { Field = "Name", Direction = SortDirection.Descending }]);
+        var cursor = new CursorPayload { SortKeys = [null], PrimaryKeys = [Guid.NewGuid().ToString("N")], Fingerprint = "fp" };
+
+        var fragment = PagedSqlBuilder.BuildCursorPredicate(meta, sort, cursor, CursorDirection.Forward, 0);
+
+        fragment.Sql.Should().Contain("\"name\" IS NOT NULL");
+    }
+
+    [Fact]
+    public void Null_anchor_on_a_non_nullable_value_type_is_rejected()
+    {
+        var meta = Build();
+        var sort = PagedSqlBuilder.EnsureTiebreaker(meta, [new SortClause { Field = "Rank", Direction = SortDirection.Ascending }]);
+        var cursor = new CursorPayload { SortKeys = [null], PrimaryKeys = [Guid.NewGuid().ToString("N")], Fingerprint = "fp" };
+
+        var act = () => PagedSqlBuilder.BuildCursorPredicate(meta, sort, cursor, CursorDirection.Forward, 0);
+
+        act.Should().Throw<InvalidCursorException>();
+    }
+
+    [Fact]
     public void Non_nullable_string_sort_takes_the_row_value_form() =>
         ForwardSql<Widget>("Name", "Brass Hammer").Should().Be("(\"name\", \"id\") > (@p0, @p1)");
 

@@ -230,8 +230,11 @@ internal static class PagedSqlBuilder
             {
                 raw = cursor.SortKeys[i];
                 clr = meta.ClrTypeByPropertyName[sortWithTiebreaker[i].Field];
-                // ponytail: a property declared non-null in C# but holding NULL in the DB is treated as
-                // non-null: paging ends early at the first NULL (consumer action: annotate nullable sort columns as nullable, `string?`). Unknown (oblivious) counts as nullable.
+                // ponytail: a property declared non-null in C# is treated as non-null (row-value form, can seek
+                // a btree). If the DB holds NULL there, paging still works but takes the null-aware OR form
+                // once a NULL anchor appears, losing the index seek; ASC from a non-null anchor ends early at
+                // the NULLs. Consumer action: annotate nullable sort columns as nullable (`string?`).
+                // Unknown (oblivious) counts as nullable.
                 nullable[i] = (!clr.IsValueType || Nullable.GetUnderlyingType(clr) is not null)
                     && (meta.EntityType?.GetProperty(sortWithTiebreaker[i].Field) is not { } prop || AllowsNull(prop));
             }
@@ -246,7 +249,11 @@ internal static class PagedSqlBuilder
             }
             if (raw is null)
             {
-                if (!nullable[i]) throw new InvalidCursorException(Invalid);
+                // Forged on a key or a non-nullable value type: reject. On a reference type declared
+                // non-null the DB holds NULL anyway, so take the null-aware form rather than 400 every time.
+                if (i >= cursor.SortKeys.Count || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null))
+                    throw new InvalidCursorException(Invalid);
+                nullable[i] = true;
                 continue;
             }
             try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true)); }

@@ -7,17 +7,17 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ## [0.4.0] - Unreleased
 
-### Added
-
-- `SearchContext.IncludeTotalCount`: when true, a backend's ranking query MUST project `total_count` (`COUNT(*) OVER()`) at ordinal `keyCount`, after the key columns; when false it must not. Custom `ISearchBackend` implementations honour it.
-
 ### Breaking
 
 - **Counting is opt-in.** Set `count=true` / `RequestTotalCount = true` on listing, full-text and trigram queries that show a total. Before, Core counted every query and ignored the flag; the wire `count` parameter and `OffsetApiQuery.Count` now default to `false`. Consumer action: set the flag wherever a total is shown.
-- **`OffsetResult<T>.TotalCount` is `int?`**, null when no count ran. Consumer action: handle null (for example `TotalCount ?? 0`, as the ExistingApi sample's `ApiPage` mapping does), or request the count.
+- **`OffsetResult<T>.TotalCount` is `int?`**, null when no count ran. Consumer action: handle null (for example `TotalCount ?? 0`, as the ExistingApi sample's `ApiPage` mapping does), or request the count. On the wire, JSON now carries `"totalCount": null` when uncounted and OpenAPI-generated clients see a nullable type (TypeScript `number` becomes `number | null`): regenerate clients or handle null.
 - **Vector and hybrid search never count:** `TotalCount` is always null and `RequestTotalCount` is ignored (no error). Consumer action: stop reading `TotalCount` on those searches. `HasMore` comes from one extra fetched row.
 - **Core rejects `Limit < 1`** with `FerretQueryException` (field `limit`); before, it was unchecked outside ASP.NET. Consumer action: pass a limit of at least 1.
 - **`CursorPayload.SortKeys` is `IReadOnlyList<string?>`;** `null` marks an anchor row whose sort value was SQL NULL (0.3.0 wrote `""`). The cursor version is unchanged, so a cursor minted by 0.3.0 at a NULL anchor fails once with 400 (`InvalidCursorException`) or, on a string column, pages on from `""` and may repeat rows. Consumer action: restart paging without a cursor; code that reads `SortKeys` handles null.
+
+### Added
+
+- `SearchContext.IncludeTotalCount`: when true, a backend's ranking query MUST project `total_count` (`COUNT(*) OVER()`) at ordinal `keyCount`, after the key columns; when false it must not. Custom `ISearchBackend` implementations honour it.
 
 ### Changed
 
@@ -26,7 +26,8 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - Vector offset paging no longer evaluates the whole filtered set. `hnsw.ef_search` is raised to cover `offset + limit + 1` (capped at 1000), for vector and for the hybrid vector arm, scoped or not. On the HNSW index path offset paging is approximate; the exact scan orders tied distances by key. The hybrid fused page is ordered by RRF score then key.
 - Removed the vector short-page warning log.
 - `totalCount` is always present on the wire, `null` when uncounted, even under `WhenWritingNull`. The OpenAPI `count` text says counting is opt-in.
-- Keyset cursor ORDER BY spells out `NULLS LAST` (ascending) / `NULLS FIRST` (descending), Postgres's defaults. A user sort on a `Nullable<T>`, `string?` or nullable-oblivious reference-type column takes the expanded OR predicate instead of the row-value comparison. A property declared non-null in C# (`string Name` with nullable reference types enabled) keeps the row-value form, which can seek a btree index, but if it holds NULL in the database, paging ends early at the first NULL. Consumer action: annotate nullable sort columns as nullable (`string?`).
+- Keyset cursor ORDER BY spells out `NULLS LAST` (ascending) / `NULLS FIRST` (descending), Postgres's defaults. A user sort on a `Nullable<T>`, `string?` or nullable-oblivious reference-type column takes the expanded OR predicate instead of the row-value comparison. A property declared non-null in C# (`string Name` with nullable reference types enabled) keeps the row-value form, which can seek a btree index, but if it holds NULL in the database, paging still works and takes the null-aware form once a NULL anchor appears (losing the index seek); ascending from a non-null anchor still ends early at the first NULL. Consumer action: annotate nullable sort columns as nullable (`string?`).
+- 0.3.0's known limitation "vector with a base filter never uses HNSW" may no longer hold now that the candidates CTE is inlined (it is referenced once). Unverified; pending re-measurement in step 2.
 - The internal vector SQL alias is now `ferret_distance`, so an entity column named `distance` works.
 
 ### Fixed

@@ -72,6 +72,7 @@ public class PageNumberingTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
+    [InlineData(int.MaxValue)]
     public async Task Offset_limit_below_one_is_rejected(int limit)
     {
         var act = () => Run(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Offset, Limit = limit });
@@ -82,6 +83,7 @@ public class PageNumberingTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
+    [InlineData(int.MaxValue)]
     public async Task Cursor_limit_below_one_is_rejected(int limit)
     {
         var act = () => RunCursor(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Cursor, Limit = limit });

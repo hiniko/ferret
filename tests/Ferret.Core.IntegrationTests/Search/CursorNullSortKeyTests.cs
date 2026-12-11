@@ -37,6 +37,14 @@ public class CursorNullSortKeyTests : IAsyncLifetime
         [Sortable] public string Category { get; init; } = "";
     }
 
+    // Declared non-null (NRT) over a column that holds NULLs: the annotation mismatch.
+    [SearchableEntity(Table = "cursor_null_sort_docs")]
+    public sealed class NonNullDeclaredDoc : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; init; }
+        [Sortable] public string Title { get; init; } = null!; // null! so Dapper hydrates NULL, not a default
+    }
+
     private static readonly DateTimeOffset T0 = new(2026, 5, 1, 0, 0, 0, TimeSpan.Zero);
 
     // 3 null PublishedAt, 2 null Title, repeated values in every column. With Limit = 2 the
@@ -110,6 +118,32 @@ public class CursorNullSortKeyTests : IAsyncLifetime
         }
 
         seen.Should().Equal(await ExpectedOrder(sort));
+    }
+
+    [Theory]
+    [InlineData("Title:asc")]
+    [InlineData("Title:desc")]
+    public async Task Non_null_declared_column_holding_nulls_pages_without_a_400(string sort)
+    {
+        var (engine, session) = await Setup();
+        await using var _ = session;
+
+        var seen = new List<Guid>();
+        string? cursor = null;
+        for (var guard = 0; guard < 20; guard++)
+        {
+            var r = await engine.SearchCursorAsync<NonNullDeclaredDoc, Guid>(session, new PagedQuery<NonNullDeclaredDoc, Guid>
+            {
+                Mode = PaginationMode.Cursor, Limit = 2, Cursor = cursor, Sort = ParseSort(sort),
+            });
+            seen.AddRange(r.Items.Select(i => i.Id));
+            if (!r.HasMore) break;
+            cursor = r.NextCursor;
+        }
+
+        // DESC (NULLS FIRST) walks every row. ASC from a non-null anchor may end early at the NULLs (documented).
+        seen.Should().OnlyHaveUniqueItems();
+        if (sort == "Title:desc") seen.Should().Equal(await ExpectedOrder(sort));
     }
 
     private static List<SortClause> ParseSort(string sort) => sort.Split(',')
