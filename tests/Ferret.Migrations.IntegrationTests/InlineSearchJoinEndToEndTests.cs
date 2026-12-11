@@ -69,6 +69,48 @@ public sealed class IjDbContext<TProduct>(DbContextOptions options) : DbContext(
     }
 }
 
+// N:1 inline: many products reference one category row.
+[SearchableEntity(Table = "ij_categories")]
+public sealed class IjCategory
+{
+    public Guid Id { get; init; }
+
+    [Searchable(Backend = SearchBackend.FullText, Group = "content", Weight = 1.0f)]
+    public string Name { get; init; } = "";
+}
+
+[SearchableEntity(Table = "ij_cat_products")]
+[SearchGroup("content", FullTextConfig = "simple")]
+public sealed class IjCatProduct : ISearchableEntity<Guid>
+{
+    public Guid Id { get; init; }
+
+    [Searchable(Backend = SearchBackend.FullText, Group = "content", Weight = 2.0f)]
+    public string Name { get; init; } = "";
+
+    public Guid? CategoryId { get; init; }
+
+    [SearchJoin(ForeignKey = "category_id", Sync = JoinSyncMode.Inline)]
+    public IjCategory? Category { get; init; }
+}
+
+public sealed class IjCatDbContext(DbContextOptions options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder mb)
+    {
+        mb.Entity<IjCatProduct>(e =>
+        {
+            e.ToTable("ij_cat_products");
+            e.HasKey(p => p.Id);
+            e.Property(p => p.Id).HasColumnName("id");
+            e.Property(p => p.Name).HasColumnName("name");
+            e.Property(p => p.CategoryId).HasColumnName("category_id");
+            e.Ignore(p => p.Category);
+        });
+        mb.UseFerretSearchableAnnotations(typeof(IjCatProduct).Assembly);
+    }
+}
+
 [Collection("postgres")]
 public class InlineSearchJoinEndToEndTests(PostgresFixture fx)
 {
@@ -223,6 +265,84 @@ public class InlineSearchJoinEndToEndTests(PostgresFixture fx)
         (await conn.QuerySingleAsync<int>("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ij\\_%'")).Should().Be(0);
     }
 
+    [Fact]
+    public async Task Inline_many_to_one_refreshes_owners_on_owner_and_lookup_writes()
+    {
+        await using var conn = await ResetCategoriesAsync();
+        await using var ctx = CatContext();
+        var model = Model(ctx);
+        await ApplyAsync(ctx, null, model);
+        MigrationApply.Differ(ctx).GetDifferences(model, Model(ctx)).Should().BeEmpty();
+
+        var (c1, c2, p1, p2) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await conn.ExecuteAsync(
+            "INSERT INTO ij_categories (id, name) VALUES (@c1, 'brakes'), (@c2, 'exhaust')", new { c1, c2 });
+
+        // INSERT of the owner picks up the referenced row.
+        await conn.ExecuteAsync(
+            "INSERT INTO ij_cat_products (id, name, category_id) VALUES (@p1, 'caliper', @c1), (@p2, 'rotor', @c1)",
+            new { p1, p2, c1 });
+        (await CatMatches(conn, p1, "brakes")).Should().BeTrue();
+        (await CatMatches(conn, p1, "caliper")).Should().BeTrue();
+
+        // Owner-local edit keeps the joined text.
+        await conn.ExecuteAsync("UPDATE ij_cat_products SET name = 'pad' WHERE id = @p1", new { p1 });
+        (await CatMatches(conn, p1, "pad")).Should().BeTrue();
+        (await CatMatches(conn, p1, "brakes")).Should().BeTrue();
+
+        // Lookup-row update refreshes every referencing owner.
+        await conn.ExecuteAsync("UPDATE ij_categories SET name = 'stopping' WHERE id = @c1", new { c1 });
+        (await CatMatches(conn, p1, "stopping")).Should().BeTrue();
+        (await CatMatches(conn, p2, "stopping")).Should().BeTrue();
+        (await CatMatches(conn, p2, "brakes")).Should().BeFalse();
+
+        // FK move: the owner now carries the new row's text.
+        await conn.ExecuteAsync("UPDATE ij_cat_products SET category_id = @c2 WHERE id = @p2", new { p2, c2 });
+        (await CatMatches(conn, p2, "exhaust")).Should().BeTrue();
+        (await CatMatches(conn, p2, "stopping")).Should().BeFalse();
+
+        (await conn.QuerySingleAsync<long>(
+            "SELECT count(*) FROM ferret_reindex_jobs WHERE entity = 'public.ij_cat_products'")).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("insert")]
+    [InlineData("move")]
+    public async Task Owner_write_racing_a_lookup_update_reads_the_committed_lookup_text(string write)
+    {
+        await using var conn = await ResetCategoriesAsync();
+        await using var ctx = CatContext();
+        await ApplyAsync(ctx, null, Model(ctx));
+        var (c1, c2, p) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await conn.ExecuteAsync(
+            "INSERT INTO ij_categories (id, name) VALUES (@c1, 'brakes'), (@c2, 'exhaust')", new { c1, c2 });
+        if (write == "move")
+            await conn.ExecuteAsync(
+                "INSERT INTO ij_cat_products (id, name, category_id) VALUES (@p, 'caliper', @c2)", new { p, c2 });
+
+        await using var t1Conn = new NpgsqlConnection(fx.ConnectionString);
+        await using var t2Conn = new NpgsqlConnection(fx.ConnectionString);
+        await t1Conn.OpenAsync();
+        await t2Conn.OpenAsync();
+        await using var t1 = await t1Conn.BeginTransactionAsync();
+        await using var t2 = await t2Conn.BeginTransactionAsync();
+
+        // T1's lookup trigger cannot see T2's uncommitted owner; T2 must wait for T1 instead
+        // of reading the old name (its FK check's KEY SHARE does not conflict with T1).
+        await t1Conn.ExecuteAsync("UPDATE ij_categories SET name = 'stopping' WHERE id = @c1", new { c1 }, t1);
+        var second = write == "insert"
+            ? t2Conn.ExecuteAsync(
+                "INSERT INTO ij_cat_products (id, name, category_id) VALUES (@p, 'caliper', @c1)", new { p, c1 }, t2)
+            : t2Conn.ExecuteAsync("UPDATE ij_cat_products SET category_id = @c1 WHERE id = @p", new { p, c1 }, t2);
+        await Task.Delay(500);
+        await t1.CommitAsync();
+        await second;
+        await t2.CommitAsync();
+
+        (await CatMatches(conn, p, "stopping")).Should().BeTrue();
+        (await CatMatches(conn, p, "brakes")).Should().BeFalse();
+    }
+
     private IjDbContext<T> Context<T>() where T : class =>
         new(new DbContextOptionsBuilder<IjDbContext<T>>()
             .UseNpgsql(fx.ConnectionString).EnableServiceProviderCaching(false).Options);
@@ -253,6 +373,34 @@ public class InlineSearchJoinEndToEndTests(PostgresFixture fx)
             );");
         return conn;
     }
+
+    private IjCatDbContext CatContext() =>
+        new(new DbContextOptionsBuilder<IjCatDbContext>()
+            .UseNpgsql(fx.ConnectionString).EnableServiceProviderCaching(false).Options);
+
+    private async Task<NpgsqlConnection> ResetCategoriesAsync()
+    {
+        var conn = new NpgsqlConnection(fx.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync(@"
+            DROP TABLE IF EXISTS ij_cat_products_search, ij_cat_products, ij_categories CASCADE;
+            DROP FUNCTION IF EXISTS ij_cat_products_search_sync() CASCADE;
+            DROP FUNCTION IF EXISTS ij_cat_products__ij_categories_ct() CASCADE;
+            " + FullTextDdlBuilder.EnsureReindexJobsTable("public") + @"
+            DELETE FROM ferret_reindex_jobs WHERE entity = 'public.ij_cat_products';
+            CREATE TABLE ij_categories (id uuid PRIMARY KEY, name text NOT NULL);
+            CREATE TABLE ij_cat_products (
+                id uuid PRIMARY KEY,
+                name text NOT NULL,
+                category_id uuid REFERENCES ij_categories(id)
+            );");
+        return conn;
+    }
+
+    private static Task<bool> CatMatches(NpgsqlConnection conn, Guid id, string term) =>
+        conn.QuerySingleAsync<bool>(
+            "SELECT EXISTS (SELECT 1 FROM ij_cat_products_search WHERE id = @id AND content_tsv @@ plainto_tsquery('simple', @term))",
+            new { id, term });
 
     private static Task<bool> Matches(NpgsqlConnection conn, Guid id, string term, NpgsqlTransaction? tx = null) =>
         conn.QuerySingleAsync<bool>(

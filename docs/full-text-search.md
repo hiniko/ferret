@@ -102,8 +102,16 @@ refreshes each owner once rather than once per row. The trigger also takes a `FO
 lock on the owners it refreshes until commit, so concurrent writes to children of one owner
 serialize and the later one recomputes with the earlier one's rows. Under `REPEATABLE READ` or
 `SERIALIZABLE` the later writer cannot see those rows, so it fails with a serialization error
-(`40001`) and must retry, as with any concurrent update. Use `Queued` for high-write child
-tables and owners with many children.
+(`40001`) and must retry, as with any concurrent update. For an inline N:1 join, a write to an
+owner takes a `FOR SHARE` lock on the row it references, so it waits for a concurrent update of
+that row and indexes its committed text; one `UPDATE` of a referenced row (a category, say)
+fans out: it recomputes and locks every owner that references it.
+
+Owners are locked in key order within one statement, but not across statements: a transaction
+that writes children of owner A then B, racing one that writes B then A, can deadlock, and
+Postgres aborts one of them with `40P01`. Callers using `Inline` should retry on `40P01` and
+`40001`. Use `Queued` for high-write child tables, owners with many children, and widely
+referenced lookup rows.
 
 Limits of `Inline` (checked when the entity model is built, `InvalidOperationException`):
 

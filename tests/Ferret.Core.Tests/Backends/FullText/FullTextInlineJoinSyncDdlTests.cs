@@ -172,6 +172,26 @@ public class FullTextInlineJoinSyncDdlTests
     }
 
     [Fact]
+    public void Owner_sync_trigger_share_locks_the_inline_many_to_one_row_before_refreshing()
+    {
+        // The owner's FK check only takes KEY SHARE, which does not wait for a concurrent
+        // UPDATE of the referenced row; FOR SHARE does, so the refresh reads its committed text.
+        var groups = new[] { Group(CustomerHop()) };
+        var sql = FullTextDdlBuilder.CreateSyncFunctionAndTrigger(
+            "orders_search", null, "orders", null, ["id"],
+            "orders_search_sync", "orders_search_sync_t", "_tsv", groups);
+
+        const string Lock = "PERFORM 1 FROM \"crm\".\"customers\" WHERE \"id\" = NEW.\"customer_id\" FOR SHARE;";
+        sql.Should().Contain(Lock);
+        sql.IndexOf(Lock, StringComparison.Ordinal).Should().BeLessThan(sql.IndexOf("INSERT INTO", StringComparison.Ordinal));
+
+        var oneToMany = FullTextDdlBuilder.CreateSyncFunctionAndTrigger(
+            "orders_search", null, "orders", null, ["id"],
+            "orders_search_sync", "orders_search_sync_t", "_tsv", [Group(LinesHop())]);
+        oneToMany.Should().NotContain("FOR SHARE");
+    }
+
+    [Fact]
     public void Owner_sync_trigger_keeps_local_values_path_for_queued_groups()
     {
         var queued = Group(LinesHop(JoinSyncMode.Queued));

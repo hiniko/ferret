@@ -142,6 +142,22 @@ public static class FullTextDdlBuilder
 
         if (inlineGroups.Count > 0)
         {
+            // The FK check only takes KEY SHARE on an inline N:1 row, which does not wait for a
+            // concurrent UPDATE of it; that UPDATE's own trigger cannot see this uncommitted
+            // owner. FOR SHARE waits for it, and the refresh (a later statement, so a fresh
+            // snapshot under READ COMMITTED) then reads its committed text.
+            foreach (var hop in inlineGroups
+                         .SelectMany(g => g.Group.Properties)
+                         .Select(p => p.Join?.Hops[0])
+                         .OfType<Ferret.Abstractions.Search.JoinHop>()
+                         .Where(h => h.ForeignKeyOwningSide && h.Sync == JoinSyncMode.Inline)
+                         .Select(h => (Table: Qualify(h.Schema, h.TableName), Ref: Escape(h.ReferencedKeyColumn), Fk: Escape(h.ForeignKeyColumn)))
+                         .Distinct()
+                         .OrderBy(h => h.Table, StringComparer.Ordinal))
+            {
+                sb.AppendLine($"    PERFORM 1 FROM {hop.Table} WHERE \"{hop.Ref}\" = NEW.\"{hop.Fk}\" FOR SHARE;");
+            }
+
             var composed = ComposeGroups(inlineGroups.Select(g => g.Group).ToList(), sourceTable, sourceSchema, keyColumns);
             var where = "WHERE " + string.Join(" AND ", escapedKeys.Select(k => $"{OwnerKeyRef(composed, k)} = NEW.\"{k}\""));
             AppendOwnerRefresh(sb, sidecar, source, keyColumns, columnSuffix, composed, where);
@@ -604,7 +620,9 @@ public static class FullTextDdlBuilder
         var ownerOrder = string.Join(", ", ownerKeyColumns.Select(k => OwnerQualify(Escape(k))));
         var sb = new StringBuilder();
 
-        // Lock the owners first (in key order, so concurrent statements cannot deadlock), then
+        // Lock the owners first (in key order, so one statement's locks are taken in a stable
+        // order; transactions that write several owners' children in different orders can still
+        // deadlock, 40P01, and callers retry), then
         // refresh in a separate statement: under READ COMMITTED it takes a fresh snapshot, so a
         // concurrent writer's committed children are included instead of being overwritten.
         // NO KEY UPDATE does not block the KEY SHARE locks child-row FK checks take.

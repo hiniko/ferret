@@ -203,6 +203,17 @@ public class FullTextOperationHandlerTests
     }
 
     [Fact]
+    public void Unchanged_inline_entity_emits_no_operations()
+    {
+        var ops = Handler().GetOperations(
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Inline)),
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Inline)),
+            Array.Empty<MigrationOperation>());
+
+        ops.Should().BeEmpty();
+    }
+
+    [Fact]
     public void Queued_trigger_is_not_rebuilt_when_the_entity_groups_change()
     {
         var ops = Handler().GetOperations(
