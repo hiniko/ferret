@@ -15,3 +15,4 @@ Ferret.EntityFrameworkCore.QueryFilterMode
 Ferret.EntityFrameworkCore.QueryFilterMode.Ignore = 1 -> Ferret.EntityFrameworkCore.QueryFilterMode
 Ferret.EntityFrameworkCore.QueryFilterMode.Respect = 0 -> Ferret.EntityFrameworkCore.QueryFilterMode
 Ferret.EntityFrameworkCore.Querying.EntityFrameworkQueryService<TContext>.EntityFrameworkQueryService(TContext! context, Ferret.Core.Engine.IFerretEngine! engine, Ferret.Abstractions.Sql.ISqlDialect! dialect, Ferret.EntityFrameworkCore.EfHydrationOptions! hydration, Ferret.Core.Engine.BaseFilterResolver! baseFilters, Microsoft.Extensions.Logging.ILogger<Ferret.EntityFrameworkCore.Querying.EntityFrameworkQueryService<TContext!>!>? logger = null) -> void
+Ferret.EntityFrameworkCore.EntityFrameworkSession.CurrentTransaction.get -> System.Data.Common.DbTransaction?

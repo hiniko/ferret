@@ -21,6 +21,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - Configurable wire field names: `AddFerretAspNetCore(o => o.UseSnakeCaseFieldNames())` / `AddFerretMvcBinding(...)` (or `UseFieldNames(IFerretFieldNameResolver)`; `FerretFieldNames.Identity` is the default). `filter`, `sort` and `fields` take the wire spelling (`campaign_type`), `ToPagedQuery` maps it to the CLR property, and the OpenAPI `filter` / `sort` descriptions list the wire names of `[Filterable]` / `[Sortable]` properties.
 - `UsePageNumbering(PageNumbering)` (`PageNumbering.OneBased` default, or `ZeroBased`; `PaginationOptions.PageNumbering`, `FerretRuntimeOptions.PageNumbering`): how offset page numbers are counted. The OpenAPI `page` description follows it.
 - `FerretMultiSearch.SearchAsync(MultiSearchApiQuery, MultiSearchEndpointOptions, Action<MultiSearchRequestFilters>?, ct)`: multi-search as a per-request service (registered by `AddFerretAspNetCore` / `AddFerretMvcBinding`), callable from MVC controllers with per-request server-side filters (`filters: f => f.For<Author>(Filters.Eq(...))`, ANDed after the static filters; an unregistered type throws `InvalidOperationException`). `MultiSearchApiQuery` (`q`, `types`, `limit`) is bound in one step by `AddFerretMvcBinding`.
+- `IFerretSession.CurrentTransaction` (default `null`; `EntityFrameworkSession` reports the context's current transaction), `DapperSession(DbTransaction, ISqlDialect)` and `DapperHydrator(DbTransaction?)`: run Ferret on a transaction the caller owns. The Dapper session does not dispose the caller's connection.
 
 ### Changed
 
@@ -43,6 +44,11 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - **Breaking:** `MapFerret` and `MapFerretMultiSearch` no longer turn `InvalidOperationException` / `ArgumentException` into 400. Configuration faults are now 500; only `FerretQueryException` (including `InvalidCursorException`) is 400, as ProblemDetails (`title` "Invalid query") with a `field` extension in the wire spelling. Binding faults (malformed `filter` / `sort`) on `MapFerret` offset and cursor endpoints, previously 500, are now 400 too.
 - **Breaking:** `PagedQuery.Page` and `OffsetResult.Page` are 1-based by default, on the wire and in C#; `Page = 0` is rejected with `FerretQueryException` (field `page`, 400 over HTTP). Shift page numbers by one, or call `UsePageNumbering(PageNumbering.ZeroBased)`.
 - `MapFerretMultiSearch` is now a thin wrapper over `FerretMultiSearch`. A blank `q` or bad `limit` now returns the standard 400 (title "Invalid query", `field` extension, detail `q: is required` / `limit: ...`) instead of an untitled problem. When a field-name resolver is configured, multi-search hit keys use it; otherwise they still follow the JSON naming policy.
+- Every Ferret query command (search, listing, cursor, vector registry read, filter estimate, multi-search batch) now runs in the session's current transaction, so it sees the caller's `SET LOCAL` settings and uncommitted writes.
+- **Breaking:** `ReindexAsync` throws `InvalidOperationException` when called inside an open transaction (an open `DbTransaction`, or a `TransactionScope` the connection is enlisted in), because it commits per batch. Call it outside the transaction.
+- **Breaking:** `VectorVersionRegistry.GetActiveAsync` gained a required `DbTransaction?` parameter, so it runs inside the caller's transaction. This is a source break for direct callers: pass the session's `CurrentTransaction` (or `null` to keep the old behaviour).
+- Without a configured `IFerretFieldNameResolver`, multi-search hit keys follow the minimal-API `JsonOptions`, not MVC's. MVC hosts that serialise snake_case should call `UseSnakeCaseFieldNames()` so hit keys and request field names agree.
+- `FerretQueryException` is no longer logged at Error and no longer sets the activity status to Error: it is a client fault (400), not a server failure.
 
 ### Fixed
 
@@ -62,10 +68,14 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - Full-text search with a filter (and now every scoped search) failed on a single-column key not named `id` (`column c.id does not exist`); the source-table candidate select now aliases the key to `id`.
 - `dotnet ferret reindex-status` without `--group` failed with 42P08 ("could not determine data type of parameter").
 - Multi-search filters and scoping now restrict candidates before top-k. A per-entity filter previously applied after `PerEntityLimit`, so a group could come back short or empty, and full-text arms were not bounded by RLS on the source table.
+- Vector and hybrid search inside an open EF, Dapper or `TransactionScope` transaction no longer throw ("A transaction is already in progress"). Ferret's `SET LOCAL` settings (`hnsw.ef_search`, iterative scan, the exact-scan timeout) run under a savepoint that is rolled back after the query, so the caller's own `SET LOCAL` values (e.g. an RLS tenant) are visible to Ferret and Ferret's settings do not leak out. A `TransactionScope` the connection did not join (opened before it, or `Enlist=false`) has no transaction block, so Ferret keeps using its own transaction there.
 
 ### Known limitations
 
+- A transaction the caller opened with raw `BEGIN`, or a connection enlisted in an outer `TransactionScope` but called under `TransactionScopeOption.Suppress`, is not detected: Ferret then uses its own transaction for vector settings. Pass the `DbTransaction` through the session (`DapperSession(DbTransaction, ...)`, or the EF context's current transaction).
 - Single-backend vector search on an entity with an active base filter (every entity the `SoftDelete` convention matches, or any `[BaseFilter]` / provider filter) never uses the HNSW index. The base filter makes the search filtered, so it goes through the `candidates_ids` CTE, which Postgres materialises and joins to the whole sidecar before ranking, in both `SourceScoping` modes (`WhenFiltered` does not help). Cost grows with table size, not with `k`. The hybrid vector arm is unaffected (it uses `EXISTS`). A fix is planned: an index-friendly filtered-vector query shape using pgvector's iterative scan.
+- Dapper through DI (`AddFerretDapper`) does not pick up an ambient transaction; construct `DapperSession(DbTransaction, ISqlDialect)` yourself to run Ferret inside one.
+- Null values in `[Sortable]` sort keys are not handled on cursor paths. A nullable string key ends paging early; other nullable types give a 400 restart loop. Sort cursor pages on non-null columns.
 
 ## [0.2.0] - Unreleased
 

@@ -193,6 +193,7 @@ internal sealed partial class FerretEngine
         var connection = await session.OpenConnectionAsync(ct);
 
         await using var batch = connection.CreateBatch();
+        batch.Transaction = session.CurrentTransaction;
         foreach (var arm in arms)
         {
             var command = batch.CreateBatchCommand();

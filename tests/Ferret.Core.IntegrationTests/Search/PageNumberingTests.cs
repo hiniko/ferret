@@ -62,6 +62,14 @@ public class PageNumberingTests
     }
 
     [Fact]
+    public async Task Page_that_overflows_offset_math_is_rejected_not_a_500()
+    {
+        var act = () => Run(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Offset, Limit = 2, Page = int.MaxValue, RequestTotalCount = true });
+
+        (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("page");
+    }
+
+    [Fact]
     public async Task Page_below_first_is_rejected()
     {
         var act = () => Run(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Offset, Limit = 2, Page = 0 });

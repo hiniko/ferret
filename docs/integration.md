@@ -123,7 +123,7 @@ Inject `IFerretQueryService`. It does not require a `DbContext` parameter, an
 public sealed class UsersController(IFerretQueryService search) : ControllerBase
 {
     [HttpGet]
-    public async Task<UserListResponse> Get(string? q, int page = 0, CancellationToken ct = default)
+    public async Task<UserListResponse> Get(string? q, int page = 1, CancellationToken ct = default)
     {
         var result = await search.SearchOffsetAsync<User, Guid>(new PagedQuery<User, Guid>
         {

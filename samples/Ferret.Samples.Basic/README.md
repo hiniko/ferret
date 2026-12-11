@@ -23,7 +23,7 @@ Supported filter operators: `eq`, `contains`, `gt`, `lt`.
 
 ```
 GET /products
-GET /products?limit=25&page=0
+GET /products?limit=25&page=1
 GET /products?q=widge
 GET /products?filter=Category:eq:tools
 GET /products?filter=Price:lt:50&sort=Name:asc

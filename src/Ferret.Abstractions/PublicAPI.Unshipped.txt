@@ -40,3 +40,4 @@ Ferret.Abstractions.Configuration.PageNumbering.OneBased = 1 -> Ferret.Abstracti
 Ferret.Abstractions.Configuration.PageNumbering.ZeroBased = 0 -> Ferret.Abstractions.Configuration.PageNumbering
 Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
 Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.set -> void
+Ferret.Abstractions.Session.IFerretSession.CurrentTransaction.get -> System.Data.Common.DbTransaction?

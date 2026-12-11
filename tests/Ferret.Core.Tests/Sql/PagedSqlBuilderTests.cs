@@ -18,6 +18,7 @@ public class PagedSqlBuilderTests
         [Filterable] public int Count { get; init; }
         [Filterable] public bool Flag { get; init; }
         [Filterable] public DateTimeOffset? Seen { get; init; }
+        [Filterable] public DateTime Stamp { get; init; }
         [Filterable(Operators = [FilterOperator.Equals])] public string Tag { get; init; } = "";
     }
 
@@ -278,6 +279,20 @@ public class PagedSqlBuilderTests
         var v = f.Parameters.Should().ContainSingle().Which.Should().BeOfType<DateTimeOffset>().Subject;
         v.Offset.Should().Be(TimeSpan.Zero);
         v.Should().Be(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Theory]
+    [InlineData("2026-01-01T00:00:00Z", DateTimeKind.Utc, 0)]
+    [InlineData("2026-01-01T02:00:00+02:00", DateTimeKind.Utc, 0)]
+    [InlineData("2026-01-01T00:00:00", DateTimeKind.Unspecified, 0)]
+    public void DateTime_filter_value_with_explicit_offset_is_utc(string raw, DateTimeKind kind, int hourUtc)
+    {
+        var f = PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Stamp", Operator = FilterOperator.Equals, Value = raw }, Build(), 0);
+        var v = f.Parameters.Should().ContainSingle().Which.Should().BeOfType<DateTime>().Subject;
+        v.Kind.Should().Be(kind);
+        v.Hour.Should().Be(hourUtc);
+        v.Day.Should().Be(1);
     }
 
     [Fact]

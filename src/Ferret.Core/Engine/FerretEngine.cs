@@ -70,6 +70,9 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (page < first)
             throw new FerretQueryException("page", $"must be at least {first}");
         var index = page - first; // internal paths are 0-based
+        // Keep (index + 1) * limit inside int: OFFSET and HasMore math would otherwise wrap negative.
+        if (limit > 0 && index >= int.MaxValue / limit)
+            throw new FerretQueryException("page", "is too large");
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
@@ -92,6 +95,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             {
                 // Past the end: the count rides on the page rows, so re-ask for the first
                 // page (limit 1, same filters, scope and search) to keep TotalCount intact.
+                // ponytail: on the vector and hybrid paths this embeds the query a second time; reuse the first embedding if it shows up in profiles.
                 var probe = hasSearch
                     ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, 0, 1, ct)
                     : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, 0, 1, ct);
@@ -164,6 +168,12 @@ internal sealed partial class FerretEngine : IFerretEngine
     {
         options ??= new ReindexOptions();
         var model = _registry.Get<T>();
+
+        if (session.CurrentTransaction is not null
+            || (System.Transactions.Transaction.Current is not null
+                && await HasTransactionBlockAsync(await session.OpenConnectionAsync(ct), null, ct)))
+            throw new InvalidOperationException(
+                "ReindexAsync commits per batch and cannot run inside an open transaction; call it outside the transaction.");
 
         if (model.VectorGroups.Any(g => g.Name == group))
         {
@@ -368,7 +378,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var commandText = sb.ToString();
 
         var rankedIds = await ExecuteIdReaderAsync<TKey>(
-            connection, "ferret.db.query.ids", commandText, allParams, meta.Key.Count, ct);
+            connection, session.CurrentTransaction, "ferret.db.query.ids", commandText, allParams, meta.Key.Count, ct);
         var totalCount = 0;
 
         var fetchedExtra = rankedIds.Count > limit;
@@ -496,7 +506,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var connection = await session.OpenConnectionAsync(ct);
         var (rankedIds, totalCount) = await ExecuteIdsAndCountAsync<TKey>(
-            connection, "ferret.db.query.ids", idsAndCount.Sql, idsAndCount.Parameters, meta.Key.Count, ct);
+            connection, session.CurrentTransaction, "ferret.db.query.ids", idsAndCount.Sql, idsAndCount.Parameters, meta.Key.Count, ct);
 
         if (rankedIds.Count == 0)
         {
@@ -665,28 +675,28 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<string> ResolveActiveVectorColumnAsync(
-        NpgsqlConnection connection, EntityModel model, VectorGroup group,
+        NpgsqlConnection connection, DbTransaction? transaction, EntityModel model, VectorGroup group,
         VectorSearchBackend vb, CancellationToken ct)
     {
         var entity = ReindexJobIdentity.For(model.Schema, model.TableName);
         var provider = vb.EmbeddingProvider;
         VectorVersionRegistry.EnsureConfigDims(provider.Dimensions, group.Dimensions, entity, group.Name);
-        var active = await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, entity, group.Name, ct)
+        var active = await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, entity, group.Name, transaction, ct)
             // ponytail: pre-0.3.0 registry rows carry the bare table name; drop after 1.0
-            ?? await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, model.TableName, group.Name, ct);
+            ?? await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, model.TableName, group.Name, transaction, ct);
         VectorVersionRegistry.EnsureMatch(active, entity, group.Name, provider.ModelId, provider.Dimensions);
         return active!.ColumnName;
     }
 
     private async Task<string> GetActiveVectorColumnAsync(
-        NpgsqlConnection connection, EntityModel model, VectorGroup group,
+        NpgsqlConnection connection, DbTransaction? transaction, EntityModel model, VectorGroup group,
         VectorSearchBackend vb, CancellationToken ct)
     {
         var key = (ReindexJobIdentity.For(model.Schema, model.TableName), group.Name);
         if (_activeVectorColumns.TryGetValue(key, out var cached))
             return cached;
 
-        var column = await ResolveActiveVectorColumnAsync(connection, model, group, vb, ct);
+        var column = await ResolveActiveVectorColumnAsync(connection, transaction, model, group, vb, ct);
         _activeVectorColumns.TryAdd(key, column);
         return column;
     }
@@ -935,7 +945,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         string? resolvedVectorColumn = null;
         if (vectorBackend is not null)
             resolvedVectorColumn = await GetActiveVectorColumnAsync(
-                (NpgsqlConnection)connection, model, model.VectorGroups[0] /* single-group v1 */, vectorBackend, ct);
+                (NpgsqlConnection)connection, session.CurrentTransaction, model, model.VectorGroups[0] /* single-group v1 */, vectorBackend, ct);
 
         var fragment = BuildSearchFragment(
             backend, model, session.Dialect, query.Search!.Trim(),
@@ -975,13 +985,13 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (vectorBackend is not null && candidatePredicate is { } predicateForRouting)
         {
             (rankedIds, totalCount) = await ExecuteVectorFilteredRankingAsync<TKey>(
-                connection, vectorBackend, model, session.Dialect, predicateForRouting,
+                connection, session.CurrentTransaction, vectorBackend, model, session.Dialect, predicateForRouting,
                 fragment.Sql, executionParams, meta, limit, ct);
         }
         else
         {
             (rankedIds, totalCount) = await ExecuteIdsAndCountNamedAsync<TKey>(
-                connection, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
+                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
                 efSearch: vectorBackend?.Options.EfSearch);
         }
         backendActivity?.SetTag(Tags.RowCount, rankedIds.Count);
@@ -1017,7 +1027,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// configured) per <see cref="VectorFilterStrategy"/>. See docs/vector-filtering.md.
     /// </summary>
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteVectorFilteredRankingAsync<TKey>(
-        DbConnection connection, VectorSearchBackend vectorBackend, EntityModel model, ISqlDialect dialect,
+        DbConnection connection, DbTransaction? transaction, VectorSearchBackend vectorBackend, EntityModel model, ISqlDialect dialect,
         SqlFragment candidatePredicate, string sql, List<KeyValuePair<string, object?>> executionParams,
         EntityMetadata meta, int limit, CancellationToken ct)
         where TKey : notnull
@@ -1029,14 +1039,14 @@ internal sealed partial class FerretEngine : IFerretEngine
             VectorFilterStrategy.AlwaysIndex => false,
             // Auto: estimate the filtered cardinality via the planner (never a real count —
             // see docs/vector-filtering.md) and route on ExactScanThreshold.
-            _ => await EstimateFilterRowsAsync(connection, model, dialect, candidatePredicate, ct)
+            _ => await EstimateFilterRowsAsync(connection, transaction, model, dialect, candidatePredicate, ct)
                  <= opts.ExactScanThreshold,
         };
 
         if (useExactScan)
         {
             var (ids, total, timedOut) = await ExecuteExactScanAsync<TKey>(
-                connection, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
+                connection, transaction, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
                 ExactScanStatementTimeoutMs);
             if (!timedOut)
                 return (ids, total);
@@ -1050,7 +1060,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         }
 
         var (rankedIds, totalCount) = await ExecuteIdsAndCountNamedAsync<TKey>(
-            connection, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
+            connection, transaction, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
             efSearch: opts.EfSearch,
             vectorSettings: new VectorSessionSettings(DisableIndexScan: false, opts.IterativeScan, opts.MaxScanTuples));
 
@@ -1076,13 +1086,14 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// routing hint only: never reported to the caller or used to size a buffer.
     /// </summary>
     private static async Task<long> EstimateFilterRowsAsync(
-        DbConnection connection, EntityModel model, ISqlDialect dialect,
+        DbConnection connection, DbTransaction? transaction, EntityModel model, ISqlDialect dialect,
         SqlFragment candidatePredicate, CancellationToken ct)
     {
         var explainSql =
             $"EXPLAIN (FORMAT JSON) SELECT 1 FROM {model.QuotedTable(dialect)} e WHERE {candidatePredicate.Sql}";
 
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = explainSql;
         for (var i = 0; i < candidatePredicate.Parameters.Count; i++)
             command.AddParameter($"f{i}", candidatePredicate.Parameters[i]);
@@ -1115,7 +1126,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         {
             var vb = (VectorSearchBackend)ResolveBackendByEnum(model, SearchBackend.Vector);
             resolvedVectorColumn = await GetActiveVectorColumnAsync(
-                (NpgsqlConnection)connection, model, model.VectorGroups[0] /* single-group v1 */, vb, ct);
+                (NpgsqlConnection)connection, session.CurrentTransaction, model, model.VectorGroups[0] /* single-group v1 */, vb, ct);
         }
 
         // Same scope rule as single-backend search: side-table arms (full-text, vector) take the
@@ -1145,10 +1156,10 @@ internal sealed partial class FerretEngine : IFerretEngine
         // A scoped vector arm routes like single-backend vector search (exact scan vs HNSW).
         var (rankedIds, totalCount) = vectorParticipates && scope is { } routingScope
             ? await ExecuteVectorFilteredRankingAsync<TKey>(
-                connection, vectorBackend!, model, session.Dialect, routingScope,
+                connection, session.CurrentTransaction, vectorBackend!, model, session.Dialect, routingScope,
                 fragment.Sql, executionParams, meta, limit, ct)
             : await ExecuteIdsAndCountNamedAsync<TKey>(
-                connection, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
+                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
                 efSearch: vectorParticipates ? vectorBackend!.Options.EfSearch : null);
         backendActivity?.SetTag(Tags.RowCount, rankedIds.Count);
 
@@ -1213,7 +1224,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<List<TKey>> ExecuteIdReaderAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<object?> parameters, int keyCount, CancellationToken ct)
         where TKey : notnull
     {
@@ -1223,6 +1234,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         LogStatementDebug(sql);
 
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = sql;
         for (var i = 0; i < parameters.Count; i++)
             command.AddParameter($"@p{i}", parameters[i]);
@@ -1243,7 +1255,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteIdsAndCountAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<object?> parameters, int keyCount, CancellationToken ct)
         where TKey : notnull
     {
@@ -1253,6 +1265,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         LogStatementDebug(sql);
 
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = sql;
         for (var i = 0; i < parameters.Count; i++)
             command.AddParameter($"@p{i}", parameters[i]);
@@ -1279,12 +1292,12 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteIdsAndCountNamedAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, CancellationToken ct,
         int? efSearch = null, VectorSessionSettings? vectorSettings = null)
         where TKey : notnull
         => await ExecuteIdsAndCountNamedCoreAsync<TKey>(
-            connection, activityName, sql, parameters, keyCount, ct, efSearch, vectorSettings, statementTimeoutMs: null);
+            connection, transaction, activityName, sql, parameters, keyCount, ct, efSearch, vectorSettings, statementTimeoutMs: null);
 
     /// <summary>
     /// Runs the ranking query with the HNSW index disabled for this transaction (exact-scan
@@ -1295,7 +1308,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// slower than just running the scan; see docs/vector-filtering.md).
     /// </summary>
     private async Task<(List<TKey> Ids, int TotalCount, bool TimedOut)> ExecuteExactScanAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, CancellationToken ct,
         int statementTimeoutMs)
         where TKey : notnull
@@ -1303,7 +1316,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         try
         {
             var (ids, total) = await ExecuteIdsAndCountNamedCoreAsync<TKey>(
-                connection, activityName, sql, parameters, keyCount, ct,
+                connection, transaction, activityName, sql, parameters, keyCount, ct,
                 efSearch: null, vectorSettings: new VectorSessionSettings(DisableIndexScan: true, HnswIterativeScan.Off, 0),
                 statementTimeoutMs);
             return (ids, total, TimedOut: false);
@@ -1315,7 +1328,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteIdsAndCountNamedCoreAsync<TKey>(
-        DbConnection connection, string activityName, string sql,
+        DbConnection connection, DbTransaction? transaction, string activityName, string sql,
         IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, CancellationToken ct,
         int? efSearch, VectorSessionSettings? vectorSettings, int? statementTimeoutMs)
         where TKey : notnull
@@ -1330,42 +1343,51 @@ internal sealed partial class FerretEngine : IFerretEngine
         // filter path, or a statement timeout guarding it) apply to the ranking SELECT on the
         // same connection/transaction (otherwise Npgsql may split the batch and the
         // session-local setting is lost).
+        // Inside a caller's transaction Ferret opens no transaction of its own: the settings run
+        // under a savepoint that is rolled back after the query, so they cannot leak into the
+        // caller's later statements and the caller's own SET LOCALs (e.g. an RLS tenant) stay visible.
         DbTransaction? tx = null;
-        if (efSearch is not null || vectorSettings is not null)
-        {
-            tx = await connection.BeginTransactionAsync(ct);
-            await using var setCmd = connection.CreateCommand();
-            setCmd.Transaction = tx;
-            var setSql = new StringBuilder();
-            if (statementTimeoutMs is { } timeout)
-                setSql.Append($"SET LOCAL statement_timeout = {timeout}; ");
-            if (efSearch is { } ef)
-                setSql.Append($"SET LOCAL hnsw.ef_search = {ef};");
-            if (vectorSettings is { } vs)
-            {
-                if (vs.DisableIndexScan)
-                {
-                    // Forces the exact-scan path: with index scans off, Postgres has no
-                    // way to use the HNSW index and falls back to a sequential scan over
-                    // the (already filtered, small) candidate set, ordered exactly.
-                    setSql.Append(" SET LOCAL enable_indexscan = off;");
-                    setSql.Append(" SET LOCAL enable_indexonlyscan = off;");
-                }
-                else if (vs.IterativeScan != HnswIterativeScan.Off)
-                {
-                    var mode = vs.IterativeScan == HnswIterativeScan.StrictOrder ? "strict_order" : "relaxed_order";
-                    setSql.Append($" SET LOCAL hnsw.iterative_scan = {mode};");
-                    setSql.Append($" SET LOCAL hnsw.max_scan_tuples = {vs.MaxScanTuples};");
-                }
-            }
-            setCmd.CommandText = setSql.ToString();
-            await setCmd.ExecuteNonQueryAsync(ct);
-        }
-
+        var hasSettings = efSearch is not null || vectorSettings is not null;
+        var savepoint = hasSettings && await HasTransactionBlockAsync(connection, transaction, ct);
+        var failed = true;
         try
         {
+            // Inside the try so a failing SET rolls back the savepoint / own transaction.
+            if (hasSettings)
+            {
+                if (!savepoint) tx = await connection.BeginTransactionAsync(ct);
+                await using var setCmd = connection.CreateCommand();
+                setCmd.Transaction = tx ?? transaction;
+                var setSql = new StringBuilder();
+                if (savepoint) setSql.Append("SAVEPOINT ferret_vector; ");
+                if (efSearch is { } ef)
+                    setSql.Append($" SET LOCAL hnsw.ef_search = {ef};");
+                if (vectorSettings is { } vs)
+                {
+                    if (vs.DisableIndexScan)
+                    {
+                        // Forces the exact-scan path: with index scans off, Postgres has no
+                        // way to use the HNSW index and falls back to a sequential scan over
+                        // the (already filtered, small) candidate set, ordered exactly.
+                        setSql.Append(" SET LOCAL enable_indexscan = off;");
+                        setSql.Append(" SET LOCAL enable_indexonlyscan = off;");
+                    }
+                    else if (vs.IterativeScan != HnswIterativeScan.Off)
+                    {
+                        var mode = vs.IterativeScan == HnswIterativeScan.StrictOrder ? "strict_order" : "relaxed_order";
+                        setSql.Append($" SET LOCAL hnsw.iterative_scan = {mode};");
+                        setSql.Append($" SET LOCAL hnsw.max_scan_tuples = {vs.MaxScanTuples};");
+                    }
+                }
+                // Last, so the other SETs never run under the (possibly 1 ms) timeout.
+                if (statementTimeoutMs is { } timeout)
+                    setSql.Append($" SET LOCAL statement_timeout = {timeout};");
+                setCmd.CommandText = setSql.ToString();
+                await setCmd.ExecuteNonQueryAsync(ct);
+            }
+
             await using var command = connection.CreateCommand();
-            command.Transaction = tx;
+            command.Transaction = tx ?? transaction;
             command.CommandText = sql;
             foreach (var kvp in parameters)
                 command.AddParameter(kvp.Key, kvp.Value);
@@ -1388,21 +1410,68 @@ internal sealed partial class FerretEngine : IFerretEngine
             activity?.SetTag(Tags.TotalCount, total);
 
             if (tx is not null) await tx.CommitAsync(ct);
+            failed = false;
             return (ids, total);
         }
         catch (PostgresException pgEx) when (IsMissingExtensionError(pgEx))
         {
-            if (tx is not null) await tx.RollbackAsync(ct);
+            if (tx is not null) await tx.RollbackAsync(CancellationToken.None);
             throw MissingExtensionException(pgEx);
         }
         catch
         {
-            if (tx is not null) await tx.RollbackAsync(ct);
+            if (tx is not null) await tx.RollbackAsync(CancellationToken.None);
             throw;
         }
         finally
         {
             if (tx is not null) await tx.DisposeAsync();
+            if (savepoint) await RollbackVectorSavepointAsync(connection, transaction, failed, ct);
+        }
+    }
+
+    // The ranking query is read-only, so rolling back only reverts the SET LOCALs and clears a
+    // failed statement (e.g. QueryCanceled), leaving the caller's transaction healthy for the
+    // exact-scan fallback and for the caller's own later statements.
+    private static async Task RollbackVectorSavepointAsync(
+        DbConnection connection, DbTransaction? transaction, bool failed, CancellationToken ct)
+    {
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = "ROLLBACK TO SAVEPOINT ferret_vector; RELEASE SAVEPOINT ferret_vector";
+            await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+        catch when (failed)
+        {
+            // Keep the original failure; a broken connection will surface it anyway.
+        }
+    }
+
+    /// <summary>
+    /// True when the connection really is inside a transaction block: the session has an open
+    /// DbTransaction, or an ambient <c>TransactionScope</c> the connection is enlisted in. A scope
+    /// the connection did not join (opened before it, or Enlist=false) has no block, and SAVEPOINT
+    /// would fail there, so that case reports false and the caller uses its own transaction.
+    /// </summary>
+    internal static async Task<bool> HasTransactionBlockAsync(
+        DbConnection connection, DbTransaction? transaction, CancellationToken ct)
+    {
+        if (transaction is not null) return true;
+        if (System.Transactions.Transaction.Current is null) return false;
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SAVEPOINT ferret_probe";
+            await cmd.ExecuteNonQueryAsync(ct);
+            cmd.CommandText = "RELEASE SAVEPOINT ferret_probe";
+            await cmd.ExecuteNonQueryAsync(ct);
+            return true;
+        }
+        catch (PostgresException pgEx) when (pgEx.SqlState == PostgresErrorCodes.NoActiveSqlTransaction)
+        {
+            return false;
         }
     }
 

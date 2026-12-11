@@ -5,6 +5,17 @@ namespace Ferret.Core.Tests.Engine.Cursor;
 
 public class CursorTokenTests
 {
+    [Theory]
+    [InlineData("{\"v\":2,\"o\":-5,\"fp\":\"f\"}")]
+    [InlineData("{\"v\":1,\"k\":null,\"fp\":\"f\"}")]
+    [InlineData("{\"v\":1,\"pks\":null,\"fp\":\"f\"}")]
+    public void Decode_rejects_forged_payloads(string json)
+    {
+        var token = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var act = () => CursorToken.Decode(token);
+        act.Should().Throw<FormatException>();
+    }
+
     [Fact]
     public void Round_trip_token_with_single_sort_key()
     {

@@ -7,6 +7,7 @@ public sealed class DapperSession : IFerretSession
 {
     private readonly Func<CancellationToken, Task<DbConnection>> _connectionFactory;
     private DbConnection? _connection;
+    private readonly DbTransaction? _transaction;
 
     public DapperSession(Func<CancellationToken, Task<DbConnection>> connectionFactory, ISqlDialect dialect)
     {
@@ -14,6 +15,23 @@ public sealed class DapperSession : IFerretSession
         Dialect = dialect;
         Hydrator = new DapperHydrator();
     }
+
+    /// <summary>
+    /// Runs every command on the caller's <paramref name="transaction"/> and connection. The
+    /// caller owns both: disposing this session leaves them open.
+    /// </summary>
+    public DapperSession(DbTransaction transaction, ISqlDialect dialect)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        var connection = transaction.Connection
+            ?? throw new ArgumentException("The transaction is already completed (it has no connection).", nameof(transaction));
+        _transaction = transaction;
+        _connectionFactory = _ => Task.FromResult(connection);
+        Dialect = dialect;
+        Hydrator = new DapperHydrator(transaction);
+    }
+
+    public DbTransaction? CurrentTransaction => _transaction;
 
     public ISqlDialect Dialect { get; }
     public IEntityHydrator Hydrator { get; }
@@ -27,6 +45,6 @@ public sealed class DapperSession : IFerretSession
 
     public async ValueTask DisposeAsync()
     {
-        if (_connection is not null) await _connection.DisposeAsync();
+        if (_connection is not null && _transaction is null) await _connection.DisposeAsync();
     }
 }

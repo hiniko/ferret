@@ -25,7 +25,7 @@ default — a search then returns an unfiltered page rather than failing loudly.
 ### Offset
 
 ```
-GET /products?page=0&limit=25&q=widge&filter=Name:eq:Blue&sort=Name:asc
+GET /products?page=1&limit=25&q=widge&filter=Name:eq:Blue&sort=Name:asc
 ```
 
 ```csharp

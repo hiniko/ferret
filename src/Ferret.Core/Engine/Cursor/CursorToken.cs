@@ -34,8 +34,12 @@ public static class CursorToken
         catch (Exception ex) { throw new FormatException("Cursor token is not valid base64-url.", ex); }
         try
         {
-            return JsonSerializer.Deserialize<CursorPayload>(bytes, JsonOpts)
+            var payload = JsonSerializer.Deserialize<CursorPayload>(bytes, JsonOpts)
                 ?? throw new FormatException("Cursor token deserialized to null.");
+            // A forged token can null a list or carry a negative offset; reject it as malformed.
+            if (payload.SortKeys is null || payload.PrimaryKeys is null || payload.Offset < 0)
+                throw new FormatException("Cursor token payload is invalid.");
+            return payload;
         }
         catch (JsonException ex)
         {
