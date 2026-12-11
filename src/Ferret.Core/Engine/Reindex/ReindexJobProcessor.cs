@@ -1,3 +1,4 @@
+using System.Data;
 using System.Diagnostics;
 using System.Globalization;
 using Ferret.Abstractions.Embeddings;
@@ -288,21 +289,14 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         if (keyColumns.Count > 1)
             return await RunCompositeRangeAsync(conn, request, keyColumns, onBatchCommitted, ct);
 
-        var batchSql = FullTextDdlBuilder.LockedBackfillBatch(
-            request.SidecarTable, request.SidecarSchema,
-            request.SourceTable,  request.SourceSchema,
-            keyColumns, request.ColumnSuffix, request.Groups,
-            greaterThan: true);
+        var batchSql = LockSql(request, keyColumns, greaterThan: true);
+        var refreshSql = RefreshSql(request, keyColumns);
 
         // When seeding from min(id) the first batch must be inclusive (>=) to
         // index the min row; when resuming from a committed cursor it stays
         // exclusive (>) so the already-committed row is not reprocessed.
         var seedSql = request.StartAfterId is null
-            ? FullTextDdlBuilder.LockedBackfillBatch(
-                request.SidecarTable, request.SidecarSchema,
-                request.SourceTable,  request.SourceSchema,
-                keyColumns, request.ColumnSuffix, request.Groups,
-                greaterThan: false)
+            ? LockSql(request, keyColumns, greaterThan: false)
             : batchSql;
 
         object? lastId = await SeedLastIdAsync(conn, request, ct);
@@ -316,44 +310,27 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         {
             ct.ThrowIfCancellationRequested();
 
-            var sql = first ? seedSql : batchSql;
-            object? maxId;
-            long affected;
-            using (var activity = FerretDiagnostics.ActivitySource.StartActivity(
-                "ferret.reindex.batch", ActivityKind.Client))
-            {
-                activity?.SetTag(FerretDiagnostics.Tags.Entity, request.SourceTable);
-
-                await using var tx = await conn.BeginTransactionAsync(ct);
-                await using var cmd = conn.CreateCommand();
-                cmd.Transaction = tx;
-                cmd.CommandText = sql;
-                if (lastId is string lastIdText)
-                    cmd.Parameters.Add(new NpgsqlParameter("last_id", NpgsqlDbType.Unknown) { Value = lastIdText });
-                else
-                    cmd.Parameters.AddWithValue("last_id", lastId);
-                cmd.Parameters.AddWithValue("batch_size", request.BatchSize);
-
-                await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            var cursor = lastId;
+            var (affected, maxKey) = await RunBatchAsync(
+                conn, request, first ? seedSql : batchSql, refreshSql, keyArity: 1,
+                p =>
                 {
-                    await reader.NextResultAsync(ct); // past the owner-lock statement
-                    await reader.ReadAsync(ct);
-                    affected = reader.GetInt64(0);
-                    maxId = affected == 0 ? null : reader.GetValue(1);
-                }
-
-                await tx.CommitAsync(ct);
-                activity?.SetTag(FerretDiagnostics.Tags.RowCount, affected);
-            }
+                    if (cursor is string lastIdText)
+                        p.Add(new NpgsqlParameter("last_id", NpgsqlDbType.Unknown) { Value = lastIdText });
+                    else
+                        p.AddWithValue("last_id", cursor);
+                },
+                request.BatchSize, ct);
 
             if (affected == 0)
                 break;
 
-            lastId = maxId!;
+            var maxId = maxKey![0];
+            lastId = maxId;
             result = maxId;
             first = false;
             if (onBatchCommitted is not null)
-                await onBatchCommitted(maxId!);
+                await onBatchCommitted(maxId);
 
             if (request.BatchDelay > TimeSpan.Zero)
                 await Task.Delay(request.BatchDelay, ct);
@@ -365,6 +342,69 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         return result;
     }
 
+    private string LockSql(ReindexRangeRequest request, IReadOnlyList<string> keyColumns, bool greaterThan) =>
+        FullTextDdlBuilder.LockBatch(
+            request.SourceTable, request.SourceSchema, keyColumns, greaterThan, _jobsTable,
+            ReindexJobIdentity.For(request.SourceSchema, request.SourceTable),
+            request.JobGroup ?? request.Groups[0].Name);
+
+    private static string RefreshSql(ReindexRangeRequest request, IReadOnlyList<string> keyColumns) =>
+        FullTextDdlBuilder.RefreshLockedOwners(
+            request.SidecarTable, request.SidecarSchema,
+            request.SourceTable,  request.SourceSchema,
+            keyColumns, request.ColumnSuffix, request.Groups);
+
+    // One full-text batch: LockBatch locks the batch's owners (skipping and re-enqueueing any
+    // another transaction holds), then the refresh recomputes only the locked owners. The
+    // refresh must run with a snapshot taken after the locks, which READ COMMITTED gives each
+    // statement; the isolation level is set explicitly because the fix depends on it.
+    // Returns the batch's row count and max key parts (null when the batch is empty).
+    private static async Task<(long Count, object[]? MaxKey)> RunBatchAsync(
+        NpgsqlConnection conn,
+        ReindexRangeRequest request,
+        string lockSql,
+        string refreshSql,
+        int keyArity,
+        Action<NpgsqlParameterCollection> bindCursor,
+        int batchSize,
+        CancellationToken ct)
+    {
+        using var activity = FerretDiagnostics.ActivitySource.StartActivity(
+            "ferret.reindex.batch", ActivityKind.Client);
+        activity?.SetTag(FerretDiagnostics.Tags.Entity, request.SourceTable);
+
+        await using var tx = await conn.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+
+        long count;
+        object[]? maxKey = null;
+        string? owners;
+        await using (var cmd = new NpgsqlCommand(lockSql, conn, tx))
+        {
+            bindCursor(cmd.Parameters);
+            cmd.Parameters.AddWithValue("batch_size", batchSize);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            await reader.ReadAsync(ct);
+            count = reader.GetInt64(0);
+            if (count > 0)
+            {
+                maxKey = new object[keyArity];
+                for (var i = 0; i < keyArity; i++)
+                    maxKey[i] = reader.GetValue(i + 1);
+            }
+            owners = reader.IsDBNull(keyArity + 1) ? null : reader.GetString(keyArity + 1);
+        }
+
+        if (owners is not null)
+        {
+            await using var refresh = new NpgsqlCommand(refreshSql, conn, tx);
+            refresh.Parameters.AddWithValue("owners", owners);
+            await refresh.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        activity?.SetTag(FerretDiagnostics.Tags.RowCount, count);
+        return (count, maxKey);
+    }
     // Blocker #5: embeddings require an out-of-process model call, so they are
     // computed here with NO transaction held. Only the upsert in
     // RunVectorRangeAsync opens a transaction, after every row in the batch has
@@ -549,20 +589,13 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
     {
         var arity = keyColumns.Count;
 
-        var batchSql = FullTextDdlBuilder.LockedBackfillBatch(
-            request.SidecarTable, request.SidecarSchema,
-            request.SourceTable,  request.SourceSchema,
-            keyColumns, request.ColumnSuffix, request.Groups,
-            greaterThan: true);
+        var batchSql = LockSql(request, keyColumns, greaterThan: true);
+        var refreshSql = RefreshSql(request, keyColumns);
 
         // First batch is inclusive (>=) when seeding from the minimum composite key
         // so the min row is indexed; resuming from a committed cursor stays exclusive.
         var seedSql = request.StartAfterId is null
-            ? FullTextDdlBuilder.LockedBackfillBatch(
-                request.SidecarTable, request.SidecarSchema,
-                request.SourceTable,  request.SourceSchema,
-                keyColumns, request.ColumnSuffix, request.Groups,
-                greaterThan: false)
+            ? LockSql(request, keyColumns, greaterThan: false)
             : batchSql;
 
         string[]? lastKey = request.StartAfterId is string resume
@@ -578,40 +611,17 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         {
             ct.ThrowIfCancellationRequested();
 
-            var sql = first ? seedSql : batchSql;
-            object[]? maxKey = null;
-            long affected;
-            using (var activity = FerretDiagnostics.ActivitySource.StartActivity(
-                "ferret.reindex.batch", ActivityKind.Client))
-            {
-                activity?.SetTag(FerretDiagnostics.Tags.Entity, request.SourceTable);
-
-                await using var tx = await conn.BeginTransactionAsync(ct);
-                await using var cmd = conn.CreateCommand();
-                cmd.Transaction = tx;
-                cmd.CommandText = sql;
+            var cursor = lastKey;
+            var (affected, maxKey) = await RunBatchAsync(
+                conn, request, first ? seedSql : batchSql, refreshSql, arity,
                 // Bind each row-value part as text (Unknown): Postgres resolves the
                 // type from the (k1,k2) > (@last_id0,@last_id1) comparison context.
-                for (var i = 0; i < arity; i++)
-                    cmd.Parameters.Add(new NpgsqlParameter($"last_id{i}", NpgsqlDbType.Unknown) { Value = lastKey[i] });
-                cmd.Parameters.AddWithValue("batch_size", request.BatchSize);
-
-                await using (var reader = await cmd.ExecuteReaderAsync(ct))
+                p =>
                 {
-                    await reader.NextResultAsync(ct); // past the owner-lock statement
-                    await reader.ReadAsync(ct);
-                    affected = reader.GetInt64(0);
-                    if (affected > 0)
-                    {
-                        maxKey = new object[arity];
-                        for (var i = 0; i < arity; i++)
-                            maxKey[i] = reader.GetValue(i + 1);
-                    }
-                }
-
-                await tx.CommitAsync(ct);
-                activity?.SetTag(FerretDiagnostics.Tags.RowCount, affected);
-            }
+                    for (var i = 0; i < arity; i++)
+                        p.Add(new NpgsqlParameter($"last_id{i}", NpgsqlDbType.Unknown) { Value = cursor[i] });
+                },
+                request.BatchSize, ct);
 
             if (affected == 0)
                 break;
@@ -633,60 +643,43 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         return result;
     }
 
-    private static async Task<object?> RunTargetedAsync(
+    private async Task<object?> RunTargetedAsync(
         NpgsqlConnection conn,
         ReindexRangeRequest request,
         CancellationToken ct)
     {
         // Reindex exactly the enqueued owner: inclusive (>=) from the owner key,
         // bounded to a single row so the change-tracking refresh touches only its
-        // owner and never advances a resume cursor.
+        // owner and never advances a resume cursor. If another transaction holds the
+        // owner row, the batch re-enqueues it instead of waiting.
         var keyColumns = KeyColumnsOf(request);
-        var sql = FullTextDdlBuilder.LockedBackfillBatch(
-            request.SidecarTable, request.SidecarSchema,
-            request.SourceTable,  request.SourceSchema,
-            keyColumns, request.ColumnSuffix, request.Groups,
-            greaterThan: false);
-
-        using var activity = FerretDiagnostics.ActivitySource.StartActivity(
-            "ferret.reindex.batch", ActivityKind.Client);
-        activity?.SetTag(FerretDiagnostics.Tags.Entity, request.SourceTable);
-
-        await using var tx = await conn.BeginTransactionAsync(ct);
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        if (keyColumns.Count > 1)
-        {
-            // The owner key was enqueued as a '|'-joined composite key; split it back
-            // into the N row-value parts the composite batch SQL binds.
-            var parts = DecodeCompositeKey(Convert.ToString(request.StartAfterId)!, keyColumns.Count);
-            for (var i = 0; i < keyColumns.Count; i++)
-                cmd.Parameters.Add(new NpgsqlParameter($"last_id{i}", NpgsqlDbType.Unknown) { Value = parts[i] });
-        }
-        else
-        {
-            cmd.Parameters.Add(new NpgsqlParameter("last_id", NpgsqlDbType.Unknown)
+        await RunBatchAsync(
+            conn, request,
+            LockSql(request, keyColumns, greaterThan: false),
+            RefreshSql(request, keyColumns),
+            keyColumns.Count,
+            p =>
             {
-                Value = Convert.ToString(request.StartAfterId)!,
-            });
-        }
-        cmd.Parameters.AddWithValue("batch_size", 1);
-
-        long affected;
-        await using (var reader = await cmd.ExecuteReaderAsync(ct))
-        {
-            await reader.NextResultAsync(ct); // past the owner-lock statement
-            await reader.ReadAsync(ct);
-            affected = reader.GetInt64(0);
-        }
-
-        await tx.CommitAsync(ct);
-        activity?.SetTag(FerretDiagnostics.Tags.RowCount, affected);
+                if (keyColumns.Count > 1)
+                {
+                    // The owner key was enqueued as a '|'-joined composite key; split it back
+                    // into the N row-value parts the composite batch SQL binds.
+                    var parts = DecodeCompositeKey(Convert.ToString(request.StartAfterId)!, keyColumns.Count);
+                    for (var i = 0; i < keyColumns.Count; i++)
+                        p.Add(new NpgsqlParameter($"last_id{i}", NpgsqlDbType.Unknown) { Value = parts[i] });
+                }
+                else
+                {
+                    p.Add(new NpgsqlParameter("last_id", NpgsqlDbType.Unknown)
+                    {
+                        Value = Convert.ToString(request.StartAfterId)!,
+                    });
+                }
+            },
+            batchSize: 1, ct);
 
         return request.StartAfterId;
     }
-
     private static async Task<object?> SeedLastIdAsync(
         NpgsqlConnection conn, ReindexRangeRequest request, CancellationToken ct)
     {

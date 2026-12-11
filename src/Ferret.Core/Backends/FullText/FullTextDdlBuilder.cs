@@ -322,27 +322,89 @@ public static class FullTextDdlBuilder
         return sb.ToString();
     }
 
-    // BackfillBatch for the reindex worker, preceded by a statement that locks the batch's
-    // owner rows FOR SHARE in key order. The refresh reads with its statement's snapshot, so
-    // without the lock a concurrent owner edit that commits while the refresh waits on its
-    // sidecar row is overwritten with the text read before it. The lock waits for that edit
-    // (or holds it off), and the refresh, a later statement, takes a fresh snapshot under
-    // READ COMMITTED. Owner before sidecar is the order every sidecar writer locks in: the
-    // owner's own UPDATE and the inline joined-table triggers (FOR NO KEY UPDATE). Returns two
-    // result sets; the batch result is the second.
-    internal static string LockedBackfillBatch(
+    // The reindex worker runs each batch as two statements in one READ COMMITTED transaction:
+    // LockBatch, then RefreshLockedOwners. The refresh reads with its statement's snapshot, so
+    // without a lock a concurrent owner edit that commits while the refresh waits on its sidecar
+    // row is overwritten with the text read before it.
+    //
+    // LockBatch locks the batch's owner rows FOR SHARE SKIP LOCKED, in key order, so the worker
+    // never waits on an owner row (it cannot deadlock with, or queue behind, a transaction that
+    // holds one). A skipped owner is being written: it is re-enqueued as a targeted job, as the
+    // joined-table triggers enqueue owners, and its own sync trigger also refreshes it on
+    // commit. Returns one row: the batch's row count, its max key (one column per key part) and
+    // the locked keys as a JSON array of objects, NULL when none were locked. Binds @last_id
+    // (or @last_id0..n) and @batch_size.
+    internal static string LockBatch(
+        string sourceTable, string? sourceSchema,
+        IReadOnlyList<string> keyColumns,
+        bool greaterThan,
+        string jobsTable, string entityName, string groupName)
+    {
+        var source = Qualify(sourceSchema, sourceTable);
+        var escapedKeys = keyColumns.Select(Escape).ToList();
+        var keyColumnList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
+        var batchKeys = string.Join(", ", escapedKeys.Select(k => $"\"b\".\"{k}\""));
+        var keyText = OwnerKeyText(escapedKeys.Select(k => $"\"b\".\"{k}\"").ToList());
+        var entityLit = entityName.Replace("'", "''");
+        var groupLit  = groupName.Replace("'", "''");
+
+        var sb = new StringBuilder();
+        sb.AppendLine("WITH \"_batch\" AS (");
+        AppendBatchKeys(sb, source, escapedKeys, greaterThan);
+        sb.AppendLine("), \"_locked\" AS (");
+        sb.Append("    SELECT ").Append(keyColumnList).Append(" FROM ").AppendLine(source);
+        sb.Append("    WHERE (").Append(keyColumnList).Append(") IN (SELECT ").Append(keyColumnList).AppendLine(" FROM \"_batch\")");
+        sb.Append("    ORDER BY ").Append(keyColumnList).AppendLine();
+        sb.AppendLine("    FOR SHARE SKIP LOCKED");
+        sb.AppendLine("), \"_requeued\" AS (");
+        sb.AppendLine($"    INSERT INTO {jobsTable} (\"entity\", \"group_name\", \"status\", \"batch_size\", \"last_id\")");
+        sb.AppendLine($"    SELECT '{entityLit}', '{groupLit}', 'pending', 0, {keyText}");
+        sb.AppendLine("    FROM \"_batch\" \"b\"");
+        sb.Append("    WHERE (").Append(batchKeys).Append(") NOT IN (SELECT ").Append(keyColumnList).AppendLine(" FROM \"_locked\")");
+        sb.AppendLine("      AND NOT EXISTS (");
+        sb.AppendLine($"          SELECT 1 FROM {jobsTable}");
+        sb.AppendLine($"          WHERE \"entity\" = '{entityLit}' AND \"group_name\" = '{groupLit}'");
+        sb.AppendLine($"            AND \"status\" = 'pending' AND \"last_id\" = {keyText})");
+        sb.AppendLine(")");
+        var orderDesc = string.Join(", ", escapedKeys.Select(k => $"\"{k}\" DESC"));
+        var lockedJson = "json_build_object(" +
+            string.Join(", ", keyColumns.Select((k, i) => $"'{k.Replace("'", "''")}', \"{escapedKeys[i]}\"")) + ")";
+        sb.Append("SELECT (SELECT count(*) FROM \"_batch\"), ");
+        foreach (var k in escapedKeys)
+            sb.Append($"(SELECT \"{k}\" FROM \"_batch\" ORDER BY {orderDesc} LIMIT 1), ");
+        sb.Append($"(SELECT json_agg({lockedJson}) FROM \"_locked\");");
+        return sb.ToString();
+    }
+
+    // The per-owner refresh for the owners LockBatch locked, bound as @owners (its JSON). A
+    // separate statement, so under READ COMMITTED it reads with a snapshot taken after the locks.
+    internal static string RefreshLockedOwners(
         string sidecarTable, string? sidecarSchema,
         string sourceTable,  string? sourceSchema,
         IReadOnlyList<string> keyColumns, string columnSuffix,
-        IReadOnlyList<FullTextGroup> groups,
-        bool greaterThan)
+        IReadOnlyList<FullTextGroup> groups)
     {
+        var source = Qualify(sourceSchema, sourceTable);
+        var escapedKeys = keyColumns.Select(Escape).ToList();
+        var keyColumnList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
+        var composed = ComposeGroups(groups, sourceTable, sourceSchema, keyColumns);
+        var where = $"WHERE ({string.Join(", ", escapedKeys.Select(k => OwnerKeyRef(composed, k)))}) IN " +
+                    $"(SELECT {keyColumnList} FROM json_populate_recordset(NULL::{source}, @owners::json))";
+
         var sb = new StringBuilder();
-        AppendBatchKeys(sb, Qualify(sourceSchema, sourceTable), keyColumns.Select(Escape).ToList(), greaterThan);
-        sb.AppendLine("    FOR SHARE;");
-        sb.Append(BackfillBatch(sidecarTable, sidecarSchema, sourceTable, sourceSchema, keyColumns, columnSuffix, groups, greaterThan));
+        AppendOwnerRefresh(sb, Qualify(sidecarSchema, sidecarTable), source, keyColumns, columnSuffix, composed, where);
+        sb.Append(';');
         return sb.ToString();
     }
+
+    // The jobs table's text form of an owner key: the key's text for one column; for a composite
+    // key each part escaped ('\' -> '\\', '|' -> '\|') and '|'-joined, byte-identical to
+    // ReindexJobProcessor.EncodeCompositeKey.
+    private static string OwnerKeyText(IReadOnlyList<string> parts) =>
+        parts.Count == 1
+            ? $"{parts[0]}::text"
+            : "concat_ws('|', " + string.Join(", ", parts.Select(p =>
+                $"replace(replace({p}::text, '\\', '\\\\'), '|', '\\|')")) + ")";
 
     // The keys of one batch: the next @batch_size owners after (or from) the @last_id cursor.
     private static void AppendBatchKeys(StringBuilder sb, string source, IReadOnlyList<string> escapedKeys, bool greaterThan)
@@ -552,10 +614,9 @@ public static class FullTextDdlBuilder
         // decoded by ReindexJobProcessor.DecodeCompositeKey. String key parts may contain
         // '|' or '\', so each part is escaped ('\' -> '\\', '|' -> '\|') BEFORE the join,
         // byte-identical to ReindexJobProcessor.EncodeCompositeKey, so decode round-trips.
-        var keyTextExpr = ownerKeys.Count == 1
-            ? "_owner_key::text"
-            : "concat_ws('|', " + string.Join(", ", ownerKeys.Select((_, i) =>
-                $"replace(replace(_owner_key_{i}::text, '\\', '\\\\'), '|', '\\|')")) + ")";
+        var keyTextExpr = OwnerKeyText(ownerKeys.Count == 1
+            ? ["_owner_key"]
+            : ownerKeys.Select((_, i) => $"_owner_key_{i}").ToList());
 
         var sb = new StringBuilder();
         sb.AppendLine($"CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$");
