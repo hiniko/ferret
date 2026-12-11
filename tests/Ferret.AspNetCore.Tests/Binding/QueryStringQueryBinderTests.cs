@@ -28,6 +28,89 @@ public class QueryStringQueryBinderTests
         act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("limit");
     }
 
+    private static FakeQueryCollection Q(string key, params string[] values)
+        => new(new Dictionary<string, StringValues> { [key] = new StringValues(values) });
+
+    private static readonly Ferret.AspNetCore.FieldNames.IFerretFieldNameResolver Names = Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity;
+
+    [Theory]
+    [InlineData("q")]
+    [InlineData("limit")]
+    [InlineData("page")]
+    [InlineData("count")]
+    public void BindOffset_rejects_repeated_scalar(string key)
+    {
+        var values = key is "q" or "count" ? new[] { "true", "false" } : new[] { "1", "2" };
+        var act = () => QueryStringQueryBinder.BindOffset(Q(key, values), Names);
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be(key);
+    }
+
+    [Theory]
+    [InlineData("after")]
+    [InlineData("before")]
+    [InlineData("limit")]
+    public void BindCursor_rejects_repeated_scalar(string key)
+    {
+        var act = () => QueryStringQueryBinder.BindCursor(Q(key, "1", "2"), Names);
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be(key);
+    }
+
+    [Theory]
+    [InlineData("q")]
+    [InlineData("limit")]
+    public void BindMultiSearch_rejects_repeated_scalar(string key)
+    {
+        var act = () => QueryStringQueryBinder.BindMultiSearch(Q(key, "1", "2"));
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be(key);
+    }
+
+    [Theory]
+    [InlineData("yes")]
+    [InlineData("0")]
+    [InlineData("flase")]
+    public void BindOffset_rejects_unparseable_count(string raw)
+    {
+        var act = () => QueryStringQueryBinder.BindOffset(Q("count", raw), Names);
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("count");
+    }
+
+    [Fact]
+    public void BindOffset_empty_count_keeps_default_true()
+        => QueryStringQueryBinder.BindOffset(Q("count", ""), Names).Count.Should().BeTrue();
+
+    [Fact]
+    public void Repeated_by_design_params_are_still_accepted()
+    {
+        var query = new FakeQueryCollection(new Dictionary<string, StringValues>
+        {
+            ["fields"] = new StringValues(new[] { "Name", "Sku" }),
+            ["sort"] = new StringValues(new[] { "Name", "Price:desc" }),
+            ["filter"] = new StringValues(new[] { "Price:lt:50", "Name:eq:x" }),
+        });
+        var r = QueryStringQueryBinder.BindOffset(query, Names);
+        r.Fields.Should().Equal("Name", "Sku");
+        r.Sort.Should().HaveCount(2);
+        r.Filter.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Fields_split_on_commas_and_repeated_keys()
+    {
+        var r = QueryStringQueryBinder.BindOffset(Q("fields", "Name, Sku,,", "Brand"), Names);
+        r.Fields.Should().Equal("Name", "Sku", "Brand");
+    }
+
+    [Fact]
+    public void Filter_values_keep_their_commas()
+    {
+        var r = QueryStringQueryBinder.BindOffset(Q("filter", "Name:in:a,b,c"), Names);
+        r.Filter.Should().ContainSingle().Which.Value.Should().Be("a,b,c");
+    }
+
+    [Fact]
+    public void MultiSearch_types_split_on_commas_and_repeated_keys()
+        => QueryStringQueryBinder.BindMultiSearch(Q("types", "Author, Book", "Shop")).Types.Should().Equal("Author", "Book", "Shop");
+
     [Fact]
     public void BindOffset_maps_all_scalar_params()
     {

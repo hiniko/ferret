@@ -44,47 +44,46 @@ internal static class QueryStringQueryBinder
     {
         ArgumentNullException.ThrowIfNull(query);
 
-        int? limit = null;
-        if (query.TryGetValue("limit", out var rawLimit) && rawLimit.Count > 0 && !string.IsNullOrEmpty(rawLimit[0]))
-        {
-            // Only the first value counts, as before.
-            if (!int.TryParse(rawLimit[0], out var parsed))
-            {
-                throw new FerretQueryException("limit", $"must be a positive integer; got '{rawLimit[0]}'");
-            }
-            limit = parsed;
-        }
-
         return new MultiSearchApiQuery
         {
-            Q = query["q"].ToString(),
-            Types = query["types"]
-                .SelectMany(v => (v ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                .ToArray(),
-            Limit = limit,
+            Q = String(query, "q") ?? "",
+            Types = SplitList(query["types"]),
+            Limit = Int(query, "limit"),
         };
     }
 
-    private static string? String(IQueryCollection query, string key)
+    /// <summary>Splits plain name lists on commas; repeated keys still accumulate. Empty entries are dropped.</summary>
+    internal static string[] SplitList(IEnumerable<string?> values)
+        => values
+            .SelectMany(v => (v ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToArray();
+
+    // A scalar parameter may be given once: null when absent or empty, a 400 when repeated.
+    private static string? Single(IQueryCollection query, string key)
     {
-        var value = query[key].ToString();
-        return string.IsNullOrEmpty(value) ? null : value;
+        if (!query.TryGetValue(key, out var raw)) return null;
+        if (raw.Count > 1) throw new FerretQueryException(key, "may be given only once");
+        return string.IsNullOrEmpty(raw[0]) ? null : raw[0];
     }
 
+    private static string? String(IQueryCollection query, string key) => Single(query, key);
+
     private static IReadOnlyList<string> StringList(IQueryCollection query, string key)
-        => query[key].Where(v => !string.IsNullOrEmpty(v)).Select(v => v!).ToArray();
+        => SplitList(query[key]);
 
     private static IEnumerable<string?> Values(IQueryCollection query, string key) => query[key];
 
-    // First value wins for a repeated key (matches multi-search); a present-but-unparseable value is a 400.
     private static int? Int(IQueryCollection query, string key)
-    {
-        if (!query.TryGetValue(key, out var raw) || raw.Count == 0 || string.IsNullOrEmpty(raw[0])) return null;
-        return int.TryParse(raw[0], out var value)
-            ? value
-            : throw new FerretQueryException(key, $"must be an integer; got '{raw[0]}'");
-    }
+        => Single(query, key) is { } raw
+            ? int.TryParse(raw, out var value)
+                ? value
+                : throw new FerretQueryException(key, $"must be an integer; got '{raw}'")
+            : null;
 
     private static bool? Bool(IQueryCollection query, string key)
-        => bool.TryParse(query[key].ToString(), out var value) ? value : null;
+        => Single(query, key) is { } raw
+            ? bool.TryParse(raw, out var value)
+                ? value
+                : throw new FerretQueryException(key, $"must be true or false; got '{raw}'")
+            : null;
 }

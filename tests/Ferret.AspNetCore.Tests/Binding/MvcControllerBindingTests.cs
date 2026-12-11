@@ -113,6 +113,27 @@ public sealed class MvcControllerBindingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Binds_comma_separated_fields()
+    {
+        (await Get("?fields=Name,Sku&fields=Brand")).FieldCount.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task String_list_binder_splits_commas()
+    {
+        var res = await _client.GetAsync("/bind-list?fields=Name,Sku&fields=Brand");
+        res.EnsureSuccessStatusCode();
+        (await res.Content.ReadFromJsonAsync<string[]>()).Should().Equal("Name", "Sku", "Brand");
+    }
+
+    [Fact]
+    public async Task Repeated_limit_is_a_400()
+    {
+        var res = await _client.GetAsync("/bind?limit=1&limit=2");
+        res.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Binds_when_action_parameter_is_named_q()
     {
         // MVC prefixes complex binding with the action parameter name. An action that
@@ -185,6 +206,9 @@ public sealed class BindingProbeController : ControllerBase
     [HttpGet("/bind-field")]
     public string Field([FromQuery] OffsetApiQuery query) =>
         query.ToPagedQuery<FieldNameTranslationTests.Campaign, Guid>(new PaginationDefaults(25, 100)).Filter[0].Field;
+
+    [HttpGet("/bind-list")]
+    public IReadOnlyList<string> List([ModelBinder(Name = "fields", BinderType = typeof(Ferret.AspNetCore.Binding.StringListBinder))] IReadOnlyList<string> fields) => fields;
 
     [HttpGet("/bind-cursor")]
     public MvcControllerBindingTests.Echo Cursor([FromQuery] CursorApiQuery query) =>
