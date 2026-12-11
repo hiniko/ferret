@@ -69,6 +69,17 @@ public class QueryStringQueryBinderTests
     }
 
     [Fact]
+    public void Count_defaults_to_false()
+    {
+        var none = new FakeQueryCollection(new Dictionary<string, StringValues>());
+        var on = new FakeQueryCollection(new Dictionary<string, StringValues> { ["count"] = "true" });
+        var names = Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity;
+
+        QueryStringQueryBinder.BindOffset(none, names).Count.Should().BeFalse();
+        QueryStringQueryBinder.BindOffset(on, names).Count.Should().BeTrue();
+    }
+
+    [Fact]
     public void BindOffset_uses_defaults_for_absent_params()
     {
         var query = new FakeQueryCollection(new Dictionary<string, StringValues>());
@@ -79,7 +90,7 @@ public class QueryStringQueryBinderTests
         result.Fields.Should().BeEmpty();
         result.Limit.Should().BeNull();
         result.Page.Should().BeNull();
-        result.Count.Should().BeTrue();
+        result.Count.Should().BeFalse();
         result.Filter.Should().BeEmpty();
         result.Sort.Should().BeEmpty();
     }

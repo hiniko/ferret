@@ -101,9 +101,9 @@ public sealed class MvcControllerBindingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Count_defaults_to_true_when_absent()
+    public async Task Count_defaults_to_false_when_absent()
     {
-        (await Get("?q=x")).Count.Should().BeTrue();
+        (await Get("?q=x")).Count.Should().BeFalse();
     }
 
     [Fact]

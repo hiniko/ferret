@@ -9,7 +9,7 @@ namespace Ferret.AspNetCore.Tests.Binding;
 public class OffsetApiQueryBindingTests
 {
     [Fact]
-    public void ToPagedQuery_sets_offset_mode_and_applies_default_limit()
+    public void ToPagedQuery_sets_offset_mode_applies_default_limit_and_does_not_count()
     {
         var q = new OffsetApiQuery { Page = 1 };
         var d = new PaginationDefaults(25, 100);
@@ -17,6 +17,13 @@ public class OffsetApiQueryBindingTests
         pq.Mode.Should().Be(PaginationMode.Offset);
         pq.Limit.Should().Be(25);
         pq.Page.Should().Be(1);
+        pq.RequestTotalCount.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Count_true_requests_total()
+    {
+        var pq = new OffsetApiQuery { Count = true }.ToPagedQuery<Widget, Guid>(new PaginationDefaults(25, 100));
         pq.RequestTotalCount.Should().BeTrue();
     }
 

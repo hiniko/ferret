@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking changes.
 
+## [0.4.0] - Unreleased
+
+### Changed
+
+- **Breaking:** `OffsetResult<T>.TotalCount` is `int?`, null when no count ran. Consumer action: handle null, or set `RequestTotalCount`.
+- **Breaking:** the wire `count` parameter and `OffsetApiQuery.Count` default to `false`. Send `count=true` for a total.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added

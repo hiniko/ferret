@@ -42,6 +42,12 @@ public class PaginationModelTests
     }
 
     [Fact]
+    public void Offset_result_total_defaults_to_null()
+    {
+        new OffsetResult<int> { Items = [] }.TotalCount.Should().BeNull();
+    }
+
+    [Fact]
     public void OffsetResult_round_trips()
     {
         var r = new OffsetResult<string>
