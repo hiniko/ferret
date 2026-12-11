@@ -1,4 +1,1 @@
 #nullable enable
-Ferret.Hydration.Dapper.DapperHydrator.DapperHydrator(System.Data.Common.DbTransaction? transaction) -> void
-Ferret.Hydration.Dapper.DapperSession.CurrentTransaction.get -> System.Data.Common.DbTransaction?
-Ferret.Hydration.Dapper.DapperSession.DapperSession(System.Data.Common.DbTransaction! transaction, Ferret.Abstractions.Sql.ISqlDialect! dialect) -> void

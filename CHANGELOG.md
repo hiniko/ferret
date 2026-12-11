@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking changes.
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-11
 
 ### Added
 
@@ -77,7 +77,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - Dapper through DI (`AddFerretDapper`) does not pick up an ambient transaction; construct `DapperSession(DbTransaction, ISqlDialect)` yourself to run Ferret inside one.
 - Null values in `[Sortable]` sort keys are not handled on cursor paths. A nullable string key ends paging early; other nullable types give a 400 restart loop. Sort cursor pages on non-null columns.
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-11
 
 ### Changed
 
