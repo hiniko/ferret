@@ -24,6 +24,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - **Breaking (behaviour):** vector search never counts: `TotalCount` is always null and `RequestTotalCount` is ignored. Offset paging no longer evaluates the whole filtered set, and `HasMore` is taken from one extra fetched row. `hnsw.ef_search` is raised to cover `offset + limit + 1` (capped at 1000). On the HNSW index path offset paging is approximate; the exact scan orders tied distances by key. Consumer action: stop reading `TotalCount` on vector search.
 - Removed: the vector short-page warning log.
 - **Breaking (behaviour):** hybrid search never counts: `TotalCount` is always null and `RequestTotalCount` is ignored. `HasMore` is taken from one extra fetched row, and the fused page is ordered by RRF score then key. `hnsw.ef_search` for the vector arm follows the same rule as single-backend vector search (raised to cover `offset + limit + 1`, capped at 1000), scoped or not. Consumer action: stop reading `TotalCount` on hybrid search.
+- `totalCount` is always present on the wire, `null` when uncounted, even under `WhenWritingNull`. The OpenAPI `count` text says counting is opt-in.
 
 ### Fixed
 

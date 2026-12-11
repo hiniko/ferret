@@ -54,6 +54,37 @@ public class MapFerretOpenApiTests
     }
 
     [Fact]
+    public async Task Count_description_says_opt_in()
+    {
+        await using var app = BuildApp(builder => builder.MapFerret<Product, int>("/api/products"));
+
+        var json = await app.GetTestClient().GetStringAsync("/openapi/v1.json");
+        using var doc = JsonDocument.Parse(json);
+        var count = doc.RootElement.GetProperty("paths").GetProperty("/api/products").GetProperty("get")
+            .GetProperty("parameters").EnumerateArray()
+            .Single(p => p.GetProperty("name").GetString() == "count");
+
+        count.GetProperty("description").GetString().Should().Be(
+            "Set to true to compute the total count. Off by default; vector and hybrid search never count (the total is null).");
+    }
+
+    [Fact]
+    public async Task Offset_result_total_count_schema_is_nullable()
+    {
+        await using var app = BuildApp(builder => builder.MapFerret<Product, int>("/api/products"));
+
+        var json = await app.GetTestClient().GetStringAsync("/openapi/v1.json");
+        using var doc = JsonDocument.Parse(json);
+        var schemas = doc.RootElement.GetProperty("components").GetProperty("schemas");
+        var result = schemas.EnumerateObject().Single(s => s.Name.StartsWith("OffsetResult", StringComparison.Ordinal)).Value;
+        var total = result.GetProperty("properties").GetProperty("totalCount");
+
+        var nullable = (total.TryGetProperty("type", out var t) && t.ToString().Contains("null", StringComparison.Ordinal))
+            || (total.TryGetProperty("nullable", out var n) && n.GetBoolean());
+        nullable.Should().BeTrue(total.ToString());
+    }
+
+    [Fact]
     public async Task Cursor_endpoint_documents_cursor_specific_parameters()
     {
         await using var app = BuildApp(builder => builder.MapFerret<Product, int>(

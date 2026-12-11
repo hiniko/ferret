@@ -5,7 +5,10 @@ using Ferret.Abstractions.Querying;
 using Ferret.AspNetCore;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json.Serialization;
 using Xunit;
 
 namespace Ferret.AspNetCore.Tests.Endpoints;
@@ -64,6 +67,33 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
         captured.Limit.Should().Be(10);
         captured.Page.Should().Be(3);
         captured.RequestTotalCount.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Count_param_flows_through()
+    {
+        _factory.Service.Reset();
+        var client = _factory.CreateClient();
+
+        (await client.GetAsync("/api/products?count=true")).StatusCode.Should().Be(HttpStatusCode.OK);
+        _factory.Service.LastQuery!.RequestTotalCount.Should().BeTrue();
+
+        (await client.GetAsync("/api/products")).StatusCode.Should().Be(HttpStatusCode.OK);
+        _factory.Service.LastQuery!.RequestTotalCount.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Uncounted_total_serialises_as_null_even_when_host_ignores_nulls()
+    {
+        var service = new CapturingQueryService { TotalCount = null };
+        await using var app = MapFerretTestApp.Build(service, s => s.ConfigureHttpJsonOptions(
+            o => o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull));
+        await app.StartAsync();
+
+        var json = await app.GetTestClient().GetStringAsync("/api/products");
+        using var doc = JsonDocument.Parse(json);
+
+        doc.RootElement.GetProperty("totalCount").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     [Fact]
@@ -144,6 +174,8 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
 
         public Exception? Throw { get; set; }
 
+        public int? TotalCount { get; set; } = 7;
+
         public void Reset()
         {
             LastQueryRaw = null;
@@ -164,7 +196,7 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
                 Items = items.Cast<T>().ToArray(),
                 Limit = 25,
                 Page = 2,
-                TotalCount = 7,
+                TotalCount = TotalCount,
                 HasMore = true,
             };
             return Task.FromResult(result);
