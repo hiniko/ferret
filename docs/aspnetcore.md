@@ -132,6 +132,18 @@ Cursor → `CursorResult<T>` (`items`, `limit`, `nextCursor`, `prevCursor`, `has
 `hasPrev`). Feed `nextCursor` back as `after`, `prevCursor` as `before`. An invalid or tampered
 token returns `400 Problem`.
 
+### Error handling
+
+A request fault (bad operator, unsortable field, unparseable value, ...) throws
+`FerretQueryException`. `MapFerret` and `AddFerretMvcBinding` (via `FerretProblemDetailsFilter`)
+turn it into a `400` ProblemDetails whose `field` extension is the wire name.
+
+An app that catches the exception itself sees the same spelling: `Field` is the name the caller
+sent (`display_title` under snake_case), and `PropertyName` is the CLR property
+(`DisplayTitle`), or `null` when the fault is not about an entity property. Parameter faults
+(`q`, `sort`, `limit`, ...) keep the parameter name in `Field`. Only queries built by
+`ToPagedQuery` carry the mapping; a `PagedQuery` you build yourself reports property names.
+
 ### Sibling routes & OpenAPI
 
 Pick the mode per route with the `configure` overload:
