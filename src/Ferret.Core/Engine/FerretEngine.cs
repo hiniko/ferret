@@ -665,28 +665,28 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     private async Task<string> ResolveActiveVectorColumnAsync(
-        NpgsqlConnection connection, EntityModel model, VectorGroup group,
+        NpgsqlConnection connection, DbTransaction? transaction, EntityModel model, VectorGroup group,
         VectorSearchBackend vb, CancellationToken ct)
     {
         var entity = ReindexJobIdentity.For(model.Schema, model.TableName);
         var provider = vb.EmbeddingProvider;
         VectorVersionRegistry.EnsureConfigDims(provider.Dimensions, group.Dimensions, entity, group.Name);
-        var active = await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, entity, group.Name, ct)
+        var active = await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, entity, group.Name, transaction, ct)
             // ponytail: pre-0.3.0 registry rows carry the bare table name; drop after 1.0
-            ?? await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, model.TableName, group.Name, ct);
+            ?? await VectorVersionRegistry.GetActiveAsync(connection, _options.FerretSchema, model.TableName, group.Name, transaction, ct);
         VectorVersionRegistry.EnsureMatch(active, entity, group.Name, provider.ModelId, provider.Dimensions);
         return active!.ColumnName;
     }
 
     private async Task<string> GetActiveVectorColumnAsync(
-        NpgsqlConnection connection, EntityModel model, VectorGroup group,
+        NpgsqlConnection connection, DbTransaction? transaction, EntityModel model, VectorGroup group,
         VectorSearchBackend vb, CancellationToken ct)
     {
         var key = (ReindexJobIdentity.For(model.Schema, model.TableName), group.Name);
         if (_activeVectorColumns.TryGetValue(key, out var cached))
             return cached;
 
-        var column = await ResolveActiveVectorColumnAsync(connection, model, group, vb, ct);
+        var column = await ResolveActiveVectorColumnAsync(connection, transaction, model, group, vb, ct);
         _activeVectorColumns.TryAdd(key, column);
         return column;
     }
@@ -935,7 +935,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         string? resolvedVectorColumn = null;
         if (vectorBackend is not null)
             resolvedVectorColumn = await GetActiveVectorColumnAsync(
-                (NpgsqlConnection)connection, model, model.VectorGroups[0] /* single-group v1 */, vectorBackend, ct);
+                (NpgsqlConnection)connection, session.CurrentTransaction, model, model.VectorGroups[0] /* single-group v1 */, vectorBackend, ct);
 
         var fragment = BuildSearchFragment(
             backend, model, session.Dialect, query.Search!.Trim(),
@@ -1116,7 +1116,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         {
             var vb = (VectorSearchBackend)ResolveBackendByEnum(model, SearchBackend.Vector);
             resolvedVectorColumn = await GetActiveVectorColumnAsync(
-                (NpgsqlConnection)connection, model, model.VectorGroups[0] /* single-group v1 */, vb, ct);
+                (NpgsqlConnection)connection, session.CurrentTransaction, model, model.VectorGroups[0] /* single-group v1 */, vb, ct);
         }
 
         // Same scope rule as single-backend search: side-table arms (full-text, vector) take the

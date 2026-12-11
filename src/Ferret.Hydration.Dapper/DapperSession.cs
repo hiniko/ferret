@@ -22,8 +22,11 @@ public sealed class DapperSession : IFerretSession
     /// </summary>
     public DapperSession(DbTransaction transaction, ISqlDialect dialect)
     {
+        ArgumentNullException.ThrowIfNull(transaction);
+        var connection = transaction.Connection
+            ?? throw new ArgumentException("The transaction is already completed (it has no connection).", nameof(transaction));
         _transaction = transaction;
-        _connectionFactory = _ => Task.FromResult(transaction.Connection!);
+        _connectionFactory = _ => Task.FromResult(connection);
         Dialect = dialect;
         Hydrator = new DapperHydrator(transaction);
     }

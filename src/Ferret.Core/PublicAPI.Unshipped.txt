@@ -11,7 +11,7 @@ static Ferret.Core.Backends.FullText.FullTextDdlBuilder.EnsureReindexJobsTable(s
 static Ferret.Core.Backends.FullText.FullTextDdlBuilder.ReindexJobsTableName(string! ferretSchema) -> string!
 static Ferret.Core.Backends.Vector.VectorDdlBuilder.CreateVersionRegistry(string! schema) -> string!
 static Ferret.Core.Backends.Vector.VectorDdlBuilder.VersionRegistryTableName(string! schema) -> string!
-static Ferret.Core.Backends.Vector.VectorVersionRegistry.GetActiveAsync(Npgsql.NpgsqlConnection! connection, string! ferretSchema, string! entity, string! group, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Ferret.Core.Backends.Vector.VectorVersionRow?>!
+static Ferret.Core.Backends.Vector.VectorVersionRegistry.GetActiveAsync(Npgsql.NpgsqlConnection! connection, string! ferretSchema, string! entity, string! group, System.Data.Common.DbTransaction? transaction, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Ferret.Core.Backends.Vector.VectorVersionRow?>!
 static Ferret.Core.Backends.Vector.VectorVersionRegistry.UpsertActiveAsync(Npgsql.NpgsqlConnection! connection, string! ferretSchema, string! entity, string! group, string! model, int dimensions, string! columnName, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
 Ferret.Core.Engine.EntityNaming
 Ferret.Core.Engine.EntityNaming.ColumnByProperty.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!

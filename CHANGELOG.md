@@ -21,6 +21,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - Configurable wire field names: `AddFerretAspNetCore(o => o.UseSnakeCaseFieldNames())` / `AddFerretMvcBinding(...)` (or `UseFieldNames(IFerretFieldNameResolver)`; `FerretFieldNames.Identity` is the default). `filter`, `sort` and `fields` take the wire spelling (`campaign_type`), `ToPagedQuery` maps it to the CLR property, and the OpenAPI `filter` / `sort` descriptions list the wire names of `[Filterable]` / `[Sortable]` properties.
 - `UsePageNumbering(PageNumbering)` (`PageNumbering.OneBased` default, or `ZeroBased`; `PaginationOptions.PageNumbering`, `FerretRuntimeOptions.PageNumbering`): how offset page numbers are counted. The OpenAPI `page` description follows it.
 - `FerretMultiSearch.SearchAsync(MultiSearchApiQuery, MultiSearchEndpointOptions, Action<MultiSearchRequestFilters>?, ct)`: multi-search as a per-request service (registered by `AddFerretAspNetCore` / `AddFerretMvcBinding`), callable from MVC controllers with per-request server-side filters (`filters: f => f.For<Author>(Filters.Eq(...))`, ANDed after the static filters; an unregistered type throws `InvalidOperationException`). `MultiSearchApiQuery` (`q`, `types`, `limit`) is bound in one step by `AddFerretMvcBinding`.
+- `IFerretSession.CurrentTransaction` (default `null`; `EntityFrameworkSession` reports the context's current transaction), `DapperSession(DbTransaction, ISqlDialect)` and `DapperHydrator(DbTransaction?)`: run Ferret on a transaction the caller owns. The Dapper session does not dispose the caller's connection.
 
 ### Changed
 
@@ -43,6 +44,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - **Breaking:** `MapFerret` and `MapFerretMultiSearch` no longer turn `InvalidOperationException` / `ArgumentException` into 400. Configuration faults are now 500; only `FerretQueryException` (including `InvalidCursorException`) is 400, as ProblemDetails (`title` "Invalid query") with a `field` extension in the wire spelling. Binding faults (malformed `filter` / `sort`) on `MapFerret` offset and cursor endpoints, previously 500, are now 400 too.
 - **Breaking:** `PagedQuery.Page` and `OffsetResult.Page` are 1-based by default, on the wire and in C#; `Page = 0` is rejected with `FerretQueryException` (field `page`, 400 over HTTP). Shift page numbers by one, or call `UsePageNumbering(PageNumbering.ZeroBased)`.
 - `MapFerretMultiSearch` is now a thin wrapper over `FerretMultiSearch`. A blank `q` or bad `limit` now returns the standard 400 (title "Invalid query", `field` extension, detail `q: is required` / `limit: ...`) instead of an untitled problem. When a field-name resolver is configured, multi-search hit keys use it; otherwise they still follow the JSON naming policy.
+- Every Ferret query command (search, listing, cursor, vector registry read, filter estimate, multi-search batch) now runs in the session's current transaction, so it sees the caller's `SET LOCAL` settings and uncommitted writes.
 
 ### Fixed
 

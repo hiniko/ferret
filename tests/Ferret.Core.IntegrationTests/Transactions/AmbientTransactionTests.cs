@@ -9,13 +9,14 @@ using Ferret.Core.IntegrationTests.Fixtures;
 using Ferret.Core.IntegrationTests.Tenancy;
 using Ferret.EntityFrameworkCore;
 using Ferret.EntityFrameworkCore.DependencyInjection;
-using Microsoft.EntityFrameworkCore.Storage;
 using Ferret.Hydration.Dapper;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
+using RecordingSession = Ferret.Core.IntegrationTests.Transactions.Recording.RecordingSession;
 
 namespace Ferret.Core.IntegrationTests.Transactions;
 
@@ -146,8 +147,27 @@ public class AmbientTransactionTests
         await engine.SearchCursorAsync<TxDoc, Guid>(session, Query("report") with { Mode = PaginationMode.Cursor });
         await engine.MultiSearchAsync(session, q => q.Search("report").Entity<TxDoc>(d => new TxDoc { TenantId = d.TenantId }));
 
-        session.Executions.Should().HaveCountGreaterThanOrEqualTo(5);
+        session.Executions.Should().HaveCount(5);
         session.Executions.Should().OnlyContain(t => ReferenceEquals(t, tx.GetDbTransaction()));
+    }
+
+    [Fact]
+    public async Task Dapper_hydration_is_enlisted_in_the_caller_transaction()
+    {
+        await SeedAsync();
+        await using var sp = Services();
+        var engine = sp.GetRequiredService<IFerretEngine>();
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await conn.ExecuteAsync(SetTenant(RlsHarness.TenantA), transaction: tx);
+        var session = new RecordingSession(new DapperSession(tx, sp.GetRequiredService<ISqlDialect>()));
+
+        var r = await engine.SearchOffsetAsync<TxDoc, Guid>(session, Query("report"));
+
+        r.Items.Should().HaveCount(3);
+        session.Executions.Should().HaveCount(2); // ranking query + Dapper hydration
+        session.Executions.Should().OnlyContain(t => ReferenceEquals(t, tx));
     }
 
     private static PagedQuery<TxDoc, Guid> Query(string? term) =>
@@ -186,75 +206,5 @@ public class AmbientTransactionTests
         await conn.ExecuteAsync($"""INSERT INTO "{side}" (id, "{ftCol}") SELECT id, to_tsvector('simple', body) FROM tx_docs;""");
         await RlsHarness.EnableAsync(conn, "tx_docs");
         await RlsHarness.GrantAsync(conn, "public");
-    }
-
-    // ---- recording decorators: capture DbCommand/DbBatch.Transaction at execution time ----
-
-    private sealed class RecordingSession(IFerretSession inner) : IFerretSession
-    {
-        public List<DbTransaction?> Executions { get; } = [];
-        public ISqlDialect Dialect => inner.Dialect;
-        public IEntityHydrator Hydrator => inner.Hydrator;
-        public DbTransaction? CurrentTransaction => inner.CurrentTransaction;
-        public async Task<DbConnection> OpenConnectionAsync(CancellationToken ct) =>
-            new RecordingConnection(await inner.OpenConnectionAsync(ct), Executions);
-        public ValueTask DisposeAsync() => inner.DisposeAsync();
-    }
-
-    private sealed class RecordingConnection(DbConnection inner, List<DbTransaction?> log) : DbConnection
-    {
-        [System.Diagnostics.CodeAnalysis.AllowNull]
-        public override string ConnectionString { get => inner.ConnectionString; set => inner.ConnectionString = value!; }
-        public override string Database => inner.Database;
-        public override string DataSource => inner.DataSource;
-        public override string ServerVersion => inner.ServerVersion;
-        public override ConnectionState State => inner.State;
-        public override void ChangeDatabase(string databaseName) => inner.ChangeDatabase(databaseName);
-        public override void Close() => inner.Close();
-        public override void Open() => inner.Open();
-        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => inner.BeginTransaction(isolationLevel);
-        protected override DbCommand CreateDbCommand() => new RecordingCommand(inner.CreateCommand(), this, log);
-        public override bool CanCreateBatch => inner.CanCreateBatch;
-        protected override DbBatch CreateDbBatch() => new RecordingBatch(inner.CreateBatch(), this, log);
-    }
-
-    private sealed class RecordingCommand(DbCommand inner, DbConnection connection, List<DbTransaction?> log) : DbCommand
-    {
-        #pragma warning disable CS8765
-        public override string CommandText { get => inner.CommandText; set => inner.CommandText = value; }
-#pragma warning restore CS8765
-        public override int CommandTimeout { get => inner.CommandTimeout; set => inner.CommandTimeout = value; }
-        public override CommandType CommandType { get => inner.CommandType; set => inner.CommandType = value; }
-        public override bool DesignTimeVisible { get => inner.DesignTimeVisible; set => inner.DesignTimeVisible = value; }
-        public override UpdateRowSource UpdatedRowSource { get => inner.UpdatedRowSource; set => inner.UpdatedRowSource = value; }
-        protected override DbConnection? DbConnection { get => connection; set { } }
-        protected override DbParameterCollection DbParameterCollection => inner.Parameters;
-        protected override DbTransaction? DbTransaction { get => inner.Transaction; set => inner.Transaction = value; }
-        public override void Cancel() => inner.Cancel();
-        public override void Prepare() => inner.Prepare();
-        protected override DbParameter CreateDbParameter() => inner.CreateParameter();
-        public override int ExecuteNonQuery() { log.Add(inner.Transaction); return inner.ExecuteNonQuery(); }
-        public override object? ExecuteScalar() { log.Add(inner.Transaction); return inner.ExecuteScalar(); }
-        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) { log.Add(inner.Transaction); return inner.ExecuteReader(behavior); }
-        protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
-    }
-
-    private sealed class RecordingBatch(DbBatch inner, DbConnection connection, List<DbTransaction?> log) : DbBatch
-    {
-        protected override DbBatchCommandCollection DbBatchCommands => inner.BatchCommands;
-        protected override DbConnection? DbConnection { get => connection; set { } }
-        protected override DbTransaction? DbTransaction { get => inner.Transaction; set => inner.Transaction = value; }
-        public override int Timeout { get => inner.Timeout; set => inner.Timeout = value; }
-        public override void Cancel() => inner.Cancel();
-        public override void Prepare() => inner.Prepare();
-        protected override DbBatchCommand CreateDbBatchCommand() => inner.CreateBatchCommand();
-        public override int ExecuteNonQuery() { log.Add(inner.Transaction); return inner.ExecuteNonQuery(); }
-        public override object? ExecuteScalar() { log.Add(inner.Transaction); return inner.ExecuteScalar(); }
-        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) { log.Add(inner.Transaction); return inner.ExecuteReader(behavior); }
-        public override Task<int> ExecuteNonQueryAsync(CancellationToken ct = default) { log.Add(inner.Transaction); return inner.ExecuteNonQueryAsync(ct); }
-        public override Task<object?> ExecuteScalarAsync(CancellationToken ct = default) { log.Add(inner.Transaction); return inner.ExecuteScalarAsync(ct); }
-        protected override Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken ct) { log.Add(inner.Transaction); return inner.ExecuteReaderAsync(behavior, ct); }
-        public override Task PrepareAsync(CancellationToken ct = default) => inner.PrepareAsync(ct);
-        public override void Dispose() => inner.Dispose();
     }
 }

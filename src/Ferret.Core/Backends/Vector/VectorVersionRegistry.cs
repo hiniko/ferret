@@ -36,7 +36,8 @@ public static class VectorVersionRegistry
     }
 
     public static async Task<VectorVersionRow?> GetActiveAsync(
-        NpgsqlConnection connection, string ferretSchema, string entity, string group, CancellationToken ct)
+        NpgsqlConnection connection, string ferretSchema, string entity, string group,
+        System.Data.Common.DbTransaction? transaction, CancellationToken ct)
     {
         var sql = $"""
             SELECT version_id, entity, group_name, model, dimensions, column_name, status
@@ -46,7 +47,7 @@ public static class VectorVersionRegistry
             LIMIT 1;
             """;
 
-        await using var cmd = new NpgsqlCommand(sql, connection);
+        await using var cmd = new NpgsqlCommand(sql, connection, (NpgsqlTransaction?)transaction);
         cmd.Parameters.AddWithValue("@entity", entity);
         cmd.Parameters.AddWithValue("@group", group);
 
