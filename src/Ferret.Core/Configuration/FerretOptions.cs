@@ -26,6 +26,9 @@ public sealed class FerretOptions
     internal PageNumbering PageNumbering { get; private set; } = PageNumbering.OneBased;
     internal int SortedSearchCandidateLimit { get; private set; } = 1000;
 
+    /// <summary>The largest value <see cref="WithSortedSearchCandidateLimit"/> accepts: 100,000.</summary>
+    public const int MaxSortedSearchCandidateLimit = 100_000;
+
     /// <summary>Base-filter configuration: soft-delete convention and app-wide disables.</summary>
     public BaseFilterOptions BaseFilters { get; } = new();
 
@@ -111,11 +114,15 @@ public sealed class FerretOptions
     /// the sort cannot run over "every match": Ferret takes the top <paramref name="limit"/>
     /// rows by relevance, orders them by the sort, then pages. <c>TotalCount</c> is the size of
     /// that window and pages past it are empty. Trigram and full-text sort every match and
-    /// ignore this.
+    /// ignore this. Must be between 1 and <see cref="MaxSortedSearchCandidateLimit"/> (100,000);
+    /// hybrid search fetches this many rows times <c>CandidateDepth</c> from each backend.
     /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="limit"/> is below 1 or above
+    /// <see cref="MaxSortedSearchCandidateLimit"/>.</exception>
     public FerretOptions WithSortedSearchCandidateLimit(int limit)
     {
-        if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, MaxSortedSearchCandidateLimit);
         SortedSearchCandidateLimit = limit;
         return this;
     }
