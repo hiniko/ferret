@@ -163,6 +163,37 @@ public class VectorFilterRoutingEdgeTests
         }
     }
 
+    // A SET LOCAL that fails after the SAVEPOINT must not leave the caller's transaction aborted.
+    [SkippableFact]
+    public async Task Failing_set_local_inside_caller_transaction_leaves_it_usable()
+    {
+        var provider = new FakeEmbeddingProvider(Dimensions);
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await SeedRoutingTableAsync(conn, provider);
+
+        await using var sp = BuildServices<RoutedDoc>(provider, loggerProvider: null, v =>
+        {
+            v.FilterStrategy = VectorFilterStrategy.AlwaysIndex;
+            v.IterativeScan = HnswIterativeScan.RelaxedOrder;
+            v.MaxScanTuples = -1; // pgvector rejects it, after the savepoint is taken
+        });
+        var engine = sp.GetRequiredService<IFerretEngine>();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using var session = new DapperSession(tx, sp.GetRequiredService<ISqlDialect>());
+
+        var act = async () => await engine.SearchOffsetAsync<RoutedDoc, int>(session,
+            new PagedQuery<RoutedDoc, int>
+            {
+                Mode = PaginationMode.Offset, Search = SearchTerm, Limit = 10,
+                Filter = [new FilterClause { Field = "Region", Operator = FilterOperator.Equals, Value = "emea" }],
+            });
+
+        await act.Should().ThrowAsync<PostgresException>();
+        (await conn.ExecuteScalarAsync<int>("SELECT 1", transaction: tx)).Should().Be(1);
+        await tx.CommitAsync();
+    }
+
     [SkippableFact]
     public async Task Auto_strategy_routes_exact_scan_when_estimate_equals_threshold()
     {

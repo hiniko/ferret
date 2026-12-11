@@ -1,11 +1,11 @@
 using System.Collections;
+using System.Globalization;
 using System.Data;
 using System.Data.Common;
+using System.Transactions;
 using Dapper;
 using Ferret.Abstractions;
 using Ferret.Abstractions.Querying;
-using System.Globalization;
-using System.Transactions;
 using Ferret.Core.Backends.FullText;
 using Ferret.Core.Backends.Vector;
 using Ferret.Core.Embeddings;
@@ -237,7 +237,8 @@ public class AmbientTransactionTests
         (await ctx.Database.SqlQueryRaw<string>(EfSearchSql).SingleAsync()).Should().Be("17");
 
         v.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
-        h.Items.Should().NotBeEmpty().And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
+        h.TotalCount.Should().Be(3);
+        h.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
         await tx.CommitAsync();
     }
 
@@ -257,6 +258,7 @@ public class AmbientTransactionTests
 
             var r = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10 });
 
+            r.TotalCount.Should().Be(3);
             r.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
             ts.Complete();
         }
@@ -292,6 +294,23 @@ public class AmbientTransactionTests
         var session = new EntityFrameworkSession(ctx, scope.ServiceProvider.GetRequiredService<ISqlDialect>());
 
         await using var tx = await ctx.Database.BeginTransactionAsync();
+        var act = () => engine.ReindexAsync<TxDoc>(session, "content");
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("outside the transaction");
+    }
+
+    [Fact]
+    public async Task Reindex_inside_transaction_scope_throws()
+    {
+        await SeedAsync();
+        await using var sp = Services();
+        await using var scope = sp.CreateAsyncScope();
+        var ctx = scope.ServiceProvider.GetRequiredService<TxContext>();
+        var engine = scope.ServiceProvider.GetRequiredService<IFerretEngine>();
+        var session = new EntityFrameworkSession(ctx, scope.ServiceProvider.GetRequiredService<ISqlDialect>());
+
+        using var ts = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
+        await ctx.Database.OpenConnectionAsync(); // enlists
         var act = () => engine.ReindexAsync<TxDoc>(session, "content");
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("outside the transaction");

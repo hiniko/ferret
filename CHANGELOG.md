@@ -69,6 +69,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Known limitations
 
+- A transaction the caller opened with raw `BEGIN`, or a connection enlisted in an outer `TransactionScope` but called under `TransactionScopeOption.Suppress`, is not detected: Ferret then uses its own transaction for vector settings. Pass the `DbTransaction` through the session (`DapperSession(DbTransaction, ...)`, or the EF context's current transaction).
 - Single-backend vector search on an entity with an active base filter (every entity the `SoftDelete` convention matches, or any `[BaseFilter]` / provider filter) never uses the HNSW index. The base filter makes the search filtered, so it goes through the `candidates_ids` CTE, which Postgres materialises and joins to the whole sidecar before ranking, in both `SourceScoping` modes (`WhenFiltered` does not help). Cost grows with table size, not with `k`. The hybrid vector arm is unaffected (it uses `EXISTS`). A fix is planned: an index-friendly filtered-vector query shape using pgvector's iterative scan.
 - Dapper through DI (`AddFerretDapper`) does not pick up an ambient transaction; construct `DapperSession(DbTransaction, ISqlDialect)` yourself to run Ferret inside one.
 

@@ -1345,41 +1345,43 @@ internal sealed partial class FerretEngine : IFerretEngine
         DbTransaction? tx = null;
         var hasSettings = efSearch is not null || vectorSettings is not null;
         var savepoint = hasSettings && await HasTransactionBlockAsync(connection, transaction, ct);
-        if (hasSettings)
-        {
-            if (!savepoint) tx = await connection.BeginTransactionAsync(ct);
-            await using var setCmd = connection.CreateCommand();
-            setCmd.Transaction = tx ?? transaction;
-            var setSql = new StringBuilder();
-            if (savepoint) setSql.Append("SAVEPOINT ferret_vector; ");
-            if (statementTimeoutMs is { } timeout)
-                setSql.Append($"SET LOCAL statement_timeout = {timeout}; ");
-            if (efSearch is { } ef)
-                setSql.Append($"SET LOCAL hnsw.ef_search = {ef};");
-            if (vectorSettings is { } vs)
-            {
-                if (vs.DisableIndexScan)
-                {
-                    // Forces the exact-scan path: with index scans off, Postgres has no
-                    // way to use the HNSW index and falls back to a sequential scan over
-                    // the (already filtered, small) candidate set, ordered exactly.
-                    setSql.Append(" SET LOCAL enable_indexscan = off;");
-                    setSql.Append(" SET LOCAL enable_indexonlyscan = off;");
-                }
-                else if (vs.IterativeScan != HnswIterativeScan.Off)
-                {
-                    var mode = vs.IterativeScan == HnswIterativeScan.StrictOrder ? "strict_order" : "relaxed_order";
-                    setSql.Append($" SET LOCAL hnsw.iterative_scan = {mode};");
-                    setSql.Append($" SET LOCAL hnsw.max_scan_tuples = {vs.MaxScanTuples};");
-                }
-            }
-            setCmd.CommandText = setSql.ToString();
-            await setCmd.ExecuteNonQueryAsync(ct);
-        }
-
         var failed = true;
         try
         {
+            // Inside the try so a failing SET rolls back the savepoint / own transaction.
+            if (hasSettings)
+            {
+                if (!savepoint) tx = await connection.BeginTransactionAsync(ct);
+                await using var setCmd = connection.CreateCommand();
+                setCmd.Transaction = tx ?? transaction;
+                var setSql = new StringBuilder();
+                if (savepoint) setSql.Append("SAVEPOINT ferret_vector; ");
+                if (efSearch is { } ef)
+                    setSql.Append($" SET LOCAL hnsw.ef_search = {ef};");
+                if (vectorSettings is { } vs)
+                {
+                    if (vs.DisableIndexScan)
+                    {
+                        // Forces the exact-scan path: with index scans off, Postgres has no
+                        // way to use the HNSW index and falls back to a sequential scan over
+                        // the (already filtered, small) candidate set, ordered exactly.
+                        setSql.Append(" SET LOCAL enable_indexscan = off;");
+                        setSql.Append(" SET LOCAL enable_indexonlyscan = off;");
+                    }
+                    else if (vs.IterativeScan != HnswIterativeScan.Off)
+                    {
+                        var mode = vs.IterativeScan == HnswIterativeScan.StrictOrder ? "strict_order" : "relaxed_order";
+                        setSql.Append($" SET LOCAL hnsw.iterative_scan = {mode};");
+                        setSql.Append($" SET LOCAL hnsw.max_scan_tuples = {vs.MaxScanTuples};");
+                    }
+                }
+                // Last, so the other SETs never run under the (possibly 1 ms) timeout.
+                if (statementTimeoutMs is { } timeout)
+                    setSql.Append($" SET LOCAL statement_timeout = {timeout};");
+                setCmd.CommandText = setSql.ToString();
+                await setCmd.ExecuteNonQueryAsync(ct);
+            }
+
             await using var command = connection.CreateCommand();
             command.Transaction = tx ?? transaction;
             command.CommandText = sql;
