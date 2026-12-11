@@ -100,6 +100,11 @@ internal sealed record FullTextJoinHopDto
     public required bool ForeignKeyOwningSide { get; init; }
     public string ReferencedKeyColumn { get; init; } = "id";
 
+    // Omitted when Queued so snapshots written before #37 stay byte-identical; a missing
+    // field reads back as Queued.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public JoinSyncMode Sync { get; init; }
+
     public JoinHop ToDomain() => new()
     {
         TableName = TableName,
@@ -110,6 +115,7 @@ internal sealed record FullTextJoinHopDto
         Cardinality = Cardinality,
         ForeignKeyOwningSide = ForeignKeyOwningSide,
         ReferencedKeyColumn = ReferencedKeyColumn,
+        Sync = Sync,
     };
 
     public static FullTextJoinHopDto FromDomain(JoinHop h) => new()
@@ -121,5 +127,6 @@ internal sealed record FullTextJoinHopDto
         Cardinality = h.Cardinality,
         ForeignKeyOwningSide = h.ForeignKeyOwningSide,
         ReferencedKeyColumn = h.ReferencedKeyColumn,
+        Sync = h.Sync,
     };
 }

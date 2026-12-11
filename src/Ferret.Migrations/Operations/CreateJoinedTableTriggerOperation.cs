@@ -14,4 +14,10 @@ internal sealed class CreateJoinedTableTriggerOperation : MigrationOperation
     public string? JoinedSchema { get; init; }
     public required string GroupName { get; init; }
     public required JoinPath JoinPath { get; init; }
+    public JoinSyncMode Sync { get; init; }
+
+    // Inline only: the inline trigger recomputes every group with the per-owner reindex SQL.
+    public IReadOnlyList<string> KeyColumns { get; init; } = [];
+    public string ColumnSuffix { get; init; } = "";
+    public IReadOnlyList<FullTextGroup> AllGroups { get; init; } = [];
 }

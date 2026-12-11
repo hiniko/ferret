@@ -132,4 +132,98 @@ public class FullTextOperationHandlerTests
         var create = ops[2].Should().BeOfType<CreateFullTextGroupOperation>().Subject;
         create.ReindexMode.Should().Be(ReindexMode.Concurrent);
     }
+
+    // ── [SearchJoin(Sync = Inline)] (#37) ─────────────────────────────────────
+
+    private static FullTextEntityGroupsDto Joined(JoinSyncMode sync, string config = "english") =>
+        ModelFixtures.GroupWithJoinedTables(sync, config, "comments");
+
+    [Fact]
+    public void Inline_join_emits_inline_trigger_carrying_groups_and_needs_no_jobs_table()
+    {
+        var ops = Handler().GetOperations(
+            ModelFixtures.EmptyModel(), ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Inline)),
+            Array.Empty<MigrationOperation>());
+
+        var create = ops.OfType<CreateJoinedTableTriggerOperation>().Should().ContainSingle().Subject;
+        create.Sync.Should().Be(JoinSyncMode.Inline);
+        create.KeyColumns.Should().Equal("id");
+        create.ColumnSuffix.Should().Be("_tsv");
+        create.AllGroups.Should().ContainSingle().Which.Name.Should().Be("default");
+        // Inline triggers never write ferret_reindex_jobs and the group reindex mode is Inline.
+        ops.Should().NotContain(o => o is EnsureReindexJobsTableOperation);
+    }
+
+    [Fact]
+    public void Switching_queued_to_inline_drops_queued_trigger_then_creates_inline_one()
+    {
+        var ops = Handler().GetOperations(
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Queued)),
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Inline)),
+            Array.Empty<MigrationOperation>()).ToList();
+
+        // The group annotation changed, so the owner sync trigger is rebuilt too.
+        ops.OfType<AlterFullTextGroupOperation>().Should().ContainSingle();
+        var drop = ops.OfType<DropJoinedTableTriggerOperation>().Should().ContainSingle().Subject;
+        drop.Sync.Should().Be(JoinSyncMode.Queued);
+        drop.JoinedTable.Should().Be("comments");
+        var create = ops.OfType<CreateJoinedTableTriggerOperation>().Should().ContainSingle().Subject;
+        create.Sync.Should().Be(JoinSyncMode.Inline);
+        ops.IndexOf(drop).Should().BeLessThan(ops.IndexOf(create));
+    }
+
+    [Fact]
+    public void Switching_inline_to_queued_drops_inline_triggers_then_creates_queued_one()
+    {
+        // The down migration of a queued->inline switch is this diff.
+        var ops = Handler().GetOperations(
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Inline)),
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Queued)),
+            Array.Empty<MigrationOperation>()).ToList();
+
+        var drop = ops.OfType<DropJoinedTableTriggerOperation>().Should().ContainSingle().Subject;
+        drop.Sync.Should().Be(JoinSyncMode.Inline);
+        var create = ops.OfType<CreateJoinedTableTriggerOperation>().Should().ContainSingle().Subject;
+        create.Sync.Should().Be(JoinSyncMode.Queued);
+        ops.IndexOf(drop).Should().BeLessThan(ops.IndexOf(create));
+        ops.Should().Contain(o => o is EnsureReindexJobsTableOperation);
+    }
+
+    [Fact]
+    public void Inline_trigger_is_rebuilt_when_the_entity_groups_change()
+    {
+        // The inline trigger embeds every group's tsvector expression.
+        var ops = Handler().GetOperations(
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Inline, "english")),
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Inline, "simple")),
+            Array.Empty<MigrationOperation>());
+
+        ops.OfType<CreateJoinedTableTriggerOperation>().Should().ContainSingle()
+            .Which.AllGroups.Single().FullTextConfig.Should().Be("simple");
+    }
+
+    [Fact]
+    public void Queued_trigger_is_not_rebuilt_when_the_entity_groups_change()
+    {
+        var ops = Handler().GetOperations(
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Queued, "english")),
+            ModelFixtures.ModelWithGroups(Joined(JoinSyncMode.Queued, "simple")),
+            Array.Empty<MigrationOperation>());
+
+        ops.OfType<CreateJoinedTableTriggerOperation>().Should().BeEmpty();
+        ops.OfType<DropJoinedTableTriggerOperation>().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Queued_hop_annotation_json_is_unchanged_and_inline_hop_records_sync()
+    {
+        // Existing snapshots stay byte-identical; only inline hops carry the new field.
+        var queued = System.Text.Json.JsonSerializer.Serialize(Joined(JoinSyncMode.Queued));
+        var inline = System.Text.Json.JsonSerializer.Serialize(Joined(JoinSyncMode.Inline));
+
+        queued.Should().NotContain("Sync");
+        inline.Should().Contain("\"Sync\":1");
+        System.Text.Json.JsonSerializer.Deserialize<FullTextEntityGroupsDto>(inline)!
+            .Groups[0].Properties[1].Join!.Hops[0].ToDomain().Sync.Should().Be(JoinSyncMode.Inline);
+    }
 }
