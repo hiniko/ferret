@@ -83,6 +83,56 @@ public class CompositeKeySearchEndToEndTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Composite_key_offset_browse_reads_every_key_column(bool count)
+    {
+        var sp = BuildServices();
+        var dialect = sp.GetRequiredService<ISqlDialect>();
+        var engine = sp.GetRequiredService<IFerretEngine>();
+        var tenantA = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var tenantB = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await Exec(conn, $"""
+            DROP TABLE IF EXISTS ck_docs_search CASCADE;
+            DROP TABLE IF EXISTS ck_docs CASCADE;
+            CREATE TABLE ck_docs (
+                tenant_id uuid NOT NULL,
+                id bigint NOT NULL,
+                title text NOT NULL,
+                region text NOT NULL,
+                PRIMARY KEY (tenant_id, id)
+            );
+            INSERT INTO ck_docs (tenant_id, id, title, region) VALUES
+                ('{tenantA}', 1, 'a1', 'emea'),
+                ('{tenantA}', 2, 'a2', 'apac'),
+                ('{tenantB}', 1, 'b1', 'emea');
+            """);
+
+        await using var session = NewSession(dialect);
+        async Task<OffsetResult<CkDoc>> Page(int page) =>
+            await engine.SearchOffsetAsync<CkDoc, object[]>(session, new PagedQuery<CkDoc, object[]>
+            {
+                Mode = PaginationMode.Offset,
+                Limit = 2,
+                Page = page,
+                RequestTotalCount = count,
+            });
+
+        var first = await Page(1);
+        first.Items.Select(d => (d.TenantId, d.Id)).Should().Equal((tenantA, 1L), (tenantA, 2L));
+        first.TotalCount.Should().Be(count ? 3 : null);
+        first.HasMore.Should().BeTrue();
+
+        var second = await Page(2);
+        second.Items.Select(d => (d.TenantId, d.Id)).Should().Equal((tenantB, 1L));
+        second.TotalCount.Should().Be(count ? 3 : null);
+        second.HasMore.Should().BeFalse();
+    }
+
     private static async Task<IReadOnlyList<(Guid, long)>> Search(
         IFerretEngine engine, DapperSession session, string term, string? region)
     {

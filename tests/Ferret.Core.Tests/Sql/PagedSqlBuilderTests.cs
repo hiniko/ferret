@@ -391,4 +391,36 @@ public class PagedSqlBuilderTests
         sql.Should().NotContain("COUNT(").And.NotContain("total_count");
         sql.Should().EndWith("LIMIT 11 OFFSET 20");
     }
+
+    [SearchableEntity(KeyProperties = ["TenantId", "Id"])]
+    private sealed class TenantRow
+    {
+        public Guid TenantId { get; init; }
+        public long Id { get; init; }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Build_select_projects_and_orders_by_every_key_column(bool count)
+    {
+        var reg = EntityRegistry.Build([typeof(TenantRow)], new SnakeCaseNamingStrategy());
+        var meta = EntityMetadata.From(reg.Get<TenantRow>(), new PostgresDialect());
+
+        var sql = PagedSqlBuilder.BuildSelectIdsAndCount(meta, [], [], page: 0, pageSize: 5, candidateIds: null, count).Sql;
+
+        sql.Should().StartWith(count
+            ? "SELECT \"tenant_id\", \"id\", COUNT(*) OVER() AS total_count"
+            : "SELECT \"tenant_id\", \"id\"\n");
+        sql.Should().Contain("ORDER BY \"tenant_id\" ASC, \"id\" ASC");
+    }
+
+    [Fact]
+    public void Build_select_without_count_rejects_a_page_size_that_cannot_read_one_more_row()
+    {
+        var act = () => PagedSqlBuilder.BuildSelectIdsAndCount(
+            Build(), [], [], page: 0, pageSize: int.MaxValue, candidateIds: null, count: false);
+
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("limit");
+    }
 }

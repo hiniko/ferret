@@ -70,6 +70,15 @@ public class PageNumberingTests
     }
 
     [Fact]
+    public async Task Max_limit_without_count_is_rejected_not_overflowed()
+    {
+        // count=false reads limit + 1 rows: int.MaxValue + 1 would wrap negative.
+        var act = () => Run(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Offset, Limit = int.MaxValue, RequestTotalCount = false });
+
+        (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("limit");
+    }
+
+    [Fact]
     public async Task Page_below_first_is_rejected()
     {
         var act = () => Run(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Offset, Limit = 2, Page = 0 });

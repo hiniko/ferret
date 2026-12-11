@@ -142,11 +142,15 @@ internal static class PagedSqlBuilder
         bool count = true)
     {
         ArgumentNullException.ThrowIfNull(meta);
+        if (!count && pageSize == int.MaxValue)
+            throw new FerretQueryException("limit", "is too large to page without a count");
         var sql = new StringBuilder();
         var parameters = new List<object?>();
 
         var idCol = meta.Dialect.QuoteIdentifier(meta.IdColumnName);
-        sql.Append("SELECT ").Append(idCol);
+        // Every key column: the reader reads a composite key from the first Key.Count columns.
+        var keyCols = meta.Key.Select(k => meta.Dialect.QuoteIdentifier(k.ColumnName)).ToList();
+        sql.Append("SELECT ").Append(string.Join(", ", keyCols));
         if (count) sql.Append(", ").Append(meta.Dialect.CountOverWindow()).Append(" AS total_count");
         sql.AppendLine();
         sql.Append("FROM ").AppendLine(meta.QuotedTable);
@@ -160,7 +164,7 @@ internal static class PagedSqlBuilder
         if (candidateIds is not null) where.Add($"{idCol} = {meta.Dialect.ArrayParameter("@candidate_ids")}");
         if (where.Count > 0) sql.Append("WHERE ").AppendLine(string.Join(" AND ", where));
 
-        var order = sortFragments.Select(s => s.Sql).Append($"{idCol} ASC").ToList();
+        var order = sortFragments.Select(s => s.Sql).Concat(keyCols.Select(c => $"{c} ASC")).ToList();
         sql.Append("ORDER BY ").AppendLine(string.Join(", ", order));
         // Without a count, one row past the page says whether there is a next page.
         sql.Append(meta.Dialect.PagingClause(count ? pageSize : pageSize + 1, page * pageSize));

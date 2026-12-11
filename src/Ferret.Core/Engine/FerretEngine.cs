@@ -73,6 +73,9 @@ internal sealed partial class FerretEngine : IFerretEngine
         // Keep (index + 1) * limit inside int: OFFSET and HasMore math would otherwise wrap negative.
         if (limit > 0 && index >= int.MaxValue / limit)
             throw new FerretQueryException("page", "is too large");
+        // Without a count every path reads limit + 1 rows.
+        if (!query.RequestTotalCount && limit == int.MaxValue)
+            throw new FerretQueryException("limit", "is too large to page without a count");
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
@@ -506,7 +509,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var connection = await session.OpenConnectionAsync(ct);
         var (rankedIds, totalCount) = await ExecuteIdsAndCountAsync<TKey>(
-            connection, session.CurrentTransaction, "ferret.db.query.ids", idsAndCount.Sql, idsAndCount.Parameters, meta.Key.Count, ct);
+            connection, session.CurrentTransaction, "ferret.db.query.ids", idsAndCount.Sql, idsAndCount.Parameters, meta.Key.Count, query.RequestTotalCount, ct);
         int? total = query.RequestTotalCount ? totalCount : null;
         var hasMore = TrimPage(rankedIds, total, page, limit);
 
@@ -1020,12 +1023,12 @@ internal sealed partial class FerretEngine : IFerretEngine
         {
             (rankedIds, totalCount) = await ExecuteVectorFilteredRankingAsync<TKey>(
                 connection, session.CurrentTransaction, vectorBackend, model, session.Dialect, predicateForRouting,
-                fragment.Sql, executionParams, meta, limit, ct);
+                fragment.Sql, executionParams, meta, limit, query.RequestTotalCount, ct);
         }
         else
         {
             (rankedIds, totalCount) = await ExecuteIdsAndCountNamedAsync<TKey>(
-                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
+                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, query.RequestTotalCount, ct,
                 efSearch: vectorBackend?.Options.EfSearch);
         }
         int? total = query.RequestTotalCount ? totalCount : null;
@@ -1065,7 +1068,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteVectorFilteredRankingAsync<TKey>(
         DbConnection connection, DbTransaction? transaction, VectorSearchBackend vectorBackend, EntityModel model, ISqlDialect dialect,
         SqlFragment candidatePredicate, string sql, List<KeyValuePair<string, object?>> executionParams,
-        EntityMetadata meta, int limit, CancellationToken ct)
+        EntityMetadata meta, int limit, bool count, CancellationToken ct)
         where TKey : notnull
     {
         var opts = vectorBackend.Options;
@@ -1082,7 +1085,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (useExactScan)
         {
             var (ids, total, timedOut) = await ExecuteExactScanAsync<TKey>(
-                connection, transaction, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
+                connection, transaction, "ferret.db.query.search", sql, executionParams, meta.Key.Count, count, ct,
                 ExactScanStatementTimeoutMs);
             if (!timedOut)
                 return (ids, total);
@@ -1096,7 +1099,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         }
 
         var (rankedIds, totalCount) = await ExecuteIdsAndCountNamedAsync<TKey>(
-            connection, transaction, "ferret.db.query.search", sql, executionParams, meta.Key.Count, ct,
+            connection, transaction, "ferret.db.query.search", sql, executionParams, meta.Key.Count, count, ct,
             efSearch: opts.EfSearch,
             vectorSettings: new VectorSessionSettings(DisableIndexScan: false, opts.IterativeScan, opts.MaxScanTuples));
 
@@ -1195,9 +1198,9 @@ internal sealed partial class FerretEngine : IFerretEngine
         var (rankedIds, totalCount) = vectorParticipates && scope is { } routingScope
             ? await ExecuteVectorFilteredRankingAsync<TKey>(
                 connection, session.CurrentTransaction, vectorBackend!, model, session.Dialect, routingScope,
-                fragment.Sql, executionParams, meta, limit, ct)
+                fragment.Sql, executionParams, meta, limit, query.RequestTotalCount, ct)
             : await ExecuteIdsAndCountNamedAsync<TKey>(
-                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
+                connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, query.RequestTotalCount, ct,
                 efSearch: vectorParticipates ? vectorBackend!.Options.EfSearch : null);
         int? total = query.RequestTotalCount ? totalCount : null;
         var hasMore = TrimPage(rankedIds, total, page, limit);
@@ -1296,7 +1299,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteIdsAndCountAsync<TKey>(
         DbConnection connection, DbTransaction? transaction, string activityName, string sql,
-        IReadOnlyList<object?> parameters, int keyCount, CancellationToken ct)
+        IReadOnlyList<object?> parameters, int keyCount, bool count, CancellationToken ct)
         where TKey : notnull
     {
         using var activity = FerretDiagnostics.ActivitySource.StartActivity(activityName, ActivityKind.Client);
@@ -1312,15 +1315,13 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var ids = new List<TKey>();
         var total = 0;
-        var countColumn = keyCount;
         try
         {
             await using var reader = await command.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
                 ids.Add(ReadKey<TKey>(reader, keyCount));
-                // A count-less query (issue #30) has no total_count column.
-                if (total == 0 && reader.FieldCount > countColumn) total = reader.GetInt32(countColumn);
+                if (count && total == 0) total = reader.GetInt32(keyCount);
             }
         }
         catch (PostgresException pgEx) when (IsMissingExtensionError(pgEx))
@@ -1334,11 +1335,11 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteIdsAndCountNamedAsync<TKey>(
         DbConnection connection, DbTransaction? transaction, string activityName, string sql,
-        IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, CancellationToken ct,
+        IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, bool count, CancellationToken ct,
         int? efSearch = null, VectorSessionSettings? vectorSettings = null)
         where TKey : notnull
         => await ExecuteIdsAndCountNamedCoreAsync<TKey>(
-            connection, transaction, activityName, sql, parameters, keyCount, ct, efSearch, vectorSettings, statementTimeoutMs: null);
+            connection, transaction, activityName, sql, parameters, keyCount, count, ct, efSearch, vectorSettings, statementTimeoutMs: null);
 
     /// <summary>
     /// Runs the ranking query with the HNSW index disabled for this transaction (exact-scan
@@ -1350,14 +1351,14 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// </summary>
     private async Task<(List<TKey> Ids, int TotalCount, bool TimedOut)> ExecuteExactScanAsync<TKey>(
         DbConnection connection, DbTransaction? transaction, string activityName, string sql,
-        IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, CancellationToken ct,
+        IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, bool count, CancellationToken ct,
         int statementTimeoutMs)
         where TKey : notnull
     {
         try
         {
             var (ids, total) = await ExecuteIdsAndCountNamedCoreAsync<TKey>(
-                connection, transaction, activityName, sql, parameters, keyCount, ct,
+                connection, transaction, activityName, sql, parameters, keyCount, count, ct,
                 efSearch: null, vectorSettings: new VectorSessionSettings(DisableIndexScan: true, HnswIterativeScan.Off, 0),
                 statementTimeoutMs);
             return (ids, total, TimedOut: false);
@@ -1370,7 +1371,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<(List<TKey> Ids, int TotalCount)> ExecuteIdsAndCountNamedCoreAsync<TKey>(
         DbConnection connection, DbTransaction? transaction, string activityName, string sql,
-        IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, CancellationToken ct,
+        IReadOnlyList<KeyValuePair<string, object?>> parameters, int keyCount, bool count, CancellationToken ct,
         int? efSearch, VectorSessionSettings? vectorSettings, int? statementTimeoutMs)
         where TKey : notnull
     {
@@ -1435,7 +1436,6 @@ internal sealed partial class FerretEngine : IFerretEngine
 
             var ids = new List<TKey>();
             var total = 0;
-            var countColumn = keyCount;
             // Read and fully drain the reader inside its own scope so it is disposed
             // before the transaction is committed — committing while a reader is still
             // open on the same connection throws "a command is already in progress".
@@ -1444,8 +1444,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 while (await reader.ReadAsync(ct))
                 {
                     ids.Add(ReadKey<TKey>(reader, keyCount));
-                    // A count-less query (issue #30) has no total_count column.
-                    if (total == 0 && reader.FieldCount > countColumn) total = reader.GetInt32(countColumn);
+                    if (count && total == 0) total = reader.GetInt32(keyCount);
                 }
             }
             activity?.SetTag(Tags.RowCount, ids.Count);
