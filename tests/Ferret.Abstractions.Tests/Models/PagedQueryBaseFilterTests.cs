@@ -29,4 +29,32 @@ public class PagedQueryBaseFilterTests
                 .DisabledBaseFilters.Should().BeEmpty();
         }
     }
+
+    // AuthoritativeFilter (and multi-search entity Filters) compile trusted: no [Filterable] check.
+    // A body-bound query must not let a caller inject one (e.g. a range probe on a hidden column).
+    [Theory]
+    [InlineData("authoritativeFilter")]
+    [InlineData("AuthoritativeFilter")]
+    public void AuthoritativeFilter_is_never_deserialised(string name)
+    {
+        foreach (var opts in new[] { JsonSerializerOptions.Default, JsonSerializerOptions.Web })
+        {
+            JsonSerializer.Deserialize<PagedQuery<E, Guid>>(
+                    $$"""{"{{name}}":[{"field":"PasswordHash","Field":"PasswordHash","operator":2,"value":"m"}]}""", opts)!
+                .AuthoritativeFilter.Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    public void MultiSearch_entity_Filters_is_not_a_json_property()
+    {
+        // MultiSearchEntityDefinition carries Type/LambdaExpression, so STJ cannot round-trip it;
+        // assert on the contract instead of a payload.
+        foreach (var opts in new[] { JsonSerializerOptions.Default, JsonSerializerOptions.Web })
+        {
+            var filters = opts.GetTypeInfo(typeof(MultiSearchEntityDefinition)).Properties
+                .Where(p => p.Name.Equals(nameof(MultiSearchEntityDefinition.Filters), StringComparison.OrdinalIgnoreCase));
+            filters.Should().OnlyContain(p => p.Set == null, "an ignored property is never written from JSON");
+        }
+    }
 }

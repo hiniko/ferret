@@ -4,6 +4,7 @@ using Ferret.Abstractions;
 using Ferret.Abstractions.Models;
 using Ferret.Abstractions.Querying;
 using Ferret.Core.Backends.FullText;
+using Ferret.Core.Engine.Cursor;
 using Ferret.Core.IntegrationTests.Fixtures;
 using Ferret.Hydration.Dapper;
 using FluentAssertions;
@@ -204,6 +205,33 @@ public class BaseFilterEndToEndTests
         r.TotalCount.Should().Be(4);
         capture.Statements.Should().Contain(s => s.Contains("bf_ft_docs_search"))
             .Which.Should().Contain("\"deleted_at\" IS NULL");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("alpha")]
+    public async Task Cursor_fingerprint_hashes_caller_then_authoritative_then_base(string? search)
+    {
+        // Before #35 authoritative clauses were folded into Filter, so a cursor's fingerprint
+        // hashed [caller, authoritative, base]. Keep that order so 0.3.0 cursors stay valid.
+        await SeedAsync();
+        var (engine, session) = Engine();
+        var caller = Filters.Eq(nameof(BfTrigramDoc.Status), "open");
+        var authoritative = Filters.NotNull(nameof(BfTrigramDoc.Title));
+        var baseClause = Filters.IsNull(nameof(BfTrigramDoc.DeletedAt));
+
+        var page = await engine.SearchCursorAsync<BfTrigramDoc, Guid>(session, new PagedQuery<BfTrigramDoc, Guid>
+        {
+            Mode = PaginationMode.Cursor,
+            Search = search,
+            Limit = 1,
+            Filter = [caller],
+            AuthoritativeFilter = [authoritative],
+        });
+
+        page.NextCursor.Should().NotBeNull();
+        var expected = CursorFingerprint.Compute("bf_trigram_docs", [], [caller, authoritative, baseClause], ["id"], search);
+        CursorToken.Decode(page.NextCursor!).Fingerprint.Should().Be(expected);
     }
 
     [Fact]

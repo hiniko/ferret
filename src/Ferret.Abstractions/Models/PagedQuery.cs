@@ -32,7 +32,15 @@ public sealed record PagedQuery<T, TKey>
     /// clause in <see cref="Filter"/> targeting the same field is REPLACED, not combined. Use for
     /// restrictions a caller must not be able to widen or escape — tenant scoping, soft-delete,
     /// permission boundaries — so a hostile <c>?filter=TenantId:eq:other</c> cannot take effect.
+    /// <para>
+    /// Trusted server clauses: like base filters they skip the <c>[Filterable]</c> check and the
+    /// per-property operator restriction, so they may target any mapped property. Set them in
+    /// server code only and never copy caller input into them: a caller-chosen clause here could
+    /// probe columns <c>[Filterable]</c> keeps private. JSON never sets this
+    /// (<see cref="JsonIgnoreAttribute"/>), so a query bound from a request body cannot inject one.
+    /// </para>
     /// </summary>
+    [JsonIgnore]
     public IReadOnlyList<FilterClause> AuthoritativeFilter { get; init; } = [];
 
     /// <summary>

@@ -1225,13 +1225,15 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     /// <summary>
-    /// The server's clauses for this query: base filters plus authoritative filters. Every path
-    /// (SQL, counts, source scope, cursor fingerprint) takes them as one trusted list.
+    /// The server's clauses for this query: authoritative filters, then base filters. Every path
+    /// (SQL, counts, source scope, cursor fingerprint) takes them as one trusted list. Keep the
+    /// order: the cursor fingerprint hashes [caller, authoritative, base] as it did before
+    /// authoritative clauses were carried separately, so existing cursors stay valid.
     /// </summary>
     private IReadOnlyList<FilterClause> ResolveServerClauses<T, TKey>(EntityModel model, PagedQuery<T, TKey> query)
         where T : class
         where TKey : notnull =>
-        [.. ResolveBaseClauses(model, query.DisabledBaseFilters), .. query.AuthoritativeFilter];
+        [.. query.AuthoritativeFilter, .. ResolveBaseClauses(model, query.DisabledBaseFilters)];
 
     private async Task<List<TKey>> ExecuteIdReaderAsync<TKey>(
         DbConnection connection, DbTransaction? transaction, string activityName, string sql,
