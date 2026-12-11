@@ -9,34 +9,38 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 ### Added
 
-- `SearchContext.IncludeTotalCount`: when true, a backend's ranking query projects `total_count` (`COUNT(*) OVER()`) after the key columns.
+- `SearchContext.IncludeTotalCount`: when true, a backend's ranking query MUST project `total_count` (`COUNT(*) OVER()`) at ordinal `keyCount`, after the key columns; when false it must not. Custom `ISearchBackend` implementations honour it.
+
+### Breaking
+
+- **Counting is opt-in.** Set `count=true` / `RequestTotalCount = true` on listing, full-text and trigram queries that show a total. Before, Core counted every query and ignored the flag; the wire `count` parameter and `OffsetApiQuery.Count` now default to `false`. Consumer action: set the flag wherever a total is shown.
+- **`OffsetResult<T>.TotalCount` is `int?`**, null when no count ran. Consumer action: handle null (for example `TotalCount ?? 0`, as the ExistingApi sample's `ApiPage` mapping does), or request the count.
+- **Vector and hybrid search never count:** `TotalCount` is always null and `RequestTotalCount` is ignored (no error). Consumer action: stop reading `TotalCount` on those searches. `HasMore` comes from one extra fetched row.
+- **Core rejects `Limit < 1`** with `FerretQueryException` (field `limit`); before, it was unchecked outside ASP.NET. Consumer action: pass a limit of at least 1.
+- **`CursorPayload.SortKeys` is `IReadOnlyList<string?>`;** `null` marks an anchor row whose sort value was SQL NULL (0.3.0 wrote `""`). The cursor version is unchanged, so a cursor minted by 0.3.0 at a NULL anchor fails once with 400 (`InvalidCursorException`) or, on a string column, pages on from `""` and may repeat rows. Consumer action: restart paging without a cursor; code that reads `SortKeys` handles null.
 
 ### Changed
 
-- **Breaking:** `OffsetResult<T>.TotalCount` is `int?`, null when no count ran. Consumer action: handle null, or set `RequestTotalCount`.
-- **Breaking:** the wire `count` parameter and `OffsetApiQuery.Count` default to `false`. Send `count=true` for a total.
-- **Breaking (behaviour):** listing queries (no `Search`) count only with `RequestTotalCount = true`; before, Core counted every query and ignored the flag. Consumer action: set `RequestTotalCount` where a total is needed.
-- **Breaking:** Core rejects `Limit < 1` with `FerretQueryException` (field `limit`); before, it was unchecked outside ASP.NET. Consumer action: pass a limit of at least 1.
-- `HasMore` on the listing path is taken from one extra fetched row (`limit + 1`), so an exact last page reports `HasMore == false`.
-- **Breaking (behaviour):** full-text search counts only with `RequestTotalCount = true`; `TotalCount` is null otherwise. Consumer action: set `RequestTotalCount` where a total is needed.
-- `HasMore` on the full-text path is taken from one extra fetched row (`limit + 1`).
-- **Breaking (behaviour):** trigram search counts only with `RequestTotalCount = true`; `TotalCount` is null otherwise. Consumer action: set `RequestTotalCount` where a total is needed.
+- `HasMore` on the listing, full-text, trigram, vector and hybrid offset paths and on the search cursor is taken from one extra fetched row (`limit + 1`), so an exact last page reports `HasMore == false` (and the search cursor hands out no dead next cursor).
 - A past-the-end listing page runs no probe query unless counted.
-- **Breaking (behaviour):** vector search never counts: `TotalCount` is always null and `RequestTotalCount` is ignored. Offset paging no longer evaluates the whole filtered set, and `HasMore` is taken from one extra fetched row. `hnsw.ef_search` is raised to cover `offset + limit + 1` (capped at 1000). On the HNSW index path offset paging is approximate; the exact scan orders tied distances by key. Consumer action: stop reading `TotalCount` on vector search.
-- Removed: the vector short-page warning log.
-- **Breaking (behaviour):** hybrid search never counts: `TotalCount` is always null and `RequestTotalCount` is ignored. `HasMore` is taken from one extra fetched row, and the fused page is ordered by RRF score then key. `hnsw.ef_search` for the vector arm follows the same rule as single-backend vector search (raised to cover `offset + limit + 1`, capped at 1000), scoped or not. Consumer action: stop reading `TotalCount` on hybrid search.
+- Vector offset paging no longer evaluates the whole filtered set. `hnsw.ef_search` is raised to cover `offset + limit + 1` (capped at 1000), for vector and for the hybrid vector arm, scoped or not. On the HNSW index path offset paging is approximate; the exact scan orders tied distances by key. The hybrid fused page is ordered by RRF score then key.
+- Removed the vector short-page warning log.
 - `totalCount` is always present on the wire, `null` when uncounted, even under `WhenWritingNull`. The OpenAPI `count` text says counting is opt-in.
-- **Breaking:** `CursorPayload.SortKeys` is `IReadOnlyList<string?>`; `null` marks an anchor row whose sort value was SQL NULL (0.3.0 wrote `""`). The cursor version is unchanged, so a cursor minted by 0.3.0 at a NULL anchor fails once with 400 (`InvalidCursorException`) or, on a string column, pages on from `""` and may repeat rows. Consumer action: restart paging without a cursor; code that reads `SortKeys` handles null.
 - Keyset cursor ORDER BY spells out `NULLS LAST` (ascending) / `NULLS FIRST` (descending), Postgres's defaults. A user sort on a `Nullable<T>`, `string?` or nullable-oblivious reference-type column takes the expanded OR predicate instead of the row-value comparison. A property declared non-null in C# (`string Name` with nullable reference types enabled) keeps the row-value form, which can seek a btree index, but if it holds NULL in the database, paging ends early at the first NULL. Consumer action: annotate nullable sort columns as nullable (`string?`).
+- The internal vector SQL alias is now `ferret_distance`, so an entity column named `distance` works.
 
 ### Fixed
 
+- Keyset cursors on nullable sort columns: NULLs sort last ascending and first descending, and paging walks through them forward and backward. Before, a nullable string column ended paging early and other nullable types failed with 400 on every next page.
 - Multi-search treats an empty `?limit=` as absent, like offset and cursor.
 - A past-the-end vector page no longer embeds the query twice.
 - The hybrid candidate depth no longer overflows at very large offsets.
-- The search cursor no longer reports `HasMore` (and a dead next cursor) on an exact last page.
-- Keyset cursors on nullable sort columns: NULLs sort last ascending and first descending, and paging walks through them forward and backward. Before, a nullable string column ended paging early and other nullable types failed with 400 on every next page.
 - Duplicate base-filter clauses are applied once (an attribute and the soft-delete convention declaring the same clause), and the `ferret.search.candidates` span's `ferret.filter.count` includes base filters.
+
+### Performance
+
+- Base-filter and field-name reflection is cached per type.
+- A non-null string sort keeps the row-value keyset form, which can seek a btree index.
 
 ## [0.3.0] - 2026-12-11
 

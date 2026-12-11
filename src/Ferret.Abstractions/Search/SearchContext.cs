@@ -18,6 +18,8 @@ public sealed record SearchContext
     /// <summary>
     /// When true, the ranking query projects a <c>total_count</c> column (<c>COUNT(*) OVER()</c>)
     /// after the key columns. Ferret sets it only for counted queries.
+    /// Contract: when true, a backend MUST emit <c>total_count</c> at ordinal <c>keyCount</c>
+    /// (immediately after the key columns); when false, it must not emit it.
     /// </summary>
     public bool IncludeTotalCount { get; init; }
 

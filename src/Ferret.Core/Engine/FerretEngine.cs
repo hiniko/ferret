@@ -72,8 +72,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (page < first)
             throw new FerretQueryException("page", $"must be at least {first}");
         var index = page - first; // internal paths are 0-based
-        // Keep (index + 1) * limit inside int: OFFSET and HasMore math would otherwise wrap negative.
-        // The listing path fetches offset + limit + 1 rows.
+        // Limit >= 1 was validated above. Keep (index + 1) * limit inside int: the offset paths
+        // fetch offset + limit + 1 rows, and OFFSET/HasMore math would otherwise wrap negative.
         if (((long)index + 1) * limit >= int.MaxValue)
             throw new FerretQueryException("page", "is too large");
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
