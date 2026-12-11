@@ -1,4 +1,5 @@
 using Ferret.Abstractions;
+using Ferret.Abstractions.Models;
 using Ferret.AspNetCore;
 using FluentAssertions;
 using Xunit;
@@ -37,11 +38,11 @@ public class CursorApiQueryBindingTests
     }
 
     [Fact]
-    public void ToPagedQuery_throws_when_both_after_and_before()
+    public void After_and_before_throws_FerretQueryException()
     {
         var q = new CursorApiQuery { After = "a", Before = "b" };
         Action act = () => q.ToPagedQuery<Widget, Guid>(new PaginationDefaults(25, 100));
-        act.Should().Throw<InvalidOperationException>().WithMessage("*one of after, before*");
+        act.Should().Throw<FerretQueryException>().WithMessage("*one of after, before*");
     }
 
     [Fact]
@@ -49,7 +50,7 @@ public class CursorApiQueryBindingTests
     {
         var q = new CursorApiQuery { Limit = 500 };
         Action act = () => q.ToPagedQuery<Widget, Guid>(new PaginationDefaults(25, 100));
-        act.Should().Throw<InvalidOperationException>().WithMessage("*100*");
+        act.Should().Throw<FerretQueryException>().WithMessage("*100*");
     }
 
     private sealed class Widget : ISearchableEntity<Guid>

@@ -18,7 +18,7 @@ internal sealed partial class FerretEngine
         ArgumentNullException.ThrowIfNull(query);
         if (string.IsNullOrWhiteSpace(query.Search))
         {
-            throw new InvalidOperationException("Multisearch requires a non-blank search term; there is no browse mode.");
+            throw new FerretQueryException("q", "a non-blank search term is required; there is no browse mode");
         }
         if (query.Entities.Count == 0)
         {
@@ -26,19 +26,18 @@ internal sealed partial class FerretEngine
         }
         if (query.PerEntityLimit < 1)
         {
-            throw new ArgumentException($"PerEntityLimit must be positive; got {query.PerEntityLimit}.");
+            throw new FerretQueryException("limit", $"must be at least 1; got {query.PerEntityLimit}");
         }
-
-        var arms = BuildArms(session, query);
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.multi", ActivityKind.Client);
         activity?.SetTag(Tags.Mode, "multi");
         activity?.SetTag(Tags.Limit, query.PerEntityLimit);
-        activity?.SetTag(Tags.Entity, string.Join(",", arms.Select(a => a.Model.TableName)));
 
         var sw = Stopwatch.StartNew();
         try
         {
+            var arms = BuildArms(session, query);
+            activity?.SetTag(Tags.Entity, string.Join(",", arms.Select(a => a.Model.TableName)));
             var result = await ExecuteMultiSearchAsync(session, arms, ct);
             activity?.SetTag(Tags.RowCount, result.Groups.Sum(g => g.Hits.Count));
             ObserveSlowQuery(activity, sw, "(multi)", "multi");
@@ -68,8 +67,8 @@ internal sealed partial class FerretEngine
             var unknown = query.Types.Where(t => !known.Contains(t)).ToList();
             if (unknown.Count > 0)
             {
-                throw new ArgumentException(
-                    $"Unknown multisearch type(s): {string.Join(", ", unknown)}. Valid types: {string.Join(", ", known)}.");
+                throw new FerretQueryException("types",
+                    $"unknown type(s): {string.Join(", ", unknown)}. Valid types: {string.Join(", ", known)}");
             }
         }
 
@@ -110,7 +109,7 @@ internal sealed partial class FerretEngine
 
         // Scope rule as in single-entity search: the full-text arm takes the scope, trigram
         // (already reading the source table) the bare predicate. Both restrict before top-k.
-        var (predicate, scope) = BuildScope(definition.Filters, baseClauses, meta, "e", "f", 0);
+        var (predicate, scope) = BuildScope(definition.Filters, baseClauses, meta, "e", "f", 0, fromWire: false);
 
         var request = new RankedCandidateRequest
         {

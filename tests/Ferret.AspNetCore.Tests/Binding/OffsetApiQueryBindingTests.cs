@@ -1,4 +1,5 @@
 using Ferret.Abstractions;
+using Ferret.Abstractions.Models;
 using Ferret.AspNetCore;
 using FluentAssertions;
 using Xunit;
@@ -28,12 +29,21 @@ public class OffsetApiQueryBindingTests
     }
 
     [Fact]
-    public void ToPagedQuery_throws_when_limit_exceeds_max()
+    public void Limit_over_max_throws_FerretQueryException()
     {
         var q = new OffsetApiQuery { Limit = 500 };
         var d = new PaginationDefaults(25, 100);
         Action act = () => q.ToPagedQuery<Widget, Guid>(d);
-        act.Should().Throw<InvalidOperationException>().WithMessage("*100*");
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("limit");
+        act.Should().Throw<FerretQueryException>().WithMessage("*100*");
+    }
+
+    [Fact]
+    public void Limit_below_one_throws_FerretQueryException()
+    {
+        var q = new OffsetApiQuery { Limit = 0 };
+        Action act = () => q.ToPagedQuery<Widget, Guid>(new PaginationDefaults(25, 100));
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("limit");
     }
 
     [Fact]

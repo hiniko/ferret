@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Dapper;
 using Ferret.Abstractions;
+using Ferret.Abstractions.Models;
 using Ferret.Abstractions.Querying;
 using Ferret.Core.Backends.FullText;
 using Ferret.Core.IntegrationTests.Fixtures;
@@ -181,7 +182,19 @@ public class BaseFilterEndToEndTests
         // The base filter's trust does not extend to a caller naming the same property.
         var act = () => engine.SearchOffsetAsync<BfTrigramDoc, Guid>(session,
             Offset<BfTrigramDoc>("alpha") with { Filter = [Filters.IsNull(nameof(BfTrigramDoc.DeletedAt))] });
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not Filterable*");
+        await act.Should().ThrowAsync<FerretQueryException>().WithMessage("*not filterable*");
+    }
+
+    [Fact]
+    public async Task Authoritative_clause_on_non_filterable_field_is_a_server_fault()
+    {
+        await SeedAsync();
+        var (engine, session) = Engine();
+
+        var act = () => engine.SearchOffsetAsync<BfTrigramDoc, Guid>(session,
+            Offset<BfTrigramDoc>("alpha") with { AuthoritativeFilter = [Filters.IsNull(nameof(BfTrigramDoc.DeletedAt))] });
+        var ex = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
+        ex.Should().NotBeAssignableTo<ArgumentException>();
     }
 
     [Fact]

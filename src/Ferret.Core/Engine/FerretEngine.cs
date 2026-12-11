@@ -60,10 +60,10 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidOperationException(
                 $"SearchOffsetAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Offset}.");
 
-        query = ApplyAuthoritativeFilters(query);
-
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
+        ValidateAuthoritativeFilters(query, meta);
+        query = ApplyAuthoritativeFilters(query);
         var limit = query.Limit;
         var page = query.Page ?? 0;
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
@@ -108,10 +108,10 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidOperationException(
                 $"SearchCursorAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Cursor}.");
 
-        query = ApplyAuthoritativeFilters(query);
-
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
+        ValidateAuthoritativeFilters(query, meta);
+        query = ApplyAuthoritativeFilters(query);
         var limit = query.Limit;
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
 
@@ -836,9 +836,9 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// </summary>
     private (SqlFragment? Predicate, SqlFragment? Scope) BuildScope(
         IReadOnlyList<FilterClause> filters, IReadOnlyList<FilterClause> trusted, EntityMetadata meta,
-        string alias, string paramPrefix, int parameterIndex)
+        string alias, string paramPrefix, int parameterIndex, bool fromWire = true)
     {
-        var predicate = PagedSqlBuilder.CompileFilters(filters, trusted, meta, parameterIndex, alias, paramPrefix);
+        var predicate = PagedSqlBuilder.CompileFilters(filters, trusted, meta, parameterIndex, alias, paramPrefix, fromWire);
         var scope = predicate ?? (_options.SourceScoping == SourceScoping.Always ? new SqlFragment(PagedSqlBuilder.UnfilteredScope, []) : null);
         return (predicate, scope);
     }
@@ -1157,6 +1157,15 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// Authoritative clauses REPLACE any caller clause on the same field: a caller-supplied
     /// tenant filter must not survive alongside the server's, or it could widen the result set.
     /// </summary>
+    private static void ValidateAuthoritativeFilters<T, TKey>(PagedQuery<T, TKey> query, EntityMetadata meta)
+        where T : class
+        where TKey : notnull
+    {
+        // Server-supplied: a bad authoritative clause is misconfiguration (500), not a wire fault.
+        foreach (var clause in query.AuthoritativeFilter)
+            PagedSqlBuilder.CompileFilter(clause, meta, 0, fromWire: false);
+    }
+
     private static PagedQuery<T, TKey> ApplyAuthoritativeFilters<T, TKey>(PagedQuery<T, TKey> query)
         where T : class
         where TKey : notnull

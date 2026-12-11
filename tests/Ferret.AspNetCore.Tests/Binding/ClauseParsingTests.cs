@@ -1,4 +1,5 @@
 using Ferret.Abstractions;
+using Ferret.Abstractions.Models;
 using Ferret.AspNetCore.Binding;
 using FluentAssertions;
 using Xunit;
@@ -56,11 +57,13 @@ public class ClauseParsingTests
     }
 
     [Fact]
-    public void ParseFilters_skips_unknown_operator()
+    public void ParseFilters_throws_on_unknown_operator()
     {
-        var result = ClauseParsing.ParseFilters(new[] { "name:weird:alpha" });
+        Action act = () => ClauseParsing.ParseFilters(new[] { "name:like:x" });
 
-        result.Should().BeEmpty();
+        var ex = act.Should().Throw<FerretQueryException>().Which;
+        ex.Field.Should().Be("name");
+        ex.Reason.Should().Contain("like");
     }
 
     [Theory]
@@ -74,14 +77,30 @@ public class ClauseParsingTests
         result.Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData("name")]
-    [InlineData("name:eq")]
-    public void ParseFilters_skips_malformed(string raw)
+    [Fact]
+    public void ParseFilters_throws_on_missing_operator()
     {
-        var result = ClauseParsing.ParseFilters(new[] { raw });
+        Action act = () => ClauseParsing.ParseFilters(new[] { "name" });
 
-        result.Should().BeEmpty();
+        act.Should().Throw<FerretQueryException>().Which.Reason.Should().Contain("field:operator:value");
+    }
+
+    [Fact]
+    public void ParseFilters_throws_on_missing_value()
+    {
+        Action act = () => ClauseParsing.ParseFilters(new[] { "name:eq" });
+
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("name");
+    }
+
+    [Fact]
+    public void ParseSorts_throws_on_bad_direction()
+    {
+        Action act = () => ClauseParsing.ParseSorts(new[] { "name:sideways" });
+
+        var ex = act.Should().Throw<FerretQueryException>().Which;
+        ex.Field.Should().Be("name");
+        ex.Reason.Should().Contain("sideways");
     }
 
     [Fact]

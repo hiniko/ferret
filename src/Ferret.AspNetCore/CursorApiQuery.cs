@@ -23,11 +23,13 @@ public sealed record CursorApiQuery : PaginationParameters
         where T : class where TKey : notnull
     {
         if (After is not null && Before is not null)
-            throw new InvalidOperationException("specify one of after, before");
+            throw new FerretQueryException("after", "specify one of after, before");
 
         var limit = Limit ?? defaults.DefaultLimit;
+        if (limit < 1)
+            throw new FerretQueryException("limit", "must be at least 1");
         if (limit > defaults.MaxLimit)
-            throw new InvalidOperationException($"limit exceeds maximum ({defaults.MaxLimit})");
+            throw new FerretQueryException("limit", $"exceeds maximum ({defaults.MaxLimit})");
 
         var direction = After is not null ? CursorDirection.Forward
                       : Before is not null ? CursorDirection.Backward

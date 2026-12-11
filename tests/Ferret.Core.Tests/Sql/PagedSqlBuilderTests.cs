@@ -1,4 +1,5 @@
 using Ferret.Abstractions;
+using Ferret.Abstractions.Models;
 using FluentAssertions;
 using Xunit;
 
@@ -13,6 +14,11 @@ public class PagedSqlBuilderTests
         [Filterable, Sortable]
         public string Name { get; init; } = "";
         public DateTimeOffset? DeletedAt { get; init; }
+        [Filterable] public Guid Ref { get; init; }
+        [Filterable] public int Count { get; init; }
+        [Filterable] public bool Flag { get; init; }
+        [Filterable] public DateTimeOffset? Seen { get; init; }
+        [Filterable(Operators = [FilterOperator.Equals])] public string Tag { get; init; } = "";
     }
 
     private static EntityMetadata Build()
@@ -134,7 +140,9 @@ public class PagedSqlBuilderTests
         Action act = () => PagedSqlBuilder.CompileFilter(
             new FilterClause { Field = "Name", Operator = FilterOperator.In, Value = "" },
             Build(), parameterIndex: 0);
-        act.Should().Throw<ArgumentException>().WithMessage("*'in' requires at least one value*");
+        var ex = act.Should().Throw<FerretQueryException>().Which;
+        ex.Field.Should().Be("Name");
+        ex.Reason.Should().Contain("at least one value");
     }
 
     [Fact]
@@ -183,7 +191,9 @@ public class PagedSqlBuilderTests
     {
         var unmarked = new FilterClause { Field = "Hidden", Operator = FilterOperator.Equals, Value = "x" };
         Action act = () => PagedSqlBuilder.CompileFilter(unmarked, Build(), 0);
-        act.Should().Throw<InvalidOperationException>().WithMessage("*not Filterable*");
+        var ex = act.Should().Throw<FerretQueryException>().Which;
+        ex.Field.Should().Be("Hidden");
+        ex.Reason.Should().Contain("not filterable");
     }
 
     [Fact]
@@ -201,7 +211,81 @@ public class PagedSqlBuilderTests
     public void Untrusted_clause_on_unfilterable_field_still_throws()
     {
         Action act = () => PagedSqlBuilder.CompileFilters([Filters.IsNull("DeletedAt")], [], Build());
-        act.Should().Throw<InvalidOperationException>().WithMessage("*not Filterable*");
+        act.Should().Throw<FerretQueryException>().Which.Reason.Should().Contain("not filterable");
+    }
+
+    [Fact]
+    public void Server_clause_on_unfilterable_field_throws_InvalidOperationException()
+    {
+        Action act = () => PagedSqlBuilder.CompileFilter(Filters.IsNull("DeletedAt"), Build(), 0, fromWire: false);
+        act.Should().Throw<InvalidOperationException>().Which.Should().NotBeAssignableTo<ArgumentException>();
+    }
+
+    [Fact]
+    public void Operator_not_allowed_throws_FerretQueryException()
+    {
+        Action act = () => PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Tag", Operator = FilterOperator.GreaterThan, Value = "x" }, Build(), 0);
+        var ex = act.Should().Throw<FerretQueryException>().Which;
+        ex.Field.Should().Be("Tag");
+        ex.Reason.Should().Contain("GreaterThan");
+    }
+
+    [Fact]
+    public void Non_sortable_field_throws_FerretQueryException()
+    {
+        Action act = () => PagedSqlBuilder.CompileSort(new SortClause { Field = "Count", Direction = SortDirection.Ascending }, Build());
+        var ex = act.Should().Throw<FerretQueryException>().Which;
+        ex.Field.Should().Be("Count");
+        ex.Reason.Should().Contain("not sortable");
+    }
+
+    [Theory]
+    [InlineData("Ref", "not-a-guid")]
+    [InlineData("Count", "abc")]
+    [InlineData("Count", "99999999999")]
+    [InlineData("Flag", "maybe")]
+    public void Bad_filter_value_throws_FerretQueryException(string field, string raw)
+    {
+        Action act = () => PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = field, Operator = FilterOperator.Equals, Value = raw }, Build(), 0);
+        var ex = act.Should().Throw<FerretQueryException>().Which;
+        ex.Field.Should().Be(field);
+        ex.Reason.Should().Contain(raw);
+    }
+
+    [Fact]
+    public void Bad_value_in_list_throws_FerretQueryException()
+    {
+        Action act = () => PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Count", Operator = FilterOperator.In, Value = "1,x" }, Build(), 0);
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("Count");
+    }
+
+    [Fact]
+    public void DateTimeOffset_filter_value_converts()
+    {
+        var f = PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Seen", Operator = FilterOperator.Equals, Value = "2026-01-01T00:00:00Z" }, Build(), 0);
+        f.Parameters.Should().ContainSingle().Which.Should().Be(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void DateTimeOffset_filter_value_with_offset_is_normalised_to_utc()
+    {
+        var f = PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Seen", Operator = FilterOperator.Equals, Value = "2026-01-01T02:00:00+02:00" }, Build(), 0);
+        var v = f.Parameters.Should().ContainSingle().Which.Should().BeOfType<DateTimeOffset>().Subject;
+        v.Offset.Should().Be(TimeSpan.Zero);
+        v.Should().Be(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void Trusted_bad_value_stays_InvalidOperationException()
+    {
+        Action act = () => PagedSqlBuilder.CompileFilters(
+            [], [new FilterClause { Field = "Count", Operator = FilterOperator.Equals, Value = "abc" }], Build());
+        act.Should().Throw<InvalidOperationException>().Which.Should().NotBeAssignableTo<ArgumentException>();
     }
 
     private static EntityMetadata BuildComposite()

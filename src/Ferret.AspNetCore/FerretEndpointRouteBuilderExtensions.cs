@@ -129,7 +129,7 @@ public static class FerretEndpointRouteBuilderExtensions
             {
                 query = apiQuery.ToPagedQuery<T, TKey>(defaults);
             }
-            catch (InvalidOperationException ex)
+            catch (FerretQueryException ex)
             {
                 return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }
@@ -156,7 +156,7 @@ public static class FerretEndpointRouteBuilderExtensions
             {
                 query = apiQuery.ToPagedQuery<T, TKey>(defaults);
             }
-            catch (InvalidOperationException ex)
+            catch (FerretQueryException ex)
             {
                 return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
             }

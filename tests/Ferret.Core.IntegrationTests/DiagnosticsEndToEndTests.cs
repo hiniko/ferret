@@ -102,7 +102,7 @@ public class DiagnosticsEndToEndTests
             Page = 0,
             Filter = [new FilterClause { Field = "NonExistent", Operator = FilterOperator.Equals, Value = "x" }],
         });
-        await act.Should().ThrowAsync<InvalidOperationException>();
+        await act.Should().ThrowAsync<Ferret.Abstractions.Models.FerretQueryException>();
 
         var parent = activities.Single(a => a.OperationName == "ferret.search.offset");
         parent.Status.Should().Be(ActivityStatusCode.Error);

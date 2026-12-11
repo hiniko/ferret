@@ -211,6 +211,6 @@ public class PagedSqlBuilderCursorTests
         Action act = () => PagedSqlBuilder.BuildCursorPredicate(
             meta, sort, cursor, CursorDirection.Forward, parameterIndex: 0);
 
-        act.Should().Throw<InvalidOperationException>();
+        act.Should().Throw<Ferret.Abstractions.Models.FerretQueryException>().Which.Field.Should().Be("cursor");
     }
 }
