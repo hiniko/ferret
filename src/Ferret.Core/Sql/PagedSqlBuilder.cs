@@ -5,6 +5,12 @@ namespace Ferret.Core.Sql;
 
 internal static class PagedSqlBuilder
 {
+    /// <summary>
+    /// The scope predicate of an unfiltered source scope (<see cref="SourceScoping.Always"/>, no
+    /// filters): restrict side-table candidates to rows visible in the source table, nothing more.
+    /// </summary>
+    public const string UnfilteredScope = "TRUE";
+
     public static SqlFragment CompileFilter(
         FilterClause filter, EntityMetadata meta, int parameterIndex,
         string? tableAlias = null, string parameterPrefix = "p")
@@ -61,6 +67,31 @@ internal static class PagedSqlBuilder
         };
 
         return new SqlFragment(sql, [value], parameterIndex);
+    }
+
+    /// <summary>
+    /// Compiles caller <paramref name="filters"/> and server-side <paramref name="trusted"/>
+    /// clauses into one AND-joined fragment whose parameters start at
+    /// <paramref name="parameterIndex"/>; <c>null</c> when both lists are empty.
+    /// </summary>
+    public static SqlFragment? CompileFilters(
+        IReadOnlyList<FilterClause> filters, IReadOnlyList<FilterClause> trusted, EntityMetadata meta,
+        int parameterIndex = 0, string? tableAlias = null, string parameterPrefix = "p")
+    {
+        ArgumentNullException.ThrowIfNull(filters);
+        ArgumentNullException.ThrowIfNull(trusted);
+        if (filters.Count == 0 && trusted.Count == 0) return null;
+
+        // ponytail: trusted clauses compile like caller ones until Task 9 gives them their own rules.
+        var sql = new List<string>();
+        var parameters = new List<object?>();
+        foreach (var f in filters.Concat(trusted))
+        {
+            var frag = CompileFilter(f, meta, parameterIndex + parameters.Count, tableAlias, parameterPrefix);
+            sql.Add(frag.Sql);
+            parameters.AddRange(frag.Parameters);
+        }
+        return new SqlFragment(string.Join(" AND ", sql), parameters, parameterIndex);
     }
 
     private static Array BuildTypedArray(string[] raws, Type clrType)

@@ -161,6 +161,61 @@ public class VectorFilterRoutingEndToEndTests
         plan.Should().NotContain("Index Scan using", "enable_indexscan/enable_indexonlyscan = off must force a non-index plan");
     }
 
+    [SkippableFact]
+    public async Task Scoped_unfiltered_search_still_uses_hnsw()
+    {
+        // WP3 anti-goal: the default Always scope joins every vector search to the source table,
+        // which must not cost the HNSW index. The KNN stays in the nested ORDER BY ... LIMIT.
+        var (plan, items) = await ExplainEngineRankingAsync(SourceScoping.Always);
+
+        plan.Should().Contain("Index Scan using ix_vdocs_routing_vec_").And.Contain("hnsw");
+        items.Should().Be(25);
+    }
+
+    [SkippableFact]
+    public async Task WhenFiltered_unfiltered_search_uses_hnsw()
+    {
+        // The spec's unscoped-equivalent index proof: no RLS, no filters, WhenFiltered.
+        var (plan, items) = await ExplainEngineRankingAsync(SourceScoping.WhenFiltered);
+
+        plan.Should().Contain("Index Scan using ix_vdocs_routing_vec_").And.Contain("hnsw");
+        items.Should().Be(25);
+    }
+
+    /// <summary>
+    /// Runs an unfiltered AlwaysIndex search, then EXPLAINs the exact ranking statement the
+    /// engine sent (captured from <c>db.statement</c>) with the same query vector bound.
+    /// </summary>
+    private async Task<(string Plan, int Items)> ExplainEngineRankingAsync(SourceScoping scoping)
+    {
+        const string term = "seed document for nearest neighbour search";
+        var provider = new FakeEmbeddingProvider(Dimensions);
+
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await SeedRoutingTableAsync(conn, provider);
+
+        await using var sp = BuildServices(provider, v =>
+        {
+            v.EfSearch = 40;
+            v.FilterStrategy = VectorFilterStrategy.AlwaysIndex;
+        }, scoping);
+        var engine = sp.GetRequiredService<IFerretEngine>();
+        await using var session = OpenSessionFor(sp.GetRequiredService<ISqlDialect>());
+
+        using var capture = new StatementCapture();
+        var result = await engine.SearchOffsetAsync<RoutedDoc, int>(session,
+            new PagedQuery<RoutedDoc, int> { Mode = PaginationMode.Offset, Search = term, Limit = 25 });
+
+        var sidecar = VectorSidecarNaming.TableName("vdocs_routing", new VectorOptions());
+        var ranking = capture.Statements.Should().ContainSingle(s => s.Contains($"\"{sidecar}\"")).Subject;
+
+        var vec = await provider.EmbedAsync(term, default);
+        var qvec = "[" + string.Join(",", vec.Select(f => f.ToString(CultureInfo.InvariantCulture))) + "]";
+        var rows = await conn.QueryAsync<string>("EXPLAIN (FORMAT TEXT) " + ranking, new { qvec });
+        return (string.Join("\n", rows), result.Items.Count);
+    }
+
     private static async Task<string> ExplainFilteredKnnAsync(NpgsqlConnection conn, string region, bool disableIndexScan)
     {
         var sidecar = VectorSidecarNaming.TableName("vdocs_routing", new VectorOptions());
@@ -196,11 +251,14 @@ public class VectorFilterRoutingEndToEndTests
         return new DapperSession(ct => Task.FromResult<DbConnection>(new NpgsqlConnection(csb.ConnectionString)), dialect);
     }
 
-    private static ServiceProvider BuildServices(FakeEmbeddingProvider provider, Action<VectorOptions> configure)
+    private static ServiceProvider BuildServices(
+        FakeEmbeddingProvider provider, Action<VectorOptions> configure, SourceScoping scoping = SourceScoping.Always)
     {
         var sc = new ServiceCollection();
         sc.AddLogging();
         sc.AddFerret(o => o.ScanAssembly(typeof(RoutedDoc).Assembly)
+            .WithStatementLogging()
+            .UseSourceScoping(scoping)
             .UseVectorSearch(v =>
             {
                 v.UseEmbeddingProvider(_ => provider);

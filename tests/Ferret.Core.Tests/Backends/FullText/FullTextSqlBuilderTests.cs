@@ -260,4 +260,35 @@ public sealed class FullTextSqlBuilderTests
         var req = new RankedCandidateRequest { SourceTable = "campaigns", KeyColumns = ["id"], SearchTerm = "x", Depth = 5, CteName = "ft_c" };
         b.BuildRankedCandidate(req, Ctx([], null)).Sql.Should().Contain("FROM \"traffic\".\"campaigns\" WHERE 1 = 0");
     }
+
+    private static FullTextSqlContext CampaignKeyContext() => new()
+    {
+        SourceTable = "campaigns", QuotedSourceTable = "\"campaigns\"", IdColumn = "campaign_id", SearchTerm = "x",
+        Groups =
+        [
+            new() { Name = "content", FullTextConfig = "english", Reindex = ReindexMode.Inline,
+                    Properties = [ new() { PropertyName = "Body", ColumnName = "body", Weight = FullTextWeightBucket.A } ] },
+        ],
+        Limit = 10, Offset = 0,
+    };
+
+    [Fact]
+    public void Single_key_predicate_projection_aliases_key_to_id()
+    {
+        var sql = new FullTextSqlBuilder(Dialect, Opts)
+            .BuildRanking(CampaignKeyContext() with { CandidatePredicateSql = "TRUE" }).Sql;
+
+        sql.Should().Contain("candidates_ids AS (SELECT e.\"campaign_id\" AS id FROM \"campaigns\" e WHERE TRUE)")
+           .And.Contain("c.id = s.\"campaign_id\"");
+    }
+
+    [Fact]
+    public void Single_key_candidate_keys_path_still_joins_on_id()
+    {
+        var sql = new FullTextSqlBuilder(Dialect, Opts)
+            .BuildRanking(CampaignKeyContext() with { CandidateIdsParameterName = "@candidate_ids" }).Sql;
+
+        sql.Should().Contain("SELECT unnest(@candidate_ids) AS id")
+           .And.Contain("c.id = s.\"campaign_id\"");
+    }
 }
