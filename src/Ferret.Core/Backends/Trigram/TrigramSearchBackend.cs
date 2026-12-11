@@ -23,8 +23,8 @@ internal sealed class TrigramSearchBackend : ISearchBackend, IAsPrimaryAware
     public SearchSqlFragment BuildRankingQuery(SearchContext context) =>
         _builder.BuildRanking(context, context.Limit, context.Offset);
 
-    internal SearchSqlFragment BuildRankingQuery(SearchContext context, string? sortSql) =>
-        _builder.BuildRanking(context, context.Limit, context.Offset, sortSql);
+    internal SearchSqlFragment BuildRankingQuery(SearchContext context, string? sortSql, bool count) =>
+        _builder.BuildRanking(context, context.Limit, context.Offset, sortSql, count);
 
     internal SearchSqlFragment BuildRankedCandidate(RankedCandidateRequest req, SearchContext context) =>
         _builder.BuildRankedCandidate(req, context);

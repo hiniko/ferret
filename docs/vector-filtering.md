@@ -174,7 +174,8 @@ offset-paged vector query cannot rely on the HNSW index's early-exit: Postgres m
 under `Auto`/`AlwaysExact` routing, exact-scan) every filter-matching row to produce the count, so
 the cost is the same order as an exact scan regardless of `FilterStrategy`. **Cursor paging avoids
 this cost** — it never computes a total and keeps the HNSW index scan eligible — and is the
-recommended pagination mode for vector search.
+recommended pagination mode for vector search. Offset paging with `RequestTotalCount = false`
+(`?count=false`) also skips the count: it reads the page plus one row, and `TotalCount` is `null`.
 
 ## Tuning
 

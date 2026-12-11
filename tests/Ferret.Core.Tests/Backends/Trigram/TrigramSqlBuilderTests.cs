@@ -305,4 +305,23 @@ public class TrigramSqlBuilderTests
 
         sql.Should().Contain("ORDER BY sr.distance, sr.\"id\"").And.NotContain("LEFT JOIN");
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("e.\"name\" ASC")]
+    public void Without_count_emits_no_count_window(string? sortSql)
+    {
+        var b = new TrigramSqlBuilder(new PostgresDialect(), new TrigramOptions());
+        var ctx = new SearchContext
+        {
+            Properties = Model().SearchableProperties,
+            SearchTerm = "blue",
+            IdColumn = Model().KeyColumnName,
+            QuotedTable = Model().QuotedTable(new PostgresDialect()),
+        };
+
+        var sql = b.BuildRanking(ctx, limit: 26, offset: 25, sortSql, count: false).Sql;
+
+        sql.Should().NotContain("COUNT(").And.NotContain("total_count").And.EndWith("LIMIT 26 OFFSET 25");
+    }
 }

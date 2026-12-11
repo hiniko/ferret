@@ -23,6 +23,9 @@ internal sealed record HybridSqlContext
 
     /// <summary>Source table, quoted and schema-qualified; required with <see cref="SortSql"/>.</summary>
     public string? QuotedSourceTable { get; init; }
+
+    /// <summary>False drops the <c>total_count</c> window (issue #30).</summary>
+    public bool Count { get; init; } = true;
 }
 
 internal sealed record HybridBackendFragment
@@ -53,8 +56,8 @@ internal sealed class HybridSqlBuilder
 
         sb.Append("fused AS (\n");
         sb.Append("  SELECT ").Append(keyCols).Append(",\n");
-        sb.Append("         SUM(r.w * 1.0 / (").Append(ctx.RrfK).Append(" + r.rnk)) AS rrf,\n");
-        sb.Append("         COUNT(*) OVER() AS total_count\n");
+        sb.Append("         SUM(r.w * 1.0 / (").Append(ctx.RrfK).Append(" + r.rnk)) AS rrf");
+        sb.Append(ctx.Count ? ",\n         COUNT(*) OVER() AS total_count\n" : "\n");
         sb.Append("  FROM (\n");
         for (var i = 0; i < ctx.Backends.Count; i++)
         {
@@ -81,13 +84,13 @@ internal sealed class HybridSqlBuilder
             }));
             sb.Append(", win AS (SELECT ").Append(keyCols).Append(", rrf FROM fused ORDER BY rrf DESC, ").Append(keyCols)
               .Append(" LIMIT ").Append(ctx.SortWindow).Append(")\n");
-            sb.Append("SELECT ").Append(wKeys).Append(", COUNT(*) OVER() AS total_count\n");
+            sb.Append("SELECT ").Append(wKeys).Append(ctx.Count ? ", COUNT(*) OVER() AS total_count\n" : "\n");
             sb.Append("FROM win w LEFT JOIN ").Append(ctx.QuotedSourceTable).Append(" e ON ").Append(join).Append('\n');
             sb.Append("ORDER BY ").Append(sortSql).Append(", w.rrf DESC, ").Append(wKeys).Append('\n');
         }
         else
         {
-            sb.Append("SELECT ").Append(keyCols).Append(", total_count\n");
+            sb.Append("SELECT ").Append(keyCols).Append(ctx.Count ? ", total_count\n" : "\n");
             sb.Append("FROM fused\n");
             sb.Append("ORDER BY rrf DESC, ").Append(keyCols).Append('\n');
         }

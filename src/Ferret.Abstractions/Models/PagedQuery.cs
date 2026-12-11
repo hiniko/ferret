@@ -62,10 +62,11 @@ public sealed record PagedQuery<T, TKey>
     public int? Page { get; init; }
 
     /// <summary>
-    /// If true, the engine populates <c>TotalCount</c> on the offset result. Default false
-    /// (callers requesting offset mode typically set this to true via the API binder).
+    /// Offset mode: count the matching rows into <c>TotalCount</c>. Default true. False skips the
+    /// count (no <c>COUNT(*) OVER()</c>): <c>TotalCount</c> is null and <c>HasMore</c> comes from
+    /// reading one row past the page.
     /// </summary>
-    public bool RequestTotalCount { get; init; }
+    public bool RequestTotalCount { get; init; } = true;
 
     /// <summary>Force a single search backend for this query, bypassing hybrid fusion. Null = default routing.</summary>
     public SearchBackend? Backend { get; init; }

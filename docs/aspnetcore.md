@@ -114,13 +114,14 @@ would add an `IFerretQueryService` that builds a `DapperSession` per call, mirro
 | `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable. Wins over rank when `q` is set |
 | `limit`      | both       | Page size; `400` if above the configured max |
 | `page`       | offset     | 1-based page number |
-| `count`      | offset     | `false` to skip the total-count query |
+| `count`      | offset     | `false` to skip the total-count query: `totalCount` is omitted, `hasMore` still set |
 | `after`      | cursor     | Token to page forward from |
 | `before`     | cursor     | Token to page backward from |
 
 ### Responses
 
-Offset → `OffsetResult<T>` (`items`, `limit`, `page`, `totalCount`, `hasMore`, `hasPrev`).
+Offset → `OffsetResult<T>` (`items`, `limit`, `page`, `totalCount`, `hasMore`, `hasPrev`;
+`totalCount` is absent with `count=false`).
 Cursor → `CursorResult<T>` (`items`, `limit`, `nextCursor`, `prevCursor`, `hasMore`,
 `hasPrev`). Feed `nextCursor` back as `after`, `prevCursor` as `before`. An invalid or tampered
 token returns `400 Problem`.

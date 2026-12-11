@@ -213,8 +213,6 @@ Ferret.Abstractions.Models.OffsetResult<T>.Limit.init -> void
 Ferret.Abstractions.Models.OffsetResult<T>.OffsetResult() -> void
 Ferret.Abstractions.Models.OffsetResult<T>.Page.get -> int
 Ferret.Abstractions.Models.OffsetResult<T>.Page.init -> void
-Ferret.Abstractions.Models.OffsetResult<T>.TotalCount.get -> int
-Ferret.Abstractions.Models.OffsetResult<T>.TotalCount.init -> void
 Ferret.Abstractions.Models.PagedQuery<T, TKey>
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.AuthoritativeFilter.get -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.FilterClause!>!
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.AuthoritativeFilter.init -> void

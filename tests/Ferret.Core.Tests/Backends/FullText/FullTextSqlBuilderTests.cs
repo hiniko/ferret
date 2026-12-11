@@ -350,4 +350,15 @@ public sealed class FullTextSqlBuilderTests
 
         sql.Should().Contain("FROM candidates ORDER BY rank DESC, id").And.NotContain("LEFT JOIN");
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("e.\"name\" ASC")]
+    public void Without_count_emits_no_count_window(string? sortSql)
+    {
+        var sql = new FullTextSqlBuilder(Dialect, Opts)
+            .BuildRanking(CampaignKeyContext() with { SortSql = sortSql, Count = false }).Sql;
+
+        sql.Should().NotContain("COUNT(").And.NotContain("total_count").And.EndWith("LIMIT 10 OFFSET 0");
+    }
 }

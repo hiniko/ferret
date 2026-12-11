@@ -91,7 +91,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             var result = hasSearch
                 ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct)
                 : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct);
-            if (result.Items.Count == 0 && index > 0)
+            if (query.RequestTotalCount && result.Items.Count == 0 && index > 0)
             {
                 // Past the end: the count rides on the page rows, so re-ask for the first
                 // page (limit 1, same filters, scope and search) to keep TotalCount intact.
@@ -502,11 +502,13 @@ internal sealed partial class FerretEngine : IFerretEngine
         var sortFragments = query.Sort.Select(s => PagedSqlBuilder.CompileSort(s, meta)).ToList();
 
         var idsAndCount = PagedSqlBuilder.BuildSelectIdsAndCount(
-            meta, filterFragments, sortFragments, page, limit, candidateIds: null);
+            meta, filterFragments, sortFragments, page, limit, candidateIds: null, query.RequestTotalCount);
 
         var connection = await session.OpenConnectionAsync(ct);
         var (rankedIds, totalCount) = await ExecuteIdsAndCountAsync<TKey>(
             connection, session.CurrentTransaction, "ferret.db.query.ids", idsAndCount.Sql, idsAndCount.Parameters, meta.Key.Count, ct);
+        int? total = query.RequestTotalCount ? totalCount : null;
+        var hasMore = TrimPage(rankedIds, total, page, limit);
 
         if (rankedIds.Count == 0)
         {
@@ -515,7 +517,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 Items = [],
                 Limit = limit,
                 Page = page,
-                TotalCount = totalCount,
+                TotalCount = total,
                 HasMore = false,
                 HasPrev = page > 0,
             };
@@ -527,10 +529,21 @@ internal sealed partial class FerretEngine : IFerretEngine
             Items = ordered,
             Limit = limit,
             Page = page,
-            TotalCount = totalCount,
-            HasMore = totalCount > (page + 1) * limit,
+            TotalCount = total,
+            HasMore = hasMore,
             HasPrev = page > 0,
         };
+    }
+
+    /// <summary>
+    /// <c>HasMore</c> for an offset page: from the count when there is one, else from the extra
+    /// row a count-less query reads past the page (issue #30), which is trimmed here.
+    /// </summary>
+    private static bool TrimPage<TKey>(List<TKey> ids, int? total, int page, int limit)
+    {
+        var hasMore = total is { } t ? t > (page + 1) * limit : ids.Count > limit;
+        if (ids.Count > limit) ids.RemoveRange(limit, ids.Count - limit);
+        return hasMore;
     }
 
     internal HybridConfig? ResolveHybrid(EntityModel model, SearchBackend? forced) =>
@@ -612,7 +625,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         float[]? searchVector, int limit, int offset, bool hasCandidateIds,
         EntityMetadata meta, IReadOnlyList<string>? candidateKeyParameterNames,
         string? resolvedVectorColumn, IReadOnlyList<string> searchFields,
-        SqlFragment? candidatePredicate, string? sortSql, int sortWindow)
+        SqlFragment? candidatePredicate, string? sortSql, int sortWindow, bool count)
     {
         var keyColumns = meta.IsComposite ? meta.Key.Select(k => k.ColumnName).ToList() : null;
         var predicateSql = candidatePredicate?.Sql;
@@ -634,6 +647,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 CandidateKeyParameterNames = hasCandidateIds ? candidateKeyParameterNames : null,
                 CandidatePredicateSql = predicateSql,
                 SortSql = sortSql,
+                Count = count,
             });
         }
 
@@ -656,6 +670,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 QuotedBaseTable = predicateSql is not null || sortSql is not null ? model.QuotedTable(dialect) : null,
                 SortSql = sortSql,
                 SortWindow = sortWindow,
+                Count = count,
             });
         }
 
@@ -674,7 +689,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             Offset = offset,
             CandidatePredicateSql = predicateSql,
         };
-        return backend is TrigramSearchBackend tg ? tg.BuildRankingQuery(ctx, sortSql) : backend.BuildRankingQuery(ctx);
+        return backend is TrigramSearchBackend tg ? tg.BuildRankingQuery(ctx, sortSql, count) : backend.BuildRankingQuery(ctx);
     }
 
     private async Task<string> ResolveActiveVectorColumnAsync(
@@ -707,7 +722,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     private (SearchSqlFragment Fragment, bool VectorParticipates) BuildHybridFragment(
         EntityModel model, HybridConfig config, HybridOptions opts, ISqlDialect dialect,
         string term, int limit, int offset, EntityMetadata meta, string? resolvedVectorColumn,
-        SqlFragment? predicate, SqlFragment? scope, string? sortSql)
+        SqlFragment? predicate, SqlFragment? scope, string? sortSql, bool count)
     {
         var keyColumns = meta.IsComposite
             ? meta.Key.Select(k => k.ColumnName).ToList()
@@ -823,13 +838,16 @@ internal sealed partial class FerretEngine : IFerretEngine
         var hybridCtx = new HybridSqlContext
         {
             KeyColumns = keyColumns,
-            Limit = limit,
+            // Without a count, one row past the page says whether there is a next page. The arm
+            // depth above stays on limit so the page itself matches the counted one.
+            Limit = count ? limit : limit + 1,
             Offset = offset,
             RrfK = opts.RrfK,
             Backends = fragments,
             SortSql = sortSql,
             SortWindow = _options.SortedSearchCandidateLimit,
             QuotedSourceTable = model.QuotedTable(dialect),
+            Count = count,
         };
 
         var fragment = new HybridSqlBuilder(dialect).Build(hybridCtx);
@@ -942,7 +960,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 Items = [],
                 Limit = limit,
                 Page = page,
-                TotalCount = 0,
+                TotalCount = query.RequestTotalCount ? 0 : null,
                 HasMore = false,
                 HasPrev = page > 0,
             };
@@ -962,11 +980,12 @@ internal sealed partial class FerretEngine : IFerretEngine
             resolvedVectorColumn = await GetActiveVectorColumnAsync(
                 (NpgsqlConnection)connection, session.CurrentTransaction, model, model.VectorGroups[0] /* single-group v1 */, vectorBackend, ct);
 
+        // Without a count, one row past the page says whether there is a next page.
         var fragment = BuildSearchFragment(
             backend, model, session.Dialect, query.Search!.Trim(),
-            searchVector, limit, offset, candidateKeys is not null,
+            searchVector, query.RequestTotalCount ? limit : limit + 1, offset, candidateKeys is not null,
             meta, candidateKeyParameterNames, resolvedVectorColumn, query.SearchFields,
-            candidatePredicate, sortSql, _options.SortedSearchCandidateLimit);
+            candidatePredicate, sortSql, _options.SortedSearchCandidateLimit, query.RequestTotalCount);
 
         var executionParams = fragment.Parameters.ToList();
         if (vectorBackend is not null && searchVector is not null)
@@ -1009,6 +1028,8 @@ internal sealed partial class FerretEngine : IFerretEngine
                 connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
                 efSearch: vectorBackend?.Options.EfSearch);
         }
+        int? total = query.RequestTotalCount ? totalCount : null;
+        var hasMore = TrimPage(rankedIds, total, page, limit);
         backendActivity?.SetTag(Tags.RowCount, rankedIds.Count);
 
         if (rankedIds.Count == 0)
@@ -1018,7 +1039,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 Items = [],
                 Limit = limit,
                 Page = page,
-                TotalCount = totalCount,
+                TotalCount = total,
                 HasMore = false,
                 HasPrev = page > 0,
             };
@@ -1030,8 +1051,8 @@ internal sealed partial class FerretEngine : IFerretEngine
             Items = ordered,
             Limit = limit,
             Page = page,
-            TotalCount = totalCount,
-            HasMore = totalCount > (page + 1) * limit,
+            TotalCount = total,
+            HasMore = hasMore,
             HasPrev = page > 0,
         };
     }
@@ -1152,7 +1173,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
 
         var (fragment, vectorParticipates) = BuildHybridFragment(
-            model, config, opts, session.Dialect, term, limit, offset, meta, resolvedVectorColumn, predicate, scope, sortSql);
+            model, config, opts, session.Dialect, term, limit, offset, meta, resolvedVectorColumn, predicate, scope, sortSql,
+            query.RequestTotalCount);
 
         var executionParams = fragment.Parameters.ToList();
         if (scope is { } sc)
@@ -1177,6 +1199,8 @@ internal sealed partial class FerretEngine : IFerretEngine
             : await ExecuteIdsAndCountNamedAsync<TKey>(
                 connection, session.CurrentTransaction, "ferret.db.query.search", fragment.Sql, executionParams, meta.Key.Count, ct,
                 efSearch: vectorParticipates ? vectorBackend!.Options.EfSearch : null);
+        int? total = query.RequestTotalCount ? totalCount : null;
+        var hasMore = TrimPage(rankedIds, total, page, limit);
         backendActivity?.SetTag(Tags.RowCount, rankedIds.Count);
 
         if (rankedIds.Count == 0)
@@ -1186,7 +1210,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 Items = [],
                 Limit = limit,
                 Page = page,
-                TotalCount = totalCount,
+                TotalCount = total,
                 HasMore = false,
                 HasPrev = page > 0,
             };
@@ -1198,8 +1222,8 @@ internal sealed partial class FerretEngine : IFerretEngine
             Items = ordered,
             Limit = limit,
             Page = page,
-            TotalCount = totalCount,
-            HasMore = totalCount > (page + 1) * limit,
+            TotalCount = total,
+            HasMore = hasMore,
             HasPrev = page > 0,
         };
     }
@@ -1295,7 +1319,8 @@ internal sealed partial class FerretEngine : IFerretEngine
             while (await reader.ReadAsync(ct))
             {
                 ids.Add(ReadKey<TKey>(reader, keyCount));
-                if (total == 0) total = reader.GetInt32(countColumn);
+                // A count-less query (issue #30) has no total_count column.
+                if (total == 0 && reader.FieldCount > countColumn) total = reader.GetInt32(countColumn);
             }
         }
         catch (PostgresException pgEx) when (IsMissingExtensionError(pgEx))
@@ -1419,7 +1444,8 @@ internal sealed partial class FerretEngine : IFerretEngine
                 while (await reader.ReadAsync(ct))
                 {
                     ids.Add(ReadKey<TKey>(reader, keyCount));
-                    if (total == 0) total = reader.GetInt32(countColumn);
+                    // A count-less query (issue #30) has no total_count column.
+                    if (total == 0 && reader.FieldCount > countColumn) total = reader.GetInt32(countColumn);
                 }
             }
             activity?.SetTag(Tags.RowCount, ids.Count);

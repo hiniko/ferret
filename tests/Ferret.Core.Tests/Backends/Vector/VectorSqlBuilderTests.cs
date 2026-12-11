@@ -106,4 +106,15 @@ public class VectorSqlBuilderTests
 
         sql.Should().Contain("LIMIT 10 OFFSET 20\n) knn").And.NotContain("LEFT JOIN").And.NotContain("LIMIT 500");
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("e.\"name\" ASC")]
+    public void Without_count_emits_no_count(string? sortSql)
+    {
+        var sql = new VectorSqlBuilder(new PostgresDialect(), new VectorOptions())
+            .BuildRanking(SortCtx(sortSql) with { Count = false }).Sql;
+
+        sql.Should().NotContain("COUNT(").And.NotContain("total_count");
+    }
 }

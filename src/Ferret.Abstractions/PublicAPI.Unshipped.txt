@@ -41,3 +41,5 @@ Ferret.Abstractions.Configuration.PageNumbering.ZeroBased = 0 -> Ferret.Abstract
 Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
 Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.set -> void
 Ferret.Abstractions.Session.IFerretSession.CurrentTransaction.get -> System.Data.Common.DbTransaction?
+Ferret.Abstractions.Models.OffsetResult<T>.TotalCount.get -> int?
+Ferret.Abstractions.Models.OffsetResult<T>.TotalCount.init -> void

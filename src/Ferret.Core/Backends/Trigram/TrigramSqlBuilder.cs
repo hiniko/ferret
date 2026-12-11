@@ -17,7 +17,8 @@ internal sealed class TrigramSqlBuilder
 
     // sortSql: compiled caller sort against the source table aliased "e", or null for rank
     // order. When set, every match is ordered by it, then distance, then key (issue #31).
-    public SearchSqlFragment BuildRanking(SearchContext ctx, int limit, int offset, string? sortSql = null)
+    // count: false drops the total_count window (issue #30).
+    public SearchSqlFragment BuildRanking(SearchContext ctx, int limit, int offset, string? sortSql = null, bool count = true)
     {
         var composite = ctx.KeyColumns is { Count: > 1 };
         var keyColsList = composite
@@ -65,7 +66,7 @@ internal sealed class TrigramSqlBuilder
         sql.AppendLine("),");
         sql.AppendLine("search_results AS (");
         sql.AppendLine($"  SELECT {keyProjection}, MIN(distance) AS distance FROM field_matches GROUP BY {keyProjection})");
-        sql.AppendLine($"SELECT {srKeyProjection}, COUNT(*) OVER() AS total_count FROM search_results sr");
+        sql.AppendLine($"SELECT {srKeyProjection}{(count ? ", COUNT(*) OVER() AS total_count" : "")} FROM search_results sr");
         // An explicit sort reads its columns from the source row; LEFT JOIN so it never changes
         // which rows match.
         if (sortSql is not null)

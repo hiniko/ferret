@@ -21,7 +21,7 @@ public class PaginationModelTests
         q.Cursor.Should().BeNull();
         q.Limit.Should().Be(25);
         q.Page.Should().BeNull();
-        q.RequestTotalCount.Should().BeFalse();
+        q.RequestTotalCount.Should().BeTrue();
     }
 
     [Fact]

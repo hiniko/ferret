@@ -138,7 +138,8 @@ internal static class PagedSqlBuilder
         IReadOnlyList<SqlFragment> sortFragments,
         int page,
         int pageSize,
-        object[]? candidateIds)
+        object[]? candidateIds,
+        bool count = true)
     {
         ArgumentNullException.ThrowIfNull(meta);
         var sql = new StringBuilder();
@@ -146,7 +147,8 @@ internal static class PagedSqlBuilder
 
         var idCol = meta.Dialect.QuoteIdentifier(meta.IdColumnName);
         sql.Append("SELECT ").Append(idCol);
-        sql.Append(", ").Append(meta.Dialect.CountOverWindow()).AppendLine(" AS total_count");
+        if (count) sql.Append(", ").Append(meta.Dialect.CountOverWindow()).Append(" AS total_count");
+        sql.AppendLine();
         sql.Append("FROM ").AppendLine(meta.QuotedTable);
 
         var where = new List<string>();
@@ -160,7 +162,8 @@ internal static class PagedSqlBuilder
 
         var order = sortFragments.Select(s => s.Sql).Append($"{idCol} ASC").ToList();
         sql.Append("ORDER BY ").AppendLine(string.Join(", ", order));
-        sql.Append(meta.Dialect.PagingClause(pageSize, page * pageSize));
+        // Without a count, one row past the page says whether there is a next page.
+        sql.Append(meta.Dialect.PagingClause(count ? pageSize : pageSize + 1, page * pageSize));
         return new SqlFragment(sql.ToString(), parameters);
     }
 

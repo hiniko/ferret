@@ -40,6 +40,9 @@ internal sealed record VectorSqlContext
 
     /// <summary>How many nearest rows a sorted search orders and pages over.</summary>
     public int SortWindow { get; init; }
+
+    /// <summary>False drops <c>total_count</c> (issue #30).</summary>
+    public bool Count { get; init; } = true;
 }
 
 internal sealed class VectorSqlBuilder
@@ -126,7 +129,7 @@ internal sealed class VectorSqlBuilder
                 return $"e.{q} = knn.{q}";
             }));
             return new SearchSqlFragment($"""
-                {preSql}SELECT {outerKeyList}, COUNT(*) OVER() AS total_count
+                {preSql}SELECT {outerKeyList}{(ctx.Count ? ", COUNT(*) OVER() AS total_count" : "")}
                 FROM (
                     SELECT {innerKeyList}, s.{col} <=> ({ctx.QueryVectorParameterName})::vector AS distance
                     FROM {sidecar} s
@@ -141,7 +144,7 @@ internal sealed class VectorSqlBuilder
         }
 
         var sql = $"""
-            {preSql}SELECT {outerKeyList}, (SELECT COUNT(*) FROM {sidecar} s WHERE {where}) AS total_count
+            {preSql}SELECT {outerKeyList}{(ctx.Count ? $", (SELECT COUNT(*) FROM {sidecar} s WHERE {where}) AS total_count" : "")}
             FROM (
                 SELECT {innerKeyList}
                 FROM {sidecar} s

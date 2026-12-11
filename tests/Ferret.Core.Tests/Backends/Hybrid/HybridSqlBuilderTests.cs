@@ -87,4 +87,26 @@ public class HybridSqlBuilderTests
            .And.Contain("ORDER BY e.\"name\" ASC, w.rrf DESC, w.\"id\"")
            .And.EndWith("LIMIT 20 OFFSET 40");
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("e.\"name\" ASC")]
+    public void Without_count_emits_no_count_window(string? sortSql)
+    {
+        var sql = new HybridSqlBuilder(new PostgresDialect()).Build(new HybridSqlContext
+        {
+            KeyColumns = new[] { "id" },
+            Limit = 21, Offset = 40, RrfK = 60,
+            Backends = new[]
+            {
+                new HybridBackendFragment { CteName = "ft",  Body = new SearchSqlFragment("SELECT id, row_number() OVER (ORDER BY rank DESC) AS rnk FROM ftcore", System.Array.Empty<System.Collections.Generic.KeyValuePair<string, object?>>()), Weight = 1.0 },
+            },
+            QuotedSourceTable = "\"products\"",
+            SortSql = sortSql,
+            SortWindow = 300,
+            Count = false,
+        }).Sql;
+
+        sql.Should().NotContain("COUNT(").And.NotContain("total_count").And.EndWith("LIMIT 21 OFFSET 40");
+    }
 }

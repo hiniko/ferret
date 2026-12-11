@@ -39,6 +39,20 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
     }
 
     [Fact]
+    public async Task Offset_count_false_omits_totalCount_from_json()
+    {
+        _factory.Service.Reset();
+        var client = _factory.CreateClient();
+
+        var response = await client.GetAsync("/api/products?count=false");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.TryGetProperty("totalCount", out _).Should().BeFalse();
+        doc.RootElement.GetProperty("hasMore").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Offset_flows_all_parameters_into_query()
     {
         _factory.Service.Reset();
@@ -164,7 +178,7 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
                 Items = items.Cast<T>().ToArray(),
                 Limit = 25,
                 Page = 2,
-                TotalCount = 7,
+                TotalCount = query.RequestTotalCount ? 7 : null,
                 HasMore = true,
             };
             return Task.FromResult(result);

@@ -381,4 +381,14 @@ public class PagedSqlBuilderTests
         var alreadyTrailing = new[] { new SortClause { Field = "Id", Direction = SortDirection.Ascending } };
         PagedSqlBuilder.EnsureTiebreaker(meta, alreadyTrailing).Should().BeSameAs(alreadyTrailing);
     }
+
+    [Fact]
+    public void Build_select_without_count_drops_the_window_and_reads_one_row_past_the_page()
+    {
+        var sql = PagedSqlBuilder.BuildSelectIdsAndCount(
+            Build(), [], [], page: 2, pageSize: 10, candidateIds: null, count: false).Sql;
+
+        sql.Should().NotContain("COUNT(").And.NotContain("total_count");
+        sql.Should().EndWith("LIMIT 11 OFFSET 20");
+    }
 }

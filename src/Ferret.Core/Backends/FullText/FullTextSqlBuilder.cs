@@ -34,6 +34,9 @@ internal sealed record FullTextSqlContext
     /// order. When set, every match is ordered by it, then rank, then key (issue #31).
     /// </summary>
     public string? SortSql { get; init; }
+
+    /// <summary>False drops the <c>total_count</c> window (issue #30).</summary>
+    public bool Count { get; init; } = true;
 }
 
 internal sealed class FullTextSqlBuilder
@@ -138,6 +141,7 @@ internal sealed class FullTextSqlBuilder
         sb.AppendLine();
         sb.AppendLine(")");
 
+        var countSql = ctx.Count ? ", COUNT(*) OVER() AS total_count" : "";
         if (ctx.SortSql is { } sortSql)
         {
             // Sort columns live on the source row; LEFT JOIN so the sort never changes which rows match.
@@ -147,13 +151,13 @@ internal sealed class FullTextSqlBuilder
             var join = composite
                 ? string.Join(" AND ", keyCols.Select(c => $"e.{_dialect.QuoteIdentifier(c)} = cand.{_dialect.QuoteIdentifier(c)}"))
                 : $"e.{idQuoted} = cand.id";
-            sb.Append("SELECT ").Append(candProjection).Append(", COUNT(*) OVER() AS total_count FROM candidates cand LEFT JOIN ")
+            sb.Append("SELECT ").Append(candProjection).Append(countSql).Append(" FROM candidates cand LEFT JOIN ")
               .Append(ctx.QuotedSourceTable).Append(" e ON ").Append(join)
               .Append(" ORDER BY ").Append(sortSql).Append(", cand.rank DESC, ").Append(candProjection).Append(' ');
         }
         else
         {
-            sb.Append("SELECT ").Append(outerProjection).Append(", COUNT(*) OVER() AS total_count FROM candidates ORDER BY rank DESC, ").Append(outerProjection).Append(' ');
+            sb.Append("SELECT ").Append(outerProjection).Append(countSql).Append(" FROM candidates ORDER BY rank DESC, ").Append(outerProjection).Append(' ');
         }
         sb.Append(_dialect.PagingClause(ctx.Limit, ctx.Offset));
 
