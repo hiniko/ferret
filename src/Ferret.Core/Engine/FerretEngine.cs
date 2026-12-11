@@ -22,6 +22,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     private readonly ILogger<FerretEngine> _logger;
     private readonly FerretRuntimeOptions _options;
     private readonly HybridOptions? _hybridOptions;
+    private readonly BaseFilterResolver _baseFilters;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Entity, string Group), string> _activeVectorColumns = new();
 
     // MaxExactScanRows is a safety // valve for pathological mis-routes, not a latency SLO.
@@ -35,14 +36,17 @@ internal sealed partial class FerretEngine : IFerretEngine
         EntityRegistry registry,
         IEnumerable<ISearchBackend> backends,
         FerretRuntimeOptions options,
+        BaseFilterResolver baseFilters,
         ILogger<FerretEngine>? logger = null,
         HybridOptions? hybridOptions = null)
     {
+        ArgumentNullException.ThrowIfNull(baseFilters);
         _registry = registry;
         _backends = backends.ToList();
         _logger = logger ?? NullLogger<FerretEngine>.Instance;
         _options = options;
         _hybridOptions = hybridOptions;
+        _baseFilters = baseFilters;
     }
 
     public async Task<OffsetResult<T>> SearchOffsetAsync<T, TKey>(
@@ -76,9 +80,10 @@ internal sealed partial class FerretEngine : IFerretEngine
         var sw = Stopwatch.StartNew();
         try
         {
+            var baseClauses = ResolveBaseClauses(model, query.DisabledBaseFilters);
             var result = hasSearch
-                ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, page, limit, ct)
-                : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, page, limit, ct);
+                ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, page, limit, ct)
+                : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, page, limit, ct);
 
             activity?.SetTag(Tags.RowCount, result.Items.Count);
             activity?.SetTag(Tags.TotalCount, result.TotalCount);
@@ -121,9 +126,10 @@ internal sealed partial class FerretEngine : IFerretEngine
         var sw = Stopwatch.StartNew();
         try
         {
+            var baseClauses = ResolveBaseClauses(model, query.DisabledBaseFilters);
             var result = hasSearch
-                ? await ExecuteSearchCursorAsync<T, TKey>(session, model, meta, query, limit, activity, ct)
-                : await ExecuteCursorAsync<T, TKey>(session, model, meta, query, limit, activity, ct);
+                ? await ExecuteSearchCursorAsync<T, TKey>(session, model, meta, query, baseClauses, limit, activity, ct)
+                : await ExecuteCursorAsync<T, TKey>(session, model, meta, query, baseClauses, limit, activity, ct);
             activity?.SetTag(Tags.RowCount, result.Items.Count);
             ObserveSlowQuery(activity, sw, meta.TableName, "cursor");
             return result;
@@ -224,10 +230,10 @@ internal sealed partial class FerretEngine : IFerretEngine
     // on this path — feeding a PrevCursor naturally lands on the previous page.
     private async Task<CursorResult<T>> ExecuteSearchCursorAsync<T, TKey>(
         IFerretSession session, EntityModel model, EntityMetadata meta,
-        PagedQuery<T, TKey> query, int limit, Activity? parent, CancellationToken ct)
+        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int limit, Activity? parent, CancellationToken ct)
         where T : class where TKey : notnull
     {
-        var fp = CursorFingerprint.Compute(meta.TableName, query.Sort, query.Filter,
+        var fp = CursorFingerprint.Compute(meta.TableName, query.Sort, [.. query.Filter, .. baseClauses],
             [.. meta.Key.Select(k => k.ColumnName)], searchTerm: query.Search!.Trim());
 
         var offset = 0;
@@ -249,7 +255,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             throw new InvalidCursorException("cursor offset exceeds the maximum search-cursor offset; restart without cursor");
         parent?.SetTag(Tags.CursorDir, "forward");
 
-        var result = await ExecuteOffsetSearchCoreAsync<T, TKey>(session, model, meta, query, offset, limit, ct);
+        var result = await ExecuteOffsetSearchCoreAsync<T, TKey>(session, model, meta, query, baseClauses, offset, limit, ct);
         var items = result.Items;
 
         var (nextCursor, hasMore) = ComputeNextSearchCursor(offset, limit, items.Count, maxOffset, fp);
@@ -272,10 +278,10 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<CursorResult<T>> ExecuteCursorAsync<T, TKey>(
         IFerretSession session, EntityModel model, EntityMetadata meta,
-        PagedQuery<T, TKey> query, int limit, Activity? parent, CancellationToken ct)
+        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int limit, Activity? parent, CancellationToken ct)
         where T : class where TKey : notnull
     {
-        var expectedFp = CursorFingerprint.Compute(meta.TableName, query.Sort, query.Filter,
+        var expectedFp = CursorFingerprint.Compute(meta.TableName, query.Sort, [.. query.Filter, .. baseClauses],
             [.. meta.Key.Select(k => k.ColumnName)]);
 
         CursorPayload? decoded = null;
@@ -298,7 +304,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var filterFragments = new List<SqlFragment>();
         var paramIndex = 0;
-        if (PagedSqlBuilder.CompileFilters(query.Filter, [], meta) is { } filter)
+        if (PagedSqlBuilder.CompileFilters(query.Filter, baseClauses, meta) is { } filter)
         {
             filterFragments.Add(filter);
             paramIndex += filter.Parameters.Count;
@@ -364,7 +370,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             };
         }
 
-        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, ct);
+        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
 
         var sortFieldProps = sortWithTiebreaker
             .Take(sortWithTiebreaker.Count - meta.Key.Count)
@@ -446,12 +452,12 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<OffsetResult<T>> ExecuteOffsetStandardAsync<T, TKey>(
         IFerretSession session, EntityModel model, EntityMetadata meta,
-        PagedQuery<T, TKey> query, int page, int limit, CancellationToken ct)
+        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int page, int limit, CancellationToken ct)
         where T : class where TKey : notnull
     {
         var filterFragments = new List<SqlFragment>();
         var paramIndex = 0;
-        if (PagedSqlBuilder.CompileFilters(query.Filter, [], meta) is { } filter)
+        if (PagedSqlBuilder.CompileFilters(query.Filter, baseClauses, meta) is { } filter)
         {
             filterFragments.Add(filter);
             paramIndex += filter.Parameters.Count;
@@ -478,7 +484,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             };
         }
 
-        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, ct);
+        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
         return new OffsetResult<T>
         {
             Items = ordered,
@@ -803,6 +809,26 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     /// <summary>
+    /// The base-filter clauses for <paramref name="model"/>, minus <paramref name="disabled"/>.
+    /// They are trusted (no <c>[Filterable]</c> check) but must name a mapped property.
+    /// </summary>
+    private IReadOnlyList<FilterClause> ResolveBaseClauses(EntityModel model, IReadOnlyCollection<string> disabled)
+    {
+        var clauses = new List<FilterClause>();
+        foreach (var filter in _baseFilters.Resolve(model.ClrType, disabled))
+        {
+            foreach (var clause in filter.Clauses)
+            {
+                if (!model.ColumnByPropertyName.ContainsKey(clause.Field))
+                    throw new InvalidOperationException(
+                        $"Base filter '{filter.Name}' on '{model.TableName}' names unknown property '{clause.Field}'.");
+                clauses.Add(clause);
+            }
+        }
+        return clauses;
+    }
+
+    /// <summary>
     /// The source-table restriction for a search. <c>predicate</c> is the compiled filters
     /// (<c>null</c> when there are none). <c>scope</c> is what side-table backends join through:
     /// the predicate, else <c>TRUE</c> under <see cref="SourceScoping.Always"/> so the source
@@ -819,20 +845,20 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private Task<OffsetResult<T>> ExecuteOffsetSearchAsync<T, TKey>(
         IFerretSession session, EntityModel model, EntityMetadata meta,
-        PagedQuery<T, TKey> query, int page, int limit, CancellationToken ct)
+        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int page, int limit, CancellationToken ct)
         where T : class where TKey : notnull =>
-        ExecuteOffsetSearchCoreAsync<T, TKey>(session, model, meta, query, page * limit, limit, ct);
+        ExecuteOffsetSearchCoreAsync<T, TKey>(session, model, meta, query, baseClauses, page * limit, limit, ct);
 
     private async Task<OffsetResult<T>> ExecuteOffsetSearchCoreAsync<T, TKey>(
         IFerretSession session, EntityModel model, EntityMetadata meta,
-        PagedQuery<T, TKey> query, int offset, int limit, CancellationToken ct)
+        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int offset, int limit, CancellationToken ct)
         where T : class where TKey : notnull
     {
         var page = limit > 0 ? offset / limit : 0;
 
         if (ResolveHybrid(model, query.Backend) is { } hybridConfig)
             return await ExecuteOffsetHybridCoreAsync<T, TKey>(
-                session, model, meta, hybridConfig, query, offset, limit, ct);
+                session, model, meta, hybridConfig, query, baseClauses, offset, limit, ct);
 
         var backend = query.Backend is { } forced
             ? ResolveBackendByEnum(model, forced)
@@ -853,7 +879,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         // backend's own named params (@qvec, @candidate_ids, trigram's per-field @p{n}, ...).
         // Side-table backends (full-text, vector) take the scope so the source table's RLS
         // bounds them; trigram already reads the source table and takes the bare predicate.
-        var (predicate, scope) = BuildScope(query.Filter, [], meta, "e", "f", 0);
+        var (predicate, scope) = BuildScope(query.Filter, baseClauses, meta, "e", "f", 0);
         var candidatePredicate = backend is FullTextSearchBackend or VectorSearchBackend ? scope : predicate;
         if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
 
@@ -946,7 +972,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             };
         }
 
-        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, ct);
+        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
         return new OffsetResult<T>
         {
             Items = ordered,
@@ -1041,7 +1067,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<OffsetResult<T>> ExecuteOffsetHybridCoreAsync<T, TKey>(
         IFerretSession session, EntityModel model, EntityMetadata meta, HybridConfig config,
-        PagedQuery<T, TKey> query, int offset, int limit, CancellationToken ct)
+        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int offset, int limit, CancellationToken ct)
         where T : class where TKey : notnull
     {
         var page = limit > 0 ? offset / limit : 0;
@@ -1068,7 +1094,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         // Same scope rule as single-backend search: side-table arms (full-text, vector) take the
         // scope, trigram (already reading the source table) the bare predicate. Every arm is
         // restricted before its own top-k, so fusion only ever sees in-scope candidates.
-        var (predicate, scope) = BuildScope(query.Filter, [], meta, "e", "f", 0);
+        var (predicate, scope) = BuildScope(query.Filter, baseClauses, meta, "e", "f", 0);
         if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
 
         var (fragment, vectorParticipates) = BuildHybridFragment(
@@ -1112,7 +1138,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             };
         }
 
-        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, ct);
+        var ordered = await HydrateOrderedAsync<T, TKey>(session, connection, meta, model, rankedIds, query.DisabledBaseFilters, ct);
         return new OffsetResult<T>
         {
             Items = ordered,
@@ -1379,7 +1405,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<List<T>> HydrateOrderedAsync<T, TKey>(
         IFerretSession session, DbConnection connection, EntityMetadata meta, EntityModel model,
-        List<TKey> rankedIds, CancellationToken ct)
+        List<TKey> rankedIds, IReadOnlyCollection<string> ignoredFilters, CancellationToken ct)
         where T : class where TKey : notnull
     {
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.hydrate", ActivityKind.Client);
@@ -1392,7 +1418,7 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var hydrationParams = BuildHydrationParameters(meta, rankedIds);
         var hydrated = await session.Hydrator.HydrateAsync<T>(connection,
-            new HydrationRequest(hydrationSql, hydrationParams), ct);
+            new HydrationRequest(hydrationSql, hydrationParams) { IgnoredQueryFilters = ignoredFilters }, ct);
 
         if (!meta.IsComposite)
         {

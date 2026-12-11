@@ -2,6 +2,9 @@ namespace Ferret.EntityFrameworkCore.DependencyInjection;
 
 public sealed class FerretEntityFrameworkOptions
 {
+    /// <summary>Hydration behaviour, including how EF query filters apply.</summary>
+    public EfHydrationOptions Hydration { get; } = new();
+
     internal bool EfModelNamingEnabled { get; private set; }
 
     /// <summary>

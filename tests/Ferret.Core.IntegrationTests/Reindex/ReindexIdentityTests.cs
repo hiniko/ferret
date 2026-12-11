@@ -44,6 +44,61 @@ public class ReindexIdentityTests
         [Searchable(Backend = SearchBackend.FullText, Group = "content")] public string Name { get; init; } = "";
     }
 
+    // Registry (attribute-only) says public.idn_efonly; the table's real schema lives only in EF config.
+    [SearchableEntity(Table = "idn_efonly")]
+    [SearchGroup("content", FullTextConfig = "simple")]
+    public sealed class IdnEfOnly : ISearchableEntity<long>
+    {
+        public long Id { get; init; }
+        [Searchable(Backend = SearchBackend.FullText, Group = "content")] public string Name { get; init; } = "";
+    }
+
+    [Fact]
+    public async Task Drain_resolves_job_qualified_by_ef_only_schema()
+    {
+        // Migrations and triggers enqueue idn_app.idn_efonly (EF schema); the runtime registry says
+        // public.idn_efonly. The table part matches exactly one registered model, so the job drains.
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync($"""
+            DROP SCHEMA IF EXISTS idn_app CASCADE;
+            CREATE SCHEMA idn_app;
+            CREATE TABLE idn_app.idn_efonly (id bigint PRIMARY KEY, name text NOT NULL);
+            INSERT INTO idn_app.idn_efonly VALUES (1, 'alpha'), (2, 'beta');
+            {FullTextDdlBuilder.CreateSidecarTable("idn_efonly_search", "idn_app", "idn_efonly", "idn_app", "id", "bigint")}
+            {FullTextDdlBuilder.AddGroupColumn("idn_efonly_search", "idn_app", "content_tsv")}
+            {FullTextDdlBuilder.EnsureReindexJobsTable("public")}
+            TRUNCATE TABLE "public"."ferret_reindex_jobs" RESTART IDENTITY;
+            {FullTextDdlBuilder.EnqueueReindexJob("public", ReindexJobIdentity.For("idn_app", "idn_efonly"), "content", 100)}
+            """);
+
+        // The registry's null schema means unqualified names; the app reaches the table via search_path.
+        (await Drain(searchPath: "idn_app,public")).Should().Be(1);
+
+        (await conn.ExecuteScalarAsync<string>("SELECT status FROM ferret_reindex_jobs ORDER BY id DESC LIMIT 1"))
+            .Should().Be("done");
+        (await conn.ExecuteScalarAsync<long>(
+            "SELECT count(*) FROM idn_app.idn_efonly_search WHERE content_tsv IS NOT NULL")).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Qualified_job_matching_two_registered_tables_by_name_is_ambiguous()
+    {
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync($"""
+            {FullTextDdlBuilder.EnsureReindexJobsTable("public")}
+            TRUNCATE TABLE "public"."ferret_reindex_jobs" RESTART IDENTITY;
+            {FullTextDdlBuilder.EnqueueReindexJob("public", "elsewhere.dup_campaigns", "content", 100)}
+            """);
+
+        (await Drain()).Should().Be(0);
+
+        var error = await conn.ExecuteScalarAsync<string>(
+            "SELECT error FROM ferret_reindex_jobs WHERE entity = 'elsewhere.dup_campaigns' ORDER BY id DESC LIMIT 1");
+        error.Should().Contain("ambiguous").And.Contain("public.dup_campaigns").And.Contain("dup.dup_campaigns");
+    }
+
     [Fact]
     public async Task Drain_resolves_legacy_bare_table_job()
     {
@@ -128,7 +183,7 @@ public class ReindexIdentityTests
         error.Should().Contain("public.dup_campaigns").And.Contain("dup.dup_campaigns");
     }
 
-    private async Task<int> Drain()
+    private async Task<int> Drain(string? searchPath = null)
     {
         var sc = new ServiceCollection();
         sc.AddLogging();
@@ -137,7 +192,7 @@ public class ReindexIdentityTests
             .UseFullTextSearch(ft => ft.DefaultConfig = "simple"));
         await using var sp = sc.BuildServiceProvider();
 
-        var csb = new NpgsqlConnectionStringBuilder(_fx.ConnectionString) { PersistSecurityInfo = true };
+        var csb = new NpgsqlConnectionStringBuilder(_fx.ConnectionString) { PersistSecurityInfo = true, SearchPath = searchPath };
         await using var session = new DapperSession(
             ct => Task.FromResult<DbConnection>(new NpgsqlConnection(csb.ConnectionString)),
             sp.GetRequiredService<ISqlDialect>());

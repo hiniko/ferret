@@ -11,19 +11,30 @@ internal static class PagedSqlBuilder
     /// </summary>
     public const string UnfilteredScope = "TRUE";
 
+    /// <summary>
+    /// Compiles one clause. <paramref name="trusted"/> clauses are server-declared (base filters):
+    /// they skip the <c>[Filterable]</c> and operator checks but must still name a mapped property.
+    /// </summary>
     public static SqlFragment CompileFilter(
         FilterClause filter, EntityMetadata meta, int parameterIndex,
-        string? tableAlias = null, string parameterPrefix = "p")
+        string? tableAlias = null, string parameterPrefix = "p", bool trusted = false)
     {
         ArgumentNullException.ThrowIfNull(filter);
         ArgumentNullException.ThrowIfNull(meta);
 
-        if (!meta.Filterable.TryGetValue(filter.Field, out var rule))
+        if (trusted)
+        {
+            // ponytail: FilterClause carries no base-filter name; the engine validates with the name first.
+            if (!meta.ColumnByPropertyName.ContainsKey(filter.Field))
+                throw new InvalidOperationException(
+                    $"Base filter on '{meta.TableName}' names unknown property '{filter.Field}'.");
+        }
+        else if (!meta.Filterable.TryGetValue(filter.Field, out var rule))
         {
             throw new InvalidOperationException(
                 $"Field '{filter.Field}' is not Filterable on table '{meta.TableName}'.");
         }
-        if (rule.Operators.Length > 0 && Array.IndexOf(rule.Operators, filter.Operator) < 0)
+        else if (rule.Operators.Length > 0 && Array.IndexOf(rule.Operators, filter.Operator) < 0)
         {
             throw new InvalidOperationException(
                 $"Operator {filter.Operator} not allowed on field '{filter.Field}'.");
@@ -82,12 +93,11 @@ internal static class PagedSqlBuilder
         ArgumentNullException.ThrowIfNull(trusted);
         if (filters.Count == 0 && trusted.Count == 0) return null;
 
-        // ponytail: trusted clauses compile like caller ones until Task 9 gives them their own rules.
         var sql = new List<string>();
         var parameters = new List<object?>();
-        foreach (var f in filters.Concat(trusted))
+        foreach (var (f, isTrusted) in filters.Select(f => (f, false)).Concat(trusted.Select(f => (f, true))))
         {
-            var frag = CompileFilter(f, meta, parameterIndex + parameters.Count, tableAlias, parameterPrefix);
+            var frag = CompileFilter(f, meta, parameterIndex + parameters.Count, tableAlias, parameterPrefix, isTrusted);
             sql.Add(frag.Sql);
             parameters.AddRange(frag.Parameters);
         }

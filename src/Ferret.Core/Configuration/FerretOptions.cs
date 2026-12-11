@@ -24,6 +24,9 @@ public sealed class FerretOptions
     internal string FerretSchema { get; private set; } = "public";
     internal SourceScoping SourceScoping { get; private set; } = SourceScoping.Always;
 
+    /// <summary>Base-filter configuration: soft-delete convention and app-wide disables.</summary>
+    public BaseFilterOptions BaseFilters { get; } = new();
+
     public FerretOptions WithPaginationDefaults(int defaultLimit, int maxLimit)
     {
         if (defaultLimit <= 0) throw new ArgumentOutOfRangeException(nameof(defaultLimit));

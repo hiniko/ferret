@@ -40,7 +40,7 @@ internal static class ReindexStatusCommand
                 return 2;
             }
 
-            if (!context.TryResolveEntity(entity, out var jobEntity))
+            if (!context.TryResolveEntity(entity, out var jobEntity, out var table))
             {
                 error.WriteLine($"Unknown entity '{entity}'. No [SearchableEntity] type with that name was found.");
                 return 1;
@@ -59,11 +59,11 @@ internal static class ReindexStatusCommand
             cmd.CommandText = $"""
                 SELECT "id", "group_name", "status", "batch_size", "last_id", "enqueued_at", "started_at", "finished_at", "error"
                 FROM {FullTextDdlBuilder.ReindexJobsTableName(ferretSchema)}
-                WHERE "entity" = @entity
-                  AND (@group IS NULL OR "group_name" = @group)
+                WHERE {ReindexCliContext.EntityMatchSql}
+                  AND (@group::text IS NULL OR "group_name" = @group)
                 ORDER BY "id";
                 """;
-            cmd.Parameters.AddWithValue("entity", jobEntity);
+            ReindexCliContext.BindEntity(cmd, jobEntity, table);
             cmd.Parameters.AddWithValue("group", (object?)group ?? DBNull.Value);
 
             output.WriteLine($"Reindex jobs for {entity} ({jobEntity}):");

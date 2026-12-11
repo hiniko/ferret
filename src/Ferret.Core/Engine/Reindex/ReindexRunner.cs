@@ -49,13 +49,14 @@ internal sealed class ReindexRunner : IReindexRunner
         var model = _registry.All.FirstOrDefault(m => ReindexJobIdentity.For(m.Schema, m.TableName) == job.Entity);
         if (model is null)
         {
-            // ponytail: pre-0.3.0 jobs carry the bare table name; drop after 1.0
-            var byTable = _registry.All.Where(m => m.TableName == job.Entity).ToList();
+            // Bare names (pre-0.3.0 jobs) and jobs qualified with a schema the registry does not see
+            // (EF-only schema without UseEfModelNaming, or the CLI) match on the table part.
+            var byTable = _registry.All.Where(m => ReindexJobIdentity.MatchesTable(job.Entity, m.TableName)).ToList();
             if (byTable.Count > 1)
                 throw new InvalidOperationException(
                     $"Reindex job entity '{job.Entity}' is ambiguous: it matches " +
                     string.Join(", ", byTable.Select(m => $"'{ReindexJobIdentity.For(m.Schema, m.TableName)}'")) +
-                    ". Enqueue the job with the schema-qualified name.");
+                    ". Enqueue the job with the registered schema-qualified name.");
             model = byTable.FirstOrDefault()
                 ?? throw new InvalidOperationException(
                     $"No registered entity maps to reindex job entity '{job.Entity}'.");

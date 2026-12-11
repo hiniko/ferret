@@ -12,6 +12,7 @@ public class PagedSqlBuilderTests
         public Guid Id { get; init; }
         [Filterable, Sortable]
         public string Name { get; init; } = "";
+        public DateTimeOffset? DeletedAt { get; init; }
     }
 
     private static EntityMetadata Build()
@@ -182,6 +183,24 @@ public class PagedSqlBuilderTests
     {
         var unmarked = new FilterClause { Field = "Hidden", Operator = FilterOperator.Equals, Value = "x" };
         Action act = () => PagedSqlBuilder.CompileFilter(unmarked, Build(), 0);
+        act.Should().Throw<InvalidOperationException>().WithMessage("*not Filterable*");
+    }
+
+    [Fact]
+    public void Trusted_clause_skips_filterable_check()
+    {
+        var fragment = PagedSqlBuilder.CompileFilters(
+            [Filters.Eq("Name", "alpha")], [Filters.IsNull("DeletedAt")], Build(), parameterIndex: 0);
+
+        // Trusted (base-filter) clauses are ANDed after the caller's.
+        fragment!.Value.Sql.Should().Be("\"name\" = @p0 AND \"deleted_at\" IS NULL");
+        fragment.Value.Parameters.Should().Equal("alpha");
+    }
+
+    [Fact]
+    public void Untrusted_clause_on_unfilterable_field_still_throws()
+    {
+        Action act = () => PagedSqlBuilder.CompileFilters([Filters.IsNull("DeletedAt")], [], Build());
         act.Should().Throw<InvalidOperationException>().WithMessage("*not Filterable*");
     }
 

@@ -150,6 +150,48 @@ public sealed class ReindexCliSmokeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Status_and_reindex_match_job_enqueued_under_ef_only_schema()
+    {
+        // Migrations with UseEfModelNaming enqueue app.cli_docs; the CLI reads attributes only (public.cli_docs).
+        await using var conn = new NpgsqlConnection(ConnectionString);
+        await conn.OpenAsync();
+        await using (var seed = conn.CreateCommand())
+        {
+            seed.CommandText = Ferret.Core.Backends.FullText.FullTextDdlBuilder.EnsureReindexJobsTable("public")
+                + Ferret.Core.Backends.FullText.FullTextDdlBuilder.EnqueueReindexJob("public", "app.cli_docs", "content", 50);
+            await seed.ExecuteNonQueryAsync();
+        }
+
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var exit = await FerretCli.InvokeAsync(
+            ["reindex-status", "--entity", "CliDoc", "--group", "content", "--connection", ConnectionString],
+            EntityAssemblies, output, error);
+        exit.Should().Be(0, error.ToString());
+        output.ToString().Should().Contain("content status=pending");
+
+        // Without --group too (the null group parameter needs an explicit type).
+        output = new StringWriter();
+        exit = await FerretCli.InvokeAsync(
+            ["reindex-status", "--entity", "CliDoc", "--connection", ConnectionString],
+            EntityAssemblies, output, error);
+        exit.Should().Be(0, error.ToString());
+        output.ToString().Should().Contain("content status=pending");
+
+        exit = await FerretCli.InvokeAsync(
+            ["reindex", "--entity", "CliDoc", "--group", "content", "--batch-size", "50", "--connection", ConnectionString],
+            EntityAssemblies, new StringWriter(), error);
+        exit.Should().Be(0, error.ToString());
+
+        await using var jobs = conn.CreateCommand();
+        jobs.CommandText = """SELECT count(*), count(*) FILTER (WHERE "status" = 'done') FROM "public"."ferret_reindex_jobs";""";
+        await using var reader = await jobs.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        reader.GetInt64(0).Should().Be(1, "the pending app.cli_docs job is the CLI's job; no duplicate is enqueued");
+        reader.GetInt64(1).Should().Be(1);
+    }
+
+    [Fact]
     public async Task ReindexStatus_unknown_entity_nonzero()
     {
         var output = new StringWriter();
