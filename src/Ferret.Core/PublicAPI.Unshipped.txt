@@ -53,6 +53,7 @@ Ferret.Core.Engine.BaseFilterResolver.Resolve(System.Type! entityType, System.Co
 Ferret.Core.Configuration.FerretOptions.UsePageNumbering(Ferret.Abstractions.Configuration.PageNumbering numbering) -> Ferret.Core.Configuration.FerretOptions!
 Ferret.Core.Configuration.FerretRuntimeOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
 Ferret.Core.Configuration.FerretRuntimeOptions.PageNumbering.init -> void
+const Ferret.Core.Configuration.FerretOptions.MaxSortedSearchCandidateLimit = 100000 -> int
 Ferret.Core.Configuration.FerretOptions.WithSortedSearchCandidateLimit(int limit) -> Ferret.Core.Configuration.FerretOptions!
 Ferret.Core.Configuration.FerretRuntimeOptions.SortedSearchCandidateLimit.get -> int
 Ferret.Core.Configuration.FerretRuntimeOptions.SortedSearchCandidateLimit.init -> void
