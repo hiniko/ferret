@@ -48,8 +48,8 @@ public sealed record PagedQuery<T, TKey>
     public CursorDirection CursorDirection { get; init; } = CursorDirection.None;
 
     /// <summary>
-    /// Zero-based page index for <see cref="PaginationMode.Offset"/>. Null means the first
-    /// page. Ignored in cursor mode.
+    /// Page number in the app's <see cref="Configuration.PageNumbering"/> (default 1-based) for
+    /// <see cref="PaginationMode.Offset"/>. Null means the first page. Ignored in cursor mode.
     /// </summary>
     public int? Page { get; init; }
 

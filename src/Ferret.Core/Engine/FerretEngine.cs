@@ -65,7 +65,11 @@ internal sealed partial class FerretEngine : IFerretEngine
         ValidateAuthoritativeFilters(query, meta);
         query = ApplyAuthoritativeFilters(query);
         var limit = query.Limit;
-        var page = query.Page ?? 0;
+        var first = (int)_options.PageNumbering;
+        var page = query.Page ?? first;
+        if (page < first)
+            throw new FerretQueryException("page", $"must be at least {first}");
+        var index = page - first; // internal paths are 0-based
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
@@ -82,8 +86,9 @@ internal sealed partial class FerretEngine : IFerretEngine
         {
             var baseClauses = ResolveBaseClauses(model, query.DisabledBaseFilters);
             var result = hasSearch
-                ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, page, limit, ct)
-                : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, page, limit, ct);
+                ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct)
+                : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct);
+            result = result with { Page = result.Page + first };
 
             activity?.SetTag(Tags.RowCount, result.Items.Count);
             activity?.SetTag(Tags.TotalCount, result.TotalCount);

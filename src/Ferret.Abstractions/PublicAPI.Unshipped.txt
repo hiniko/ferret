@@ -35,3 +35,8 @@ Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(string? fie
 Ferret.Abstractions.Models.FerretQueryException.Field.get -> string?
 Ferret.Abstractions.Models.FerretQueryException.Reason.get -> string!
 override Ferret.Abstractions.Models.InvalidCursorException.Message.get -> string!
+Ferret.Abstractions.Configuration.PageNumbering
+Ferret.Abstractions.Configuration.PageNumbering.OneBased = 1 -> Ferret.Abstractions.Configuration.PageNumbering
+Ferret.Abstractions.Configuration.PageNumbering.ZeroBased = 0 -> Ferret.Abstractions.Configuration.PageNumbering
+Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
+Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.set -> void

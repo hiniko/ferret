@@ -90,7 +90,7 @@ public class SearchJoinEndToEndTests : IAsyncLifetime
             Mode = PaginationMode.Offset,
             Search = "umbrella",
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         result.Items.Select(o => o.Id).Should().Contain(o1).And.NotContain(o2);
@@ -107,7 +107,7 @@ public class SearchJoinEndToEndTests : IAsyncLifetime
             Mode = PaginationMode.Offset,
             Search = "fragile",
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         result.Items.Select(o => o.Id).Should().Contain(o1).And.NotContain(o2);
@@ -124,7 +124,7 @@ public class SearchJoinEndToEndTests : IAsyncLifetime
             Mode = PaginationMode.Offset,
             Search = "Alice",
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         result.Items.Select(o => o.Id).Should().Contain(o2);

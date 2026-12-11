@@ -50,3 +50,6 @@ Ferret.Core.Configuration.SoftDeleteKind.NullTimestamp = 0 -> Ferret.Core.Config
 Ferret.Core.Engine.BaseFilterResolver.BaseFilterResolver(System.Collections.Generic.IEnumerable<Ferret.Abstractions.Querying.IFerretBaseFilterProvider!>! providers, Ferret.Core.Configuration.BaseFilterOptions! options) -> void
 Ferret.Core.Engine.BaseFilterResolver
 Ferret.Core.Engine.BaseFilterResolver.Resolve(System.Type! entityType, System.Collections.Generic.IReadOnlyCollection<string!>? disabledForQuery = null) -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.BaseFilter!>!
+Ferret.Core.Configuration.FerretOptions.UsePageNumbering(Ferret.Abstractions.Configuration.PageNumbering numbering) -> Ferret.Core.Configuration.FerretOptions!
+Ferret.Core.Configuration.FerretRuntimeOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
+Ferret.Core.Configuration.FerretRuntimeOptions.PageNumbering.init -> void

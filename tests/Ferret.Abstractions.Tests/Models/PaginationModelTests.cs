@@ -48,7 +48,7 @@ public class PaginationModelTests
         {
             Items = ["a", "b"],
             Limit = 25,
-            Page = 0,
+            Page = 1,
             TotalCount = 2,
             HasMore = false,
             HasPrev = false,

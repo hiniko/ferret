@@ -69,7 +69,7 @@ public class VectorOffsetPagingTests
 
         const int limit = 10;
         var seenIds = new HashSet<int>();
-        var page = 0;
+        var page = 1;
         while (true)
         {
             var result = await engine.SearchOffsetAsync<PagedDoc, int>(session,
@@ -85,7 +85,7 @@ public class VectorOffsetPagingTests
             result.TotalCount.Should().Be(RowCount, "the total must reflect the full candidate set, not just this page");
             result.Items.Count.Should().BeLessThanOrEqualTo(limit);
 
-            if (page == 0)
+            if (page == 1)
                 result.HasMore.Should().BeTrue("100 rows over a 10-row page must have more pages");
 
             foreach (var item in result.Items) seenIds.Add(item.Id);
@@ -97,7 +97,7 @@ public class VectorOffsetPagingTests
             }
 
             page++;
-            page.Should().BeLessThan(RowCount, "guard against an infinite loop if HasMore never goes false");
+            page.Should().BeLessThanOrEqualTo(RowCount, "guard against an infinite loop if HasMore never goes false");
         }
 
         seenIds.Should().HaveCountGreaterThanOrEqualTo(
@@ -125,7 +125,7 @@ public class VectorOffsetPagingTests
 
         const int limit = 10;
         var seenIds = new HashSet<int>();
-        var page = 0;
+        var page = 1;
         while (true)
         {
             var result = await engine.SearchOffsetAsync<PagedDoc, int>(session,
@@ -151,7 +151,7 @@ public class VectorOffsetPagingTests
             }
 
             page++;
-            page.Should().BeLessThan(FilteredRowCount, "guard against an infinite loop if HasMore never goes false");
+            page.Should().BeLessThanOrEqualTo(FilteredRowCount, "guard against an infinite loop if HasMore never goes false");
         }
 
         seenIds.Should().HaveCount(FilteredRowCount, "walking every page must reach every matching id exactly once");

@@ -67,6 +67,16 @@ public class MapFerretOffsetTests : IClassFixture<MapFerretOffsetTests.Factory>
     }
 
     [Fact]
+    public async Task Page_flows_through_unchanged()
+    {
+        _factory.Service.Reset();
+        var response = await _factory.CreateClient().GetAsync("/api/products?page=1");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _factory.Service.LastQuery!.Page.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Offset_limit_over_max_returns_400_problem_with_max_in_detail()
     {
         _factory.Service.Reset();

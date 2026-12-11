@@ -11,12 +11,12 @@ public class OffsetApiQueryBindingTests
     [Fact]
     public void ToPagedQuery_sets_offset_mode_and_applies_default_limit()
     {
-        var q = new OffsetApiQuery { Page = 0 };
+        var q = new OffsetApiQuery { Page = 1 };
         var d = new PaginationDefaults(25, 100);
         var pq = q.ToPagedQuery<Widget, Guid>(d);
         pq.Mode.Should().Be(PaginationMode.Offset);
         pq.Limit.Should().Be(25);
-        pq.Page.Should().Be(0);
+        pq.Page.Should().Be(1);
         pq.RequestTotalCount.Should().BeTrue();
     }
 

@@ -40,7 +40,7 @@ public class DiagnosticsEndToEndTests
         {
             Mode = PaginationMode.Offset,
             Limit = 25,
-            Page = 0,
+            Page = 1,
             Filter = [new FilterClause { Field = "Name", Operator = FilterOperator.Equals, Value = "Blue Widget" }],
         });
 
@@ -75,7 +75,7 @@ public class DiagnosticsEndToEndTests
             Mode = PaginationMode.Offset,
             Search = "BLUE",
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         var candidates = activities.Should()
@@ -143,7 +143,7 @@ public class DiagnosticsEndToEndTests
         {
             Mode = PaginationMode.Offset,
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         var dbSpan = activities.First(a => a.OperationName == "ferret.db.query.ids");
@@ -162,7 +162,7 @@ public class DiagnosticsEndToEndTests
         {
             Mode = PaginationMode.Offset,
             Limit = 25,
-            Page = 0,
+            Page = 1,
         });
 
         var dbSpan = activities.First(a => a.OperationName == "ferret.db.query.ids");

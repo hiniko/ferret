@@ -19,6 +19,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - `FerretQueryException` (an `ArgumentException` with `Field` and `Reason`): the one exception type for faults a request can cause. `InvalidCursorException` now derives from it (`Field == "cursor"`, message unchanged).
 - `FerretProblemDetailsFilter`, registered by `AddFerretMvcBinding`: an MVC exception filter that maps `FerretQueryException` to a 400 ProblemDetails with a `field` extension (honours the app's `ProblemDetailsFactory` / `CustomizeProblemDetails`).
 - Configurable wire field names: `AddFerretAspNetCore(o => o.UseSnakeCaseFieldNames())` / `AddFerretMvcBinding(...)` (or `UseFieldNames(IFerretFieldNameResolver)`; `FerretFieldNames.Identity` is the default). `filter`, `sort` and `fields` take the wire spelling (`campaign_type`), `ToPagedQuery` maps it to the CLR property, and the OpenAPI `filter` / `sort` descriptions list the wire names of `[Filterable]` / `[Sortable]` properties.
+- `UsePageNumbering(PageNumbering)` (`PageNumbering.OneBased` default, or `ZeroBased`; `PaginationOptions.PageNumbering`, `FerretRuntimeOptions.PageNumbering`): how offset page numbers are counted. The OpenAPI `page` description follows it.
 
 ### Changed
 
@@ -38,6 +39,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - **Breaking:** user-input faults that were `InvalidOperationException`, `ArgumentException` or `FormatException` are now `FerretQueryException`: a filter on a non-`[Filterable]` field, a disallowed operator, an empty `in`, an unparseable filter or cursor value, a non-`[Sortable]` sort field, a mismatched cursor, `limit` over the maximum or below 1, `after` with `before`, and multi-search blank `q`, `limit < 1` or unknown `types`. Consumer action: map `FerretQueryException` to HTTP 400. Server-supplied clauses (authoritative and base filters, per-entity multi-search filters) that fail the same checks stay `InvalidOperationException`.
 - **Breaking:** malformed `filter` / `sort` wire clauses (unknown operator, missing value, unknown sort direction) now throw `FerretQueryException` instead of being silently skipped.
 - **Breaking:** `MapFerret` and `MapFerretMultiSearch` no longer turn `InvalidOperationException` / `ArgumentException` into 400. Configuration faults are now 500; only `FerretQueryException` (including `InvalidCursorException`) is 400, as ProblemDetails (`title` "Invalid query") with a `field` extension in the wire spelling. Binding faults (malformed `filter` / `sort`) on `MapFerret` offset and cursor endpoints, previously 500, are now 400 too.
+- **Breaking:** `PagedQuery.Page` and `OffsetResult.Page` are 1-based by default, on the wire and in C#; `Page = 0` is rejected with `FerretQueryException` (field `page`, 400 over HTTP). Shift page numbers by one, or call `UsePageNumbering(PageNumbering.ZeroBased)`.
 
 ### Fixed
 

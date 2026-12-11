@@ -35,7 +35,7 @@ public class FilterOperatorsEndToEndTests
         {
             Mode = PaginationMode.Offset,
             Limit = 50,
-            Page = 0,
+            Page = 1,
             Filter = [new FilterClause { Field = "Sku", Operator = FilterOperator.In, Value = "BLUE-001,GRN-002" }],
         });
 
@@ -55,7 +55,7 @@ public class FilterOperatorsEndToEndTests
         {
             Mode = PaginationMode.Offset,
             Limit = 50,
-            Page = 0,
+            Page = 1,
             Filter = [new FilterClause { Field = "Name", Operator = op, Value = value }],
         });
 

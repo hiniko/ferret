@@ -1,3 +1,4 @@
+using Ferret.Abstractions.Configuration;
 using Ferret.Abstractions.Attributes;
 using Ferret.Abstractions.Querying;
 using Ferret.AspNetCore.Binding;
@@ -66,7 +67,9 @@ public static class FerretEndpointRouteBuilderExtensions
             {
                 DescribeParameters<T>(
                     operation, cursor,
-                    context.ApplicationServices.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity);
+                    context.ApplicationServices.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity,
+                    context.ApplicationServices.GetService<IOptions<PaginationOptions>>()?.Value.PageNumbering
+                        ?? PageNumbering.OneBased);
                 return Task.CompletedTask;
             });
         }
@@ -81,7 +84,7 @@ public static class FerretEndpointRouteBuilderExtensions
         => services.GetService<IConfigureOptions<OpenApiOptions>>() is not null;
 
     private static OpenApiOperation DescribeParameters<T>(
-        OpenApiOperation operation, bool cursor, IFerretFieldNameResolver names)
+        OpenApiOperation operation, bool cursor, IFerretFieldNameResolver names, PageNumbering numbering)
     {
         operation.Parameters ??= new List<IOpenApiParameter>();
 
@@ -98,7 +101,7 @@ public static class FerretEndpointRouteBuilderExtensions
         }
         else
         {
-            AddQueryParameter(operation, "page", "1-based page number.");
+            AddQueryParameter(operation, "page", numbering == PageNumbering.ZeroBased ? "0-based page number." : "1-based page number.");
             AddQueryParameter(operation, "count", "Set to false to skip computing the total count.");
         }
 
