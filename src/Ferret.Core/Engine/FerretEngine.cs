@@ -87,7 +87,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var sw = Stopwatch.StartNew();
         try
         {
-            var baseClauses = ResolveBaseClauses(model, query.DisabledBaseFilters);
+            var baseClauses = ResolveServerClauses(model, query);
             var result = hasSearch
                 ? await ExecuteOffsetSearchAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct)
                 : await ExecuteOffsetStandardAsync<T, TKey>(session, model, meta, query, baseClauses, index, limit, ct);
@@ -144,7 +144,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var sw = Stopwatch.StartNew();
         try
         {
-            var baseClauses = ResolveBaseClauses(model, query.DisabledBaseFilters);
+            var baseClauses = ResolveServerClauses(model, query);
             var result = hasSearch
                 ? await ExecuteSearchCursorAsync<T, TKey>(session, model, meta, query, baseClauses, limit, activity, ct)
                 : await ExecuteCursorAsync<T, TKey>(session, model, meta, query, baseClauses, limit, activity, ct);
@@ -1193,19 +1193,25 @@ internal sealed partial class FerretEngine : IFerretEngine
         where T : class
         where TKey : notnull
     {
-        // Server-supplied: a bad authoritative clause is misconfiguration (500), not a wire fault.
+        // Server-supplied and trusted like base filters: any mapped property, any operator.
+        // A bad clause is misconfiguration (500), not a wire fault.
         foreach (var clause in query.AuthoritativeFilter)
-            PagedSqlBuilder.CompileFilter(clause, meta, 0, fromWire: false);
+        {
+            if (!meta.ColumnByPropertyName.ContainsKey(clause.Field))
+                throw new InvalidOperationException(
+                    $"Authoritative filter on '{meta.TableName}' names unknown property '{clause.Field}'.");
+            PagedSqlBuilder.CompileFilter(clause, meta, 0, trusted: true);
+        }
     }
 
     /// <summary>
-    /// Folds <see cref="PagedQuery{T,TKey}.AuthoritativeFilter"/> into <c>Filter</c> once, at the
-    /// entry point, so every downstream consumer (SQL builders, cursor fingerprint, diagnostics)
-    /// sees one already-merged list and cannot accidentally honour an un-enforced filter.
+    /// Drops every caller clause on a field the server enforces, once, at the entry point.
     /// Authoritative clauses REPLACE any caller clause on the same field: a caller-supplied
     /// tenant filter must not survive alongside the server's, or it could widen the result set.
+    /// The authoritative clauses themselves stay out of <c>Filter</c>: they travel with the
+    /// base-filter clauses (<see cref="ResolveServerClauses{T,TKey}"/>), compiled trusted.
     /// </summary>
-    private static PagedQuery<T, TKey> ApplyAuthoritativeFilters<T, TKey>(PagedQuery<T, TKey> query)
+    internal static PagedQuery<T, TKey> ApplyAuthoritativeFilters<T, TKey>(PagedQuery<T, TKey> query)
         where T : class
         where TKey : notnull
     {
@@ -1215,13 +1221,17 @@ internal sealed partial class FerretEngine : IFerretEngine
             .Select(f => f.Field)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var merged = query.Filter
-            .Where(f => !enforced.Contains(f.Field))
-            .Concat(query.AuthoritativeFilter)
-            .ToList();
-
-        return query with { Filter = merged, AuthoritativeFilter = [] };
+        return query with { Filter = query.Filter.Where(f => !enforced.Contains(f.Field)).ToList() };
     }
+
+    /// <summary>
+    /// The server's clauses for this query: base filters plus authoritative filters. Every path
+    /// (SQL, counts, source scope, cursor fingerprint) takes them as one trusted list.
+    /// </summary>
+    private IReadOnlyList<FilterClause> ResolveServerClauses<T, TKey>(EntityModel model, PagedQuery<T, TKey> query)
+        where T : class
+        where TKey : notnull =>
+        [.. ResolveBaseClauses(model, query.DisabledBaseFilters), .. query.AuthoritativeFilter];
 
     private async Task<List<TKey>> ExecuteIdReaderAsync<TKey>(
         DbConnection connection, DbTransaction? transaction, string activityName, string sql,

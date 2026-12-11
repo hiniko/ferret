@@ -186,15 +186,24 @@ public class BaseFilterEndToEndTests
     }
 
     [Fact]
-    public async Task Authoritative_clause_on_non_filterable_field_is_a_server_fault()
+    public async Task Authoritative_clause_on_non_filterable_field_applies_and_counts_as_filtered()
     {
+        // Authoritative clauses are trusted like base filters (#35). With the base filter off,
+        // only the authoritative clause can hide the deleted rows, through the full-text scope.
         await SeedAsync();
-        var (engine, session) = Engine();
+        using var capture = new StatementCapture();
+        var (engine, session) = Engine(o => o.UseSourceScoping(SourceScoping.WhenFiltered));
 
-        var act = () => engine.SearchOffsetAsync<BfTrigramDoc, Guid>(session,
-            Offset<BfTrigramDoc>("alpha") with { AuthoritativeFilter = [Filters.IsNull(nameof(BfTrigramDoc.DeletedAt))] });
-        var ex = (await act.Should().ThrowAsync<InvalidOperationException>()).Which;
-        ex.Should().NotBeAssignableTo<ArgumentException>();
+        var r = await engine.SearchOffsetAsync<BfFtDoc, Guid>(session, Offset<BfFtDoc>("alpha") with
+        {
+            DisabledBaseFilters = ["SoftDelete"],
+            AuthoritativeFilter = [Filters.IsNull(nameof(BfFtDoc.DeletedAt))],
+        });
+
+        r.Items.Should().HaveCount(4).And.OnlyContain(d => d.DeletedAt == null);
+        r.TotalCount.Should().Be(4);
+        capture.Statements.Should().Contain(s => s.Contains("bf_ft_docs_search"))
+            .Which.Should().Contain("\"deleted_at\" IS NULL");
     }
 
     [Fact]
