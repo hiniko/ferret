@@ -298,6 +298,36 @@ public class ReindexJobProcessorTests
         ((long[])(await ids.ExecuteScalarAsync())!).Should().Equal(3, 4, 5);
     }
 
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("running")] // a stale claim: the worker died mid-job
+    public async Task Drain_retries_a_targeted_job_as_targeted_and_refreshes_its_owner(string status)
+    {
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await ReindexTestSchema.ResetAsync(conn);
+        await ReindexTestSchema.SeedAsync(conn, 5);
+        await InstallSyncTriggerAsync(conn); // after seeding: the sidecar starts empty
+
+        // A targeted job for owner 3 (batch_size 0, as triggers and requeues enqueue it) that
+        // failed, or whose claim went stale. Retried as a range job it would resume after 3.
+        await using (var jobs = conn.CreateCommand())
+        {
+            jobs.CommandText = """
+                INSERT INTO ferret_reindex_jobs (entity, group_name, status, batch_size, last_id, started_at)
+                VALUES ('public.reindex_docs', 'content', @status, 0, '3', now() - interval '1 hour');
+                """;
+            jobs.Parameters.AddWithValue("status", status);
+            await jobs.ExecuteNonQueryAsync();
+        }
+
+        (await DrainAsync()).Should().Be(1);
+
+        await using var ids = conn.CreateCommand();
+        ids.CommandText = $"SELECT array_agg(id ORDER BY id) FROM {ReindexTestSchema.SidecarTable};";
+        ((long[])(await ids.ExecuteScalarAsync())!).Should().Equal(3);
+    }
+
     [Fact]
     public async Task RunRange_empty_table_runs_zero_batches()
     {

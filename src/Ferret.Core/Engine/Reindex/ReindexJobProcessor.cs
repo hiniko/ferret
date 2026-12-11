@@ -143,16 +143,18 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         long jobId;
-        // A targeted job is a fresh per-owner enqueue from a change-tracking
-        // trigger: still 'pending' and carrying the owner key in last_id. A full
-        // backfill enqueue leaves last_id NULL; a resumed failed/running job is no
-        // longer 'pending'. Only the targeted case reindexes its owner inclusively.
+        // A targeted job is a per-owner enqueue (a change-tracking trigger, or a batch
+        // requeueing a held owner): batch_size 0, with the owner key in last_id. A range
+        // job has a positive batch_size and uses last_id as its resume cursor (NULL for a
+        // fresh full backfill). The kind is read from batch_size, not status, so a failed
+        // or stale-running targeted job is retried as targeted: it reindexes its owner
+        // inclusively instead of resuming after it.
         bool targeted;
         await using (var pick = conn.CreateCommand())
         {
             pick.Transaction = tx;
             pick.CommandText = $"""
-                SELECT "id", "status", "last_id"
+                SELECT "id", "batch_size", "last_id"
                 FROM {_jobsTable}
                 WHERE "entity" = @entity AND "group_name" = @group
                   AND ("status" = 'pending' OR "status" = 'running' OR "status" = 'failed')
@@ -169,7 +171,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
                 return null;
             }
             jobId = pickReader.GetInt64(0);
-            targeted = pickReader.GetString(1) == "pending" && !pickReader.IsDBNull(2);
+            targeted = pickReader.GetInt32(1) == 0 && !pickReader.IsDBNull(2);
         }
 
         await using (var collapse = conn.CreateCommand())
@@ -180,7 +182,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
             // must each survive as their own claimable unit. A targeted job's owner key
             // and a range job's resume cursor share last_id, so a duplicate must also be
             // of the same kind: a failed range job resuming after K must not delete the
-            // pending targeted job for owner K.
+            // pending targeted job for owner K. Same kind test as the pick above.
             collapse.CommandText = $"""
                 DELETE FROM {_jobsTable}
                 WHERE "entity" = @entity AND "group_name" = @group
@@ -188,7 +190,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
                   AND "last_id" IS NOT DISTINCT FROM
                       (SELECT "last_id" FROM {_jobsTable} WHERE "id" = @id)
                   AND ("status" = 'pending' OR "status" = 'running' OR "status" = 'failed')
-                  AND ("status" = 'pending' AND "last_id" IS NOT NULL) = @targeted;
+                  AND ("batch_size" = 0 AND "last_id" IS NOT NULL) = @targeted;
                 """;
             collapse.Parameters.AddWithValue("targeted", targeted);
             collapse.Parameters.AddWithValue("entity", entity);
