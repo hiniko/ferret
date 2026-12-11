@@ -23,13 +23,15 @@ internal static class EntityModelBuilder
         Type clrType,
         INamingStrategy naming,
         FullTextResolverDefaults? fullTextDefaults,
-        IReadOnlyList<string>? keyPropertyOverride)
+        IReadOnlyList<string>? keyPropertyOverride,
+        IReadOnlyDictionary<Type, EntityNaming>? efNaming = null)
     {
+        var ctx = new NamingContext(naming, efNaming);
         var entityAttr = clrType.GetCustomAttribute<SearchableEntityAttribute>();
         var ignored = clrType.GetCustomAttribute<SearchIgnoreAttribute>()?.PropertyNames.ToHashSet(StringComparer.OrdinalIgnoreCase)
                      ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var key = ResolveKey(clrType, entityAttr, naming, keyPropertyOverride);
+        var key = ResolveKey(clrType, entityAttr, ctx, keyPropertyOverride);
 
         var columns = new Dictionary<string, string>(StringComparer.Ordinal);
         var clrTypes = new Dictionary<string, Type>(StringComparer.Ordinal);
@@ -41,7 +43,7 @@ internal static class EntityModelBuilder
             if (ignored.Contains(prop.Name)) continue;
             if (IsCollection(prop.PropertyType)) continue;
 
-            var col = prop.GetCustomAttribute<SearchColumnAttribute>()?.Name ?? naming.ColumnName(prop);
+            var col = ctx.ColumnOf(clrType, prop);
             columns[prop.Name] = col;
             clrTypes[prop.Name] = prop.PropertyType;
 
@@ -50,8 +52,9 @@ internal static class EntityModelBuilder
             if (prop.GetCustomAttribute<SortableAttribute>() is not null) sortable.Add(prop.Name);
         }
 
+        var (table, schema) = ctx.TableAndSchemaOf(clrType);
         var searchables = new List<SearchablePropertyInfo>();
-        DiscoverSearchables(clrType, ignored, naming, currentDepth: 0, currentPath: [], entityAttr?.Table ?? naming.TableName(clrType), searchables);
+        DiscoverSearchables(clrType, ignored, ctx, currentDepth: 0, currentPath: [], table, searchables);
 
         fullTextDefaults ??= FullTextResolverDefaults.BuiltIn;
         var fullTextGroups = ResolveFullTextGroups(clrType, searchables, fullTextDefaults, out var fullTextGroupRenames);
@@ -61,8 +64,8 @@ internal static class EntityModelBuilder
         return new EntityModel
         {
             ClrType = clrType,
-            TableName = entityAttr?.Table ?? naming.TableName(clrType),
-            Schema = entityAttr?.Schema,
+            TableName = table,
+            Schema = schema,
             Key = key,
             ColumnByPropertyName = columns,
             ClrTypeByPropertyName = clrTypes,
@@ -79,7 +82,7 @@ internal static class EntityModelBuilder
     private static IReadOnlyList<KeyPart> ResolveKey(
         Type clrType,
         SearchableEntityAttribute? entityAttr,
-        INamingStrategy naming,
+        NamingContext ctx,
         IReadOnlyList<string>? keyPropertyOverride)
     {
         var keyProperties = entityAttr?.KeyProperties;
@@ -116,7 +119,7 @@ internal static class EntityModelBuilder
             parts.Add(new KeyPart
             {
                 PropertyName = prop.Name,
-                ColumnName = prop.GetCustomAttribute<SearchColumnAttribute>()?.Name ?? naming.ColumnName(prop),
+                ColumnName = ctx.ColumnOf(clrType, prop),
                 ClrType = prop.PropertyType,
             });
         }
@@ -127,7 +130,7 @@ internal static class EntityModelBuilder
     private static void DiscoverSearchables(
         Type type,
         HashSet<string> ignored,
-        INamingStrategy naming,
+        NamingContext ctx,
         int currentDepth,
         IReadOnlyList<JoinHop> currentPath,
         string ownerTableName,
@@ -151,7 +154,7 @@ internal static class EntityModelBuilder
                     Group = string.IsNullOrWhiteSpace(sa.Group) ? "default" : sa.Group,
                     PreviousGroup = string.IsNullOrWhiteSpace(sa.PreviousGroup) ? null : sa.PreviousGroup,
                     JoinPath = new JoinPath { Hops = currentPath },
-                    ColumnName = prop.GetCustomAttribute<SearchColumnAttribute>()?.Name ?? naming.ColumnName(prop),
+                    ColumnName = ctx.ColumnOf(type, prop),
                     OwnerTableName = ownerTableName,
                 });
             }
@@ -170,53 +173,45 @@ internal static class EntityModelBuilder
                     $"Search-join chain on {type.Name}.{prop.Name} exceeds aggregate hop budget of {HopBudget}.");
             }
 
-            var referencedKey = ReferencedKeyColumn(relatedType, type, prop, naming);
+            var referencedKey = ReferencedKeyColumn(relatedType, type, prop, ctx);
 
             var hop = isCollection
                 ? new JoinHop
                 {
-                    TableName = TableOf(relatedType, naming),
+                    TableName = ctx.TableAndSchemaOf(relatedType).Table,
                     TableAlias = AliasFromName(prop.Name) + newDepth,
-                    ForeignKeyColumn = join.ForeignKey ?? CollectionForeignKeyColumn(type, prop, naming),
+                    ForeignKeyColumn = join.ForeignKey ?? CollectionForeignKeyColumn(type, prop, ctx),
                     EntityType = relatedType,
                     Cardinality = JoinCardinality.OneToMany,
                     ForeignKeyOwningSide = false,
-                    Schema = SchemaOf(relatedType),
+                    Schema = ctx.TableAndSchemaOf(relatedType).Schema,
                     ReferencedKeyColumn = referencedKey,
                     Where = join.Where,
                 }
                 : new JoinHop
                 {
-                    TableName = TableOf(relatedType, naming),
+                    TableName = ctx.TableAndSchemaOf(relatedType).Table,
                     TableAlias = AliasFromName(prop.Name) + newDepth,
-                    ForeignKeyColumn = join.ForeignKey ?? ReferenceForeignKeyColumn(type, prop, naming),
+                    ForeignKeyColumn = join.ForeignKey ?? ReferenceForeignKeyColumn(type, prop, ctx),
                     EntityType = relatedType,
                     Cardinality = JoinCardinality.ManyToOne,
                     ForeignKeyOwningSide = true,
-                    Schema = SchemaOf(relatedType),
+                    Schema = ctx.TableAndSchemaOf(relatedType).Schema,
                     ReferencedKeyColumn = referencedKey,
                     Where = join.Where,
                 };
 
             DiscoverSearchables(
-                relatedType, ignored, naming, newDepth,
+                relatedType, ignored, ctx, newDepth,
                 [..currentPath, hop], hop.TableName, sink);
         }
     }
-
-    private static string? SchemaOf(Type entityType) =>
-        entityType.GetCustomAttribute<SearchableEntityAttribute>()?.Schema;
-
-    /// <summary>Table for a join-hop target: [SearchableEntity(Table = ...)] wins over the
-    /// naming convention, matching how root entity tables resolve.</summary>
-    private static string TableOf(Type entityType, INamingStrategy naming) =>
-        entityType.GetCustomAttribute<SearchableEntityAttribute>()?.Table ?? naming.TableName(entityType);
 
     // The PK column of the table a hop joins into. N:1 joins target this column;
     // multi-hop paths also link through it. Composite keys are out of scope for
     // joined groups, and an entity with no resolvable single key is an error (§7).
     private static string ReferencedKeyColumn(
-        Type relatedType, Type ownerType, PropertyInfo navProp, INamingStrategy naming)
+        Type relatedType, Type ownerType, PropertyInfo navProp, NamingContext ctx)
     {
         var entityAttr = relatedType.GetCustomAttribute<SearchableEntityAttribute>();
 
@@ -237,18 +232,19 @@ internal static class EntityModelBuilder
                 $"which has no resolvable key property '{keyName}'. " +
                 "Set [SearchableEntity(KeyProperty = ...)] on the referenced entity.");
 
-        return keyProp.GetCustomAttribute<SearchColumnAttribute>()?.Name ?? naming.ColumnName(keyProp);
+        return ctx.ColumnOf(relatedType, keyProp);
     }
 
-    private static string ReferenceForeignKeyColumn(Type ownerType, PropertyInfo navProp, INamingStrategy naming)
+    private static string ReferenceForeignKeyColumn(Type ownerType, PropertyInfo navProp, NamingContext ctx)
     {
+        if (ctx.EfForeignKeyColumn(ownerType, navProp) is { } efFk) return efFk;
         var fkProp = ownerType.GetProperty(navProp.Name + "Id", BindingFlags.Public | BindingFlags.Instance);
         return fkProp is not null
-            ? naming.ColumnName(fkProp)
-            : naming.ColumnName(navProp) + "_id";
+            ? ctx.EfColumn(ownerType, fkProp) ?? ctx.Naming.ColumnName(fkProp)
+            : ctx.Naming.ColumnName(navProp) + "_id";
     }
 
-    private static string CollectionForeignKeyColumn(Type ownerType, PropertyInfo navProp, INamingStrategy naming)
+    private static string CollectionForeignKeyColumn(Type ownerType, PropertyInfo navProp, NamingContext ctx)
     {
         var idProp = ownerType.GetProperty("Id", BindingFlags.Public | BindingFlags.Instance);
         if (idProp is null)
@@ -258,7 +254,7 @@ internal static class EntityModelBuilder
                 $"{ownerType.Name} has no 'Id' property and no ForeignKey override. " +
                 "Set [SearchJoin(ForeignKey = ...)] to name the foreign-key column explicitly.");
         }
-        return naming.ColumnName(idProp);
+        return ctx.EfColumn(ownerType, idProp) ?? ctx.Naming.ColumnName(idProp);
     }
 
     private static bool IsCollection(Type t) =>
@@ -419,6 +415,50 @@ internal static class EntityModelBuilder
             });
         }
         return result;
+    }
+}
+
+/// <summary>Name resolution for one registry build: EF (when supplied) → attribute → naming strategy.
+/// A supplied EF name that an attribute contradicts is a startup failure, not a silent pick.</summary>
+internal sealed class NamingContext(INamingStrategy naming, IReadOnlyDictionary<Type, EntityNaming>? ef)
+{
+    public INamingStrategy Naming { get; } = naming;
+
+    public string? EfColumn(Type owner, PropertyInfo prop) =>
+        ef is not null && ef.TryGetValue(owner, out var n) && n.ColumnByProperty.TryGetValue(prop.Name, out var c) ? c : null;
+
+    public string? EfForeignKeyColumn(Type owner, PropertyInfo nav) =>
+        ef is not null && ef.TryGetValue(owner, out var n)
+            && n.ForeignKeyColumnByNavigation is { } m && m.TryGetValue(nav.Name, out var c) ? c : null;
+
+    public string ColumnOf(Type owner, PropertyInfo prop)
+    {
+        var attr = prop.GetCustomAttribute<SearchColumnAttribute>()?.Name;
+        var efColumn = EfColumn(owner, prop);
+        if (efColumn is null) return attr ?? Naming.ColumnName(prop);
+        if (attr is not null && attr != efColumn)
+            throw new InvalidOperationException(
+                $"Entity {owner.Name}: [SearchColumn(\"{attr}\")] on {prop.Name} disagrees with the EF model column \"{efColumn}\". " +
+                "Remove the attribute value or fix the EF mapping (UseEfModelNaming is on).");
+        return efColumn;
+    }
+
+    public (string Table, string? Schema) TableAndSchemaOf(Type type)
+    {
+        var attr = type.GetCustomAttribute<SearchableEntityAttribute>();
+        if (ef is null || !ef.TryGetValue(type, out var n))
+            return (attr?.Table ?? Naming.TableName(type), attr?.Schema);
+
+        if (attr?.Table is { } t && t != n.Table)
+            throw new InvalidOperationException(
+                $"Entity {type.Name}: [SearchableEntity(Table = \"{t}\")] disagrees with the EF model table \"{n.Table}\". " +
+                "Remove the attribute value or fix the EF mapping (UseEfModelNaming is on).");
+        // EF reports no schema for the default one, so an explicit "public" agrees with null.
+        if (attr?.Schema is { } s && s != (n.Schema ?? "public"))
+            throw new InvalidOperationException(
+                $"Entity {type.Name}: [SearchableEntity(Schema = \"{s}\")] disagrees with the EF model schema \"{n.Schema ?? "(none)"}\". " +
+                "Remove the attribute value or fix the EF mapping (UseEfModelNaming is on).");
+        return (n.Table, n.Schema);
     }
 }
 

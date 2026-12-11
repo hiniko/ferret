@@ -63,7 +63,8 @@ public class FullTextChangeTrackingDdlTests
             functionName: "orders__order_lines_ct",
             triggerName: "orders__order_lines_ct_t",
             entityName: "Order",
-            groupName: "content");
+            groupName: "content",
+            functionSchema: null, ferretSchema: "public");
 
         // schema-qualified table the trigger is attached to
         sql.Should().Contain("ON \"order_lines\"");
@@ -72,7 +73,7 @@ public class FullTextChangeTrackingDdlTests
         sql.Should().Contain("NEW.\"order_id\"");
         sql.Should().Contain("OLD.\"order_id\"");
         // enqueue into reindex jobs with owner entity + group
-        sql.Should().Contain("INSERT INTO \"ferret_reindex_jobs\"");
+        sql.Should().Contain("INSERT INTO \"public\".\"ferret_reindex_jobs\"");
         sql.Should().Contain("'Order'");
         sql.Should().Contain("'content'");
     }
@@ -88,7 +89,8 @@ public class FullTextChangeTrackingDdlTests
             functionName: "orders__customers_ct",
             triggerName: "orders__customers_ct_t",
             entityName: "Order",
-            groupName: "content");
+            groupName: "content",
+            functionSchema: null, ferretSchema: "public");
 
         // walk back to owner by selecting owner ids where owner.customer_id = NEW.id
         sql.Should().Contain("SELECT DISTINCT \"o\".\"id\" FROM \"orders\" \"o\"");
@@ -125,7 +127,8 @@ public class FullTextChangeTrackingDdlTests
             functionName: "orders__warehouses_ct",
             triggerName: "orders__warehouses_ct_t",
             entityName: "Order",
-            groupName: "content");
+            groupName: "content",
+            functionSchema: null, ferretSchema: "public");
 
         // owner.warehouse_id matches the changed warehouse row's key column (code), not id
         sql.Should().Contain("\"warehouse_id\" = NEW.\"code\"");
@@ -145,7 +148,8 @@ public class FullTextChangeTrackingDdlTests
             functionName: "orders__products_ct",
             triggerName: "orders__products_ct_t",
             entityName: "Order",
-            groupName: "content");
+            groupName: "content",
+            functionSchema: null, ferretSchema: "public");
 
         sql.Should().Contain("ON \"products\"");
         // resolves through intermediate order_lines back to orders, with the
@@ -184,7 +188,8 @@ public class FullTextChangeTrackingDdlTests
             functionName: "orders__order_lines_ct",
             triggerName: "orders__order_lines_ct_t",
             entityName: "Order",
-            groupName: "content");
+            groupName: "content",
+            functionSchema: null, ferretSchema: "public");
 
         sql.Should().Contain("ON \"sales\".\"order_lines\"");
         sql.Should().Contain("CREATE OR REPLACE FUNCTION \"orders__order_lines_ct\"()");
@@ -201,7 +206,8 @@ public class FullTextChangeTrackingDdlTests
             functionName: "orders__order_lines_ct",
             triggerName: "orders__order_lines_ct_t",
             entityName: "Order",
-            groupName: "content");
+            groupName: "content",
+            functionSchema: null, ferretSchema: "public");
 
         sql.Should().Contain("TG_OP = 'DELETE'");
         sql.Should().Contain("NEW.\"order_id\"");
@@ -212,7 +218,7 @@ public class FullTextChangeTrackingDdlTests
     public void Drop_emits_drop_trigger_then_drop_function()
     {
         var sql = FullTextDdlBuilder.DropChangeTrackingFunctionAndTrigger(
-            joinedTable: "order_lines", joinedSchema: null,
+            joinedTable: "order_lines", joinedSchema: null, functionSchema: null,
             functionName: "orders__order_lines_ct",
             triggerName: "orders__order_lines_ct_t");
 
@@ -235,7 +241,8 @@ public class FullTextChangeTrackingDdlTests
             functionName: "orders__customers_ct",
             triggerName: "orders__customers_ct_t",
             entityName: "Order",
-            groupName: "content");
+            groupName: "content",
+            functionSchema: null, ferretSchema: "public");
 
         // The composite key must escape '\' -> '\\' and '|' -> '\|' per part, byte-identical
         // to ReindexJobProcessor.EncodeCompositeKey, then '|'-join via concat_ws.
@@ -253,7 +260,8 @@ public class FullTextChangeTrackingDdlTests
             functionName: "orders__customers_ct",
             triggerName: "orders__customers_ct_t",
             entityName: "Order",
-            groupName: "content");
+            groupName: "content",
+            functionSchema: null, ferretSchema: "public");
 
         sql.Should().NotContain("concat_ws");
         sql.Should().NotContain(@"replace(replace(");
@@ -280,5 +288,25 @@ public class FullTextChangeTrackingDdlTests
         sales.Should().NotBe(unqualified);
         FullTextSidecarNaming.ChangeTrackingTriggerName("orders", "items", "sales")
             .Should().NotBe(FullTextSidecarNaming.ChangeTrackingTriggerName("orders", "items", "billing"));
+    }
+
+    [Fact]
+    public void Change_tracking_function_and_jobs_table_are_qualified()
+    {
+        var sql = FullTextDdlBuilder.CreateChangeTrackingFunctionAndTrigger(
+            joinedTable: "order_lines", joinedSchema: "traffic",
+            ownerTable: "orders", ownerSchema: "traffic",
+            ownerKeyColumns: new[] { "id" },
+            joinPath: DirectOneToMany(),
+            functionName: "orders__order_lines_ct",
+            triggerName: "orders__order_lines_ct_t",
+            entityName: "traffic.orders",
+            groupName: "content",
+            functionSchema: "traffic", ferretSchema: "ferret_meta");
+
+        sql.Should().Contain("CREATE OR REPLACE FUNCTION \"traffic\".\"orders__order_lines_ct\"()");
+        sql.Should().Contain("EXECUTE FUNCTION\n\"traffic\".\"orders__order_lines_ct\"()");
+        sql.Should().Contain("INSERT INTO \"ferret_meta\".\"ferret_reindex_jobs\"");
+        sql.Should().Contain("'traffic.orders'");
     }
 }

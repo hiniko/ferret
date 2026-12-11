@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
@@ -14,7 +15,8 @@ internal sealed class FerretMigrationsModelDiffer(IMigrationsModelDiffer inner) 
         inner.HasDifferences(source, target) || FerretOperations(source, target).Count > 0;
 
     public IReadOnlyList<MigrationOperation> GetDifferences(IRelationalModel? source, IRelationalModel? target) =>
-        Merge(inner.GetDifferences(source, target), FerretOperations(source, target));
+        Merge(inner.GetDifferences(source, target), FerretOperations(source, target),
+            FerretMigrationKeys.FerretSchema(target, source), target?.Model.GetDefaultSchema());
 
     internal static IReadOnlyList<MigrationOperation> FerretOperations(IRelationalModel? source, IRelationalModel? target)
     {
@@ -26,13 +28,15 @@ internal sealed class FerretMigrationsModelDiffer(IMigrationsModelDiffer inner) 
 
     internal static IReadOnlyList<MigrationOperation> Merge(
         IReadOnlyList<MigrationOperation> core,
-        IReadOnlyList<MigrationOperation> ferret)
+        IReadOnlyList<MigrationOperation> ferret,
+        string ferretSchema,
+        string? modelDefaultSchema)
     {
         if (ferret.Count == 0) return core;
 
         var drops = new List<MigrationOperation>();
         var setup = new List<MigrationOperation>();
-        var sidecars = new List<(MigrationOperation Op, string Table, string Schema)>();
+        var sidecars = new List<(MigrationOperation Op, string Key)>();
         var creates = new List<MigrationOperation>();
         foreach (var op in ferret)
         {
@@ -47,10 +51,10 @@ internal sealed class FerretMigrationsModelDiffer(IMigrationsModelDiffer inner) 
                     setup.Add(op);
                     break;
                 case EnsureSidecarTableOperation s:
-                    sidecars.Add((op, s.SourceTable, s.SourceSchema ?? "public"));
+                    sidecars.Add((op, FerretMigrationKeys.Table(s.SourceSchema, modelDefaultSchema, s.SourceTable)));
                     break;
                 case EnsureVectorSidecarTableOperation v:
-                    sidecars.Add((op, v.SourceTable, v.SourceSchema ?? "public"));
+                    sidecars.Add((op, FerretMigrationKeys.Table(v.SourceSchema, modelDefaultSchema, v.SourceTable)));
                     break;
                 default:
                     creates.Add(op);
@@ -58,22 +62,21 @@ internal sealed class FerretMigrationsModelDiffer(IMigrationsModelDiffer inner) 
             }
         }
 
-        var created = core.OfType<CreateTableOperation>().Select(Key).ToHashSet();
+        var created = core.OfType<CreateTableOperation>().Select(Key).ToHashSet(StringComparer.Ordinal);
         var result = new List<MigrationOperation>();
         drops.ForEach(Render);
         setup.ForEach(Render);
-        sidecars.Where(s => !created.Contains((s.Table, s.Schema))).Select(s => s.Op).ToList().ForEach(Render);
+        sidecars.Where(s => !created.Contains(s.Key)).Select(s => s.Op).ToList().ForEach(Render);
         foreach (var op in core)
         {
             result.Add(op);
             if (op is CreateTableOperation table)
-                sidecars.Where(s => (s.Table, s.Schema) == Key(table)).Select(s => s.Op).ToList().ForEach(Render);
+                sidecars.Where(s => s.Key == Key(table)).Select(s => s.Op).ToList().ForEach(Render);
         }
         creates.ForEach(Render);
         return result;
 
-        void Render(MigrationOperation op) => result.AddRange(FerretSql.Render(op));
+        void Render(MigrationOperation op) => result.AddRange(FerretSql.Render(op, ferretSchema));
+        string Key(CreateTableOperation t) => FerretMigrationKeys.Table(t.Schema, modelDefaultSchema, t.Name);
     }
-
-    private static (string Table, string Schema) Key(CreateTableOperation t) => (t.Name, t.Schema ?? "public");
 }

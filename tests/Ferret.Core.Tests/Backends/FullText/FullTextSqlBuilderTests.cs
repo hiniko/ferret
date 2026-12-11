@@ -1,4 +1,5 @@
 using Ferret.Core.Backends.FullText;
+using Ferret.Core.Backends.Hybrid;
 using FluentAssertions;
 using Xunit;
 
@@ -29,7 +30,7 @@ public sealed class FullTextSqlBuilderTests
 
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products",
+            SourceTable = "products", QuotedSourceTable = "\"products\"",
             IdColumn = "id",
             SearchTerm = "blue widget",
             Groups = groups,
@@ -58,7 +59,7 @@ public sealed class FullTextSqlBuilderTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "id", SearchTerm = "x",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
             Groups = groups, Limit = 10, Offset = 0,
         };
 
@@ -82,7 +83,7 @@ public sealed class FullTextSqlBuilderTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "id", SearchTerm = "x",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
             Groups = groups, Limit = 10, Offset = 0,
         };
 
@@ -101,7 +102,7 @@ public sealed class FullTextSqlBuilderTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "id", SearchTerm = "x",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
             Groups = groups, Limit = 10, Offset = 0,
             CandidateIdsParameterName = "@candidate_ids",
         };
@@ -122,7 +123,7 @@ public sealed class FullTextSqlBuilderTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "tenant_id", SearchTerm = "x",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "tenant_id", SearchTerm = "x",
             Groups = groups, Limit = 10, Offset = 0,
             KeyColumns = ["tenant_id", "id"],
             CandidateKeyParameterNames = ["@candidate_k0", "@candidate_k1"],
@@ -150,7 +151,7 @@ public sealed class FullTextSqlBuilderTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "id", SearchTerm = "x",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
             Groups = groups, Limit = 10, Offset = 0,
             CandidatePredicateSql = "e.\"sku\" = @f0",
         };
@@ -175,7 +176,7 @@ public sealed class FullTextSqlBuilderTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "id", SearchTerm = "x",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
             Groups = groups, Limit = 10, Offset = 0,
             CandidateIdsParameterName = "@candidate_ids",
             CandidatePredicateSql = "e.\"sku\" = @f0",
@@ -196,7 +197,7 @@ public sealed class FullTextSqlBuilderTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "tenant_id", SearchTerm = "x",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "tenant_id", SearchTerm = "x",
             Groups = groups, Limit = 10, Offset = 0,
             KeyColumns = ["tenant_id", "id"],
             CandidatePredicateSql = "e.\"sku\" = @f0",
@@ -227,11 +228,36 @@ public sealed class FullTextSqlBuilderTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "id", SearchTerm = "x",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
             Groups = groups, Limit = 10, Offset = 0,
         };
 
         new FullTextSqlBuilder(Dialect, opts).BuildRanking(ctx).Sql
             .Should().Contain(expectedFn + "(");
+    }
+
+    [Fact]
+    public void Source_table_is_schema_qualified_in_predicate_and_empty_paths()
+    {
+        var groups = new List<FullTextGroup>
+        {
+            new() { Name = "content", FullTextConfig = "english", Reindex = ReindexMode.Inline,
+                    Properties = [ new() { PropertyName = "Body", ColumnName = "body", Weight = FullTextWeightBucket.A } ] },
+        };
+        FullTextSqlContext Ctx(IReadOnlyList<FullTextGroup> g, string? predicate) => new()
+        {
+            SourceTable = "campaigns", QuotedSourceTable = "\"traffic\".\"campaigns\"",
+            IdColumn = "id", SearchTerm = "x", Groups = g, Limit = 10, Offset = 0,
+            SidecarSchema = "traffic", CandidatePredicateSql = predicate,
+        };
+        var b = new FullTextSqlBuilder(Dialect, Opts);
+
+        var sql = b.BuildRanking(Ctx(groups, "e.\"status\" = @f0")).Sql;
+        sql.Should().Contain("FROM \"traffic\".\"campaigns\" e WHERE e.\"status\" = @f0")
+           .And.Contain("FROM \"traffic\".\"campaigns_search\" s");
+
+        b.BuildRanking(Ctx([], null)).Sql.Should().Contain("FROM \"traffic\".\"campaigns\" WHERE 1 = 0");
+        var req = new RankedCandidateRequest { SourceTable = "campaigns", KeyColumns = ["id"], SearchTerm = "x", Depth = 5, CteName = "ft_c" };
+        b.BuildRankedCandidate(req, Ctx([], null)).Sql.Should().Contain("FROM \"traffic\".\"campaigns\" WHERE 1 = 0");
     }
 }

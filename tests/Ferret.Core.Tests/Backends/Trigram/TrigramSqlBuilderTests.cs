@@ -97,6 +97,46 @@ public class TrigramSqlBuilderTests
         .Build([typeof(Order)], new SnakeCaseNamingStrategy())
         .Get<Order>();
 
+    [SearchableEntity]
+    private sealed class TaggedDoc : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; init; }
+        [SearchJoin(ForeignKey = "doc_id")]
+        public List<SchemaTag> Tags { get; init; } = [];
+        [SearchJoin(ForeignKey = "doc_id")]
+        public List<PlainTag> Plain { get; init; } = [];
+    }
+
+    [SearchableEntity(Schema = "traffic", Table = "tags")]
+    private sealed class SchemaTag
+    {
+        public Guid Id { get; init; }
+        [Searchable] public string Label { get; init; } = "";
+    }
+
+    [SearchableEntity(Table = "plain_tags")]
+    private sealed class PlainTag
+    {
+        public Guid Id { get; init; }
+        [Searchable] public string Label { get; init; } = "";
+    }
+
+    [Fact]
+    public void Joined_hop_table_is_schema_qualified()
+    {
+        var model = EntityRegistry.Build([typeof(TaggedDoc)], new SnakeCaseNamingStrategy()).Get<TaggedDoc>();
+        var ctx = new SearchContext
+        {
+            Properties = model.SearchableProperties,
+            SearchTerm = "blue",
+            IdColumn = model.KeyColumnName,
+            QuotedTable = model.QuotedTable(new PostgresDialect()),
+        };
+        var sql = new TrigramSqlBuilder(new PostgresDialect(), new TrigramOptions()).BuildRanking(ctx, 25, 0).Sql;
+        sql.Should().Contain("INNER JOIN \"traffic\".\"tags\"");
+        sql.Should().Contain("INNER JOIN \"plain_tags\"");
+    }
+
     [Fact]
     public void Join_where_condition_is_alias_substituted_into_join_arm()
     {

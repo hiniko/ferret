@@ -55,8 +55,8 @@ public static class FullTextDdlBuilder
     public static string CreateGroupIndex(string sidecarTable, string? sidecarSchema, string indexName, string groupColumn) =>
         $"CREATE INDEX IF NOT EXISTS \"{Escape(indexName)}\" ON {Qualify(sidecarSchema, sidecarTable)} USING gin (\"{Escape(groupColumn)}\");\n";
 
-    public static string DropGroupIndex(string indexName) =>
-        $"DROP INDEX IF EXISTS \"{Escape(indexName)}\";\n";
+    public static string DropGroupIndex(string? sidecarSchema, string indexName) =>
+        $"DROP INDEX IF EXISTS {Qualify(sidecarSchema, indexName)};\n";
 
     public static string DropGroupColumn(string sidecarTable, string? sidecarSchema, string groupColumn) =>
         $"ALTER TABLE {Qualify(sidecarSchema, sidecarTable)} DROP COLUMN IF EXISTS \"{Escape(groupColumn)}\";\n";
@@ -87,11 +87,12 @@ public static class FullTextDdlBuilder
     {
         if (groups.Count == 0)
         {
-            return DropSyncFunctionAndTrigger(sourceTable, sourceSchema, functionName, triggerName);
+            return DropSyncFunctionAndTrigger(sourceTable, sourceSchema, sidecarSchema, functionName, triggerName);
         }
 
         var sidecar = Qualify(sidecarSchema, sidecarTable);
         var source  = Qualify(sourceSchema,  sourceTable);
+        var function = Qualify(sidecarSchema, functionName);
         var escapedKeys = keyColumns.Select(Escape).ToList();
         var keyList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
 
@@ -109,7 +110,7 @@ public static class FullTextDdlBuilder
 
         if (groupColumns.Count == 0)
         {
-            return DropSyncFunctionAndTrigger(sourceTable, sourceSchema, functionName, triggerName);
+            return DropSyncFunctionAndTrigger(sourceTable, sourceSchema, sidecarSchema, functionName, triggerName);
         }
 
         // Collect all distinct owner-local source columns, sorted deterministically
@@ -122,7 +123,7 @@ public static class FullTextDdlBuilder
         var sb = new StringBuilder();
 
         // ── Function ──────────────────────────────────────────────────────────
-        sb.AppendLine($"CREATE OR REPLACE FUNCTION \"{Escape(functionName)}\"() RETURNS trigger LANGUAGE plpgsql AS $$");
+        sb.AppendLine($"CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$");
         sb.AppendLine("BEGIN");
 
         // INSERT INTO sidecar (...) VALUES (...) ON CONFLICT DO UPDATE SET ...
@@ -152,11 +153,11 @@ public static class FullTextDdlBuilder
 
         // ── Trigger ───────────────────────────────────────────────────────────
         var updateOfCols = string.Join(", ", allColumns.Select(c => $"\"{Escape(c)}\""));
-        sb.AppendLine($"CREATE TRIGGER \"{Escape(triggerName)}\"");
+        sb.AppendLine($"CREATE OR REPLACE TRIGGER \"{Escape(triggerName)}\"");
         sb.AppendLine($"AFTER INSERT OR UPDATE OF {updateOfCols}");
         sb.AppendLine($"ON {source}");
         sb.AppendLine("FOR EACH ROW EXECUTE FUNCTION");
-        sb.AppendLine($"\"{Escape(functionName)}\"();");
+        sb.AppendLine($"{function}();");
 
         return sb.ToString();
     }
@@ -164,12 +165,13 @@ public static class FullTextDdlBuilder
     public static string DropSyncFunctionAndTrigger(
         string sourceTable,
         string? sourceSchema,
+        string? functionSchema,
         string functionName,
         string triggerName)
     {
         var source = Qualify(sourceSchema, sourceTable);
         return $"DROP TRIGGER IF EXISTS \"{Escape(triggerName)}\" ON {source};\n" +
-               $"DROP FUNCTION IF EXISTS \"{Escape(functionName)}\"();\n";
+               $"DROP FUNCTION IF EXISTS {Qualify(functionSchema, functionName)}();\n";
     }
 
     public static string Backfill(
@@ -431,7 +433,9 @@ public static class FullTextDdlBuilder
         string functionName,
         string triggerName,
         string entityName,
-        string groupName)
+        string groupName,
+        string? functionSchema,
+        string ferretSchema)
     {
         var hops = joinPath.Hops;
         if (hops.Count == 0 || hops.Count > MaxHops)
@@ -440,6 +444,8 @@ public static class FullTextDdlBuilder
 
         var joined = Qualify(joinedSchema, joinedTable);
         var owner  = Qualify(ownerSchema,  ownerTable);
+        var function = Qualify(functionSchema, functionName);
+        var jobs = ReindexJobsTableName(ferretSchema);
         var ownerKeys = ownerKeyColumns.Select(Escape).ToList();
         var entityLit = entityName.Replace("'", "''");
         var groupLit  = groupName.Replace("'", "''");
@@ -457,7 +463,7 @@ public static class FullTextDdlBuilder
                 $"replace(replace(_owner_key_{i}::text, '\\', '\\\\'), '|', '\\|')")) + ")";
 
         var sb = new StringBuilder();
-        sb.AppendLine($"CREATE OR REPLACE FUNCTION \"{Escape(functionName)}\"() RETURNS trigger LANGUAGE plpgsql AS $$");
+        sb.AppendLine($"CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$");
         if (ownerKeys.Count == 1)
         {
             sb.AppendLine("DECLARE");
@@ -471,19 +477,19 @@ public static class FullTextDdlBuilder
         }
         sb.AppendLine("BEGIN");
         sb.AppendLine("    IF (TG_OP = 'DELETE') THEN");
-        AppendResolutionLoop(sb, resolveOld, owner, entityLit, groupLit, keyTextExpr, ownerKeys);
+        AppendResolutionLoop(sb, resolveOld, jobs, entityLit, groupLit, keyTextExpr, ownerKeys);
         sb.AppendLine("    ELSE");
-        AppendResolutionLoop(sb, resolveNew, owner, entityLit, groupLit, keyTextExpr, ownerKeys);
+        AppendResolutionLoop(sb, resolveNew, jobs, entityLit, groupLit, keyTextExpr, ownerKeys);
         sb.AppendLine("    END IF;");
         sb.AppendLine("    RETURN NULL;");
         sb.AppendLine("END;");
         sb.AppendLine("$$;");
 
-        sb.AppendLine($"CREATE TRIGGER \"{Escape(triggerName)}\"");
+        sb.AppendLine($"CREATE OR REPLACE TRIGGER \"{Escape(triggerName)}\"");
         sb.AppendLine("AFTER INSERT OR UPDATE OR DELETE");
         sb.AppendLine($"ON {joined}");
         sb.AppendLine("FOR EACH ROW EXECUTE FUNCTION");
-        sb.AppendLine($"\"{Escape(functionName)}\"();");
+        sb.AppendLine($"{function}();");
 
         return sb.ToString();
     }
@@ -491,12 +497,13 @@ public static class FullTextDdlBuilder
     public static string DropChangeTrackingFunctionAndTrigger(
         string joinedTable,
         string? joinedSchema,
+        string? functionSchema,
         string functionName,
         string triggerName)
     {
         var joined = Qualify(joinedSchema, joinedTable);
         return $"DROP TRIGGER IF EXISTS \"{Escape(triggerName)}\" ON {joined};\n" +
-               $"DROP FUNCTION IF EXISTS \"{Escape(functionName)}\"();\n";
+               $"DROP FUNCTION IF EXISTS {Qualify(functionSchema, functionName)}();\n";
     }
 
     private sealed record OwnerResolution(string Query, IReadOnlyList<string> SelectColumns);
@@ -558,7 +565,7 @@ public static class FullTextDdlBuilder
     private static void AppendResolutionLoop(
         StringBuilder sb,
         OwnerResolution resolution,
-        string owner,
+        string jobs,
         string entityLit,
         string groupLit,
         string keyTextExpr,
@@ -569,10 +576,10 @@ public static class FullTextDdlBuilder
             // Direct: owner key is a single scalar expression off NEW/OLD.
             var expr = resolution.SelectColumns[0];
             sb.AppendLine($"        IF {expr} IS NOT NULL THEN");
-            sb.AppendLine("            INSERT INTO \"" + ReindexJobsTable + "\" (\"entity\", \"group_name\", \"status\", \"batch_size\", \"last_id\")");
+            sb.AppendLine($"            INSERT INTO {jobs} (\"entity\", \"group_name\", \"status\", \"batch_size\", \"last_id\")");
             sb.AppendLine($"            SELECT '{entityLit}', '{groupLit}', 'pending', 0, {expr}::text");
             sb.AppendLine("            WHERE NOT EXISTS (");
-            sb.AppendLine($"                SELECT 1 FROM \"{ReindexJobsTable}\"");
+            sb.AppendLine($"                SELECT 1 FROM {jobs}");
             sb.AppendLine($"                WHERE \"entity\" = '{entityLit}' AND \"group_name\" = '{groupLit}'");
             sb.AppendLine($"                  AND \"status\" = 'pending' AND \"last_id\" = {expr}::text");
             sb.AppendLine("            );");
@@ -587,10 +594,10 @@ public static class FullTextDdlBuilder
         sb.AppendLine($"        FOR {keyVars} IN");
         sb.AppendLine("            " + resolution.Query);
         sb.AppendLine("        LOOP");
-        sb.AppendLine("            INSERT INTO \"" + ReindexJobsTable + "\" (\"entity\", \"group_name\", \"status\", \"batch_size\", \"last_id\")");
+        sb.AppendLine($"            INSERT INTO {jobs} (\"entity\", \"group_name\", \"status\", \"batch_size\", \"last_id\")");
         sb.AppendLine($"            SELECT '{entityLit}', '{groupLit}', 'pending', 0, {keyTextExpr}");
         sb.AppendLine("            WHERE NOT EXISTS (");
-        sb.AppendLine($"                SELECT 1 FROM \"{ReindexJobsTable}\"");
+        sb.AppendLine($"                SELECT 1 FROM {jobs}");
         sb.AppendLine($"                WHERE \"entity\" = '{entityLit}' AND \"group_name\" = '{groupLit}'");
         sb.AppendLine($"                  AND \"status\" = 'pending' AND \"last_id\" = {keyTextExpr}");
         sb.AppendLine("            );");
@@ -599,8 +606,11 @@ public static class FullTextDdlBuilder
 
     public const string ReindexJobsTable = "ferret_reindex_jobs";
 
-    public static string EnsureReindexJobsTable() => $"""
-        CREATE TABLE IF NOT EXISTS "{ReindexJobsTable}" (
+    public static string ReindexJobsTableName(string ferretSchema) => Qualify(ferretSchema, ReindexJobsTable);
+
+    public static string EnsureReindexJobsTable(string ferretSchema) =>
+        (ferretSchema == "public" ? "" : $"CREATE SCHEMA IF NOT EXISTS \"{Escape(ferretSchema)}\";\n") + $"""
+        CREATE TABLE IF NOT EXISTS {ReindexJobsTableName(ferretSchema)} (
             "id" bigserial PRIMARY KEY,
             "entity" text NOT NULL,
             "group_name" text NOT NULL,
@@ -614,11 +624,11 @@ public static class FullTextDdlBuilder
         );
         """ + "\n";
 
-    public static string EnqueueReindexJob(string entity, string group, int batchSize)
+    public static string EnqueueReindexJob(string ferretSchema, string entity, string group, int batchSize)
     {
         var entityLit = entity.Replace("'", "''");
         var groupLit  = group.Replace("'", "''");
-        return $"INSERT INTO \"{ReindexJobsTable}\" (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
+        return $"INSERT INTO {ReindexJobsTableName(ferretSchema)} (\"entity\", \"group_name\", \"status\", \"batch_size\") " +
                $"VALUES ('{entityLit}', '{groupLit}', 'pending', {batchSize});\n";
     }
 

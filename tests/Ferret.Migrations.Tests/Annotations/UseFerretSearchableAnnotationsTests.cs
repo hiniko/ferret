@@ -1,8 +1,10 @@
 using System.Text.Json;
 using Ferret.Abstractions;
+using Ferret.Core.DependencyInjection;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Ferret.Migrations.Tests.Annotations;
@@ -149,5 +151,75 @@ public class UseFerretSearchableAnnotationsTests
             .FindProperty("Name")!
             .FindAnnotation(SearchableAnnotationKeys.SearchableIndexV1);
         annotation.Should().NotBeNull();
+    }
+
+    [SearchableEntity(Table = "w")]
+    public sealed class TrafficWidget : ISearchableEntity<Guid>
+    {
+        public Guid Id { get; init; }
+        [Searchable] public string Name { get; init; } = "";
+    }
+
+    private static SearchIndexDefinition TrigramDefinition<T>(Action<ModelBuilder> map, string property = "Name")
+        where T : class
+    {
+        var modelBuilder = new ModelBuilder();
+        map(modelBuilder);
+        modelBuilder.Entity<T>().Property<string>(property);
+        var registry = EntityRegistry.Build([typeof(T)], new SnakeCaseNamingStrategy());
+        modelBuilder.UseFerretSearchableAnnotations(
+            registry, [new TrigramSearchBackend(new PostgresDialect(), new TrigramOptions())]);
+        var json = (string)modelBuilder.Model.FindEntityType(typeof(T))!.FindProperty(property)!
+            .FindAnnotation(SearchableAnnotationKeys.SearchableIndexV1)!.Value!;
+        return JsonSerializer.Deserialize<SearchIndexDefinition>(json)!;
+    }
+
+    [Fact]
+    public void Trigram_index_is_schema_qualified()
+    {
+        var traffic = TrigramDefinition<TrafficWidget>(mb => mb.Entity<TrafficWidget>().ToTable("w", "traffic").HasKey(w => w.Id));
+        traffic.Schema.Should().Be("traffic");
+        traffic.IndexName.Should().Be("ix_w_name_gist_trgm");
+        traffic.IndexSql.Should().Contain("ON \"traffic\".\"w\" USING gist");
+
+        var plain = TrigramDefinition<TrafficWidget>(mb => mb.Entity<TrafficWidget>().ToTable("w").HasKey(w => w.Id));
+        plain.Schema.Should().BeNull();
+        plain.IndexSql.Should().Be(
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"ix_w_name_gist_trgm\" ON \"w\" USING gist ((\"name\"::text) gist_trgm_ops);");
+    }
+
+    [Fact]
+    public void Schema_name_containing_the_placeholder_is_not_rewritten()
+    {
+        // The index SQL starts with the "TBD" placeholder table; a schema containing it must survive.
+        var def = TrigramDefinition<TrafficWidget>(mb => mb.Entity<TrafficWidget>().ToTable("w", "TBD_traffic").HasKey(w => w.Id));
+        def.IndexSql.Should().Contain("ON \"TBD_traffic\".\"w\" USING gist");
+    }
+
+    [Fact]
+    public void Trigram_definition_without_schema_serializes_as_before()
+    {
+        // 0.2.x snapshots hold this JSON verbatim; a null Schema must not add a key to it.
+        var plain = TrigramDefinition<TrafficWidget>(mb => mb.Entity<TrafficWidget>().ToTable("w").HasKey(w => w.Id));
+        JsonSerializer.Serialize(plain).Should().NotContain("Schema");
+    }
+
+    private static object? FerretSchemaAnnotation(Action<FerretOptions> configure)
+    {
+        var services = new ServiceCollection()
+            .AddFerret(o => configure(o.ScanAssembly(typeof(TrafficWidget).Assembly).UseTrigramSearch()))
+            .BuildServiceProvider();
+        var modelBuilder = new ModelBuilder();
+        modelBuilder.Entity<TrafficWidget>().ToTable("w").HasKey(w => w.Id);
+        modelBuilder.UseFerretSearchableAnnotations(services, typeof(TrafficWidget).Assembly);
+        return modelBuilder.Model.FindAnnotation(SearchableAnnotationKeys.FerretSchemaV1)?.Value;
+    }
+
+    [Fact]
+    public void FerretSchema_annotation_written_from_DI()
+    {
+        SearchableAnnotationKeys.FerretSchemaV1.Should().Be("Ferret:FerretSchema:v1");
+        FerretSchemaAnnotation(o => o.UseFerretSchema("ferret_meta")).Should().Be("ferret_meta");
+        FerretSchemaAnnotation(_ => { }).Should().BeNull();
     }
 }

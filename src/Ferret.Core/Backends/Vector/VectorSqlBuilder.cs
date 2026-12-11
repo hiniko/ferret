@@ -28,8 +28,8 @@ internal sealed record VectorSqlContext
     /// </summary>
     public string? CandidatePredicateSql { get; init; }
 
-    /// <summary>Base table name (quoted by the caller is not required — this builder quotes it).</summary>
-    public string? BaseTable { get; init; }
+    /// <summary>Base table, already quoted and schema-qualified by the caller.</summary>
+    public string? QuotedBaseTable { get; init; }
 }
 
 internal sealed class VectorSqlBuilder
@@ -66,7 +66,7 @@ internal sealed class VectorSqlBuilder
                 predicateWhere += composite
                     ? $" AND {BuildCompositeKeyMembership(ctx, keyColumns, "e")}"
                     : $" AND e.{_dialect.QuoteIdentifier(ctx.IdColumn)} = ANY({ctx.CandidateIdsParameterName})";
-            var baseTable = _dialect.QuoteIdentifier(ctx.BaseTable!);
+            var baseTable = ctx.QuotedBaseTable!;
             preSql = $"WITH candidates_ids AS (SELECT {keyProjection} FROM {baseTable} e WHERE {predicateWhere})\n";
             var joinCond = string.Join(" AND ", keyColumns.Select(k =>
             {

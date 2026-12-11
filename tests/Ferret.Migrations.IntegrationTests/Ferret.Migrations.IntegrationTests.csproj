@@ -16,6 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Ferret.Migrations/Ferret.Migrations.csproj" />
+    <ProjectReference Include="../../src/Ferret.EntityFrameworkCore/Ferret.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../Ferret.Core.IntegrationTests/Ferret.Core.IntegrationTests.csproj" />
   </ItemGroup>
 </Project>

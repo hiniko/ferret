@@ -1,5 +1,6 @@
 using Ferret.Core.Backends.FullText;
 using Ferret.Core.Backends.Vector;
+using Ferret.Core.Engine.Reindex;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace Ferret.Migrations.Handlers;
@@ -7,13 +8,13 @@ namespace Ferret.Migrations.Handlers;
 /// <summary>Renders Ferret migration operations to the SQL they execute.</summary>
 internal static class FerretSql
 {
-    public static IReadOnlyList<SqlOperation> Render(MigrationOperation op) => op switch
+    public static IReadOnlyList<SqlOperation> Render(MigrationOperation op, string ferretSchema) => op switch
     {
         EnsurePgTrgmExtensionOperation ext =>
             [Sql($"CREATE EXTENSION IF NOT EXISTS \"{Escape(ext.ExtensionName)}\";")],
         CreateSearchableIndexOperation create => [Sql(create.IndexSql, suppress: true)],
         DropSearchableIndexOperation drop =>
-            [Sql($"DROP INDEX CONCURRENTLY IF EXISTS \"{Escape(drop.IndexName)}\";", suppress: true)],
+            [Sql($"DROP INDEX CONCURRENTLY IF EXISTS {Qualify(drop.Schema, drop.IndexName)};", suppress: true)],
         EnsureSidecarTableOperation sidecar => [Sql(
             sidecar.KeyParts.Count > 1
                 ? FullTextDdlBuilder.CreateSidecarTable(
@@ -24,18 +25,19 @@ internal static class FerretSql
                     sidecar.SidecarTable, sidecar.SidecarSchema,
                     sidecar.SourceTable, sidecar.SourceSchema,
                     sidecar.IdColumn, sidecar.IdColumnType))],
-        EnsureReindexJobsTableOperation => [Sql(FullTextDdlBuilder.EnsureReindexJobsTable())],
-        CreateFullTextGroupOperation c => CreateGroup(c),
-        AlterFullTextGroupOperation a => AlterGroup(a),
+        EnsureReindexJobsTableOperation => [Sql(FullTextDdlBuilder.EnsureReindexJobsTable(ferretSchema))],
+        CreateFullTextGroupOperation c => CreateGroup(c, ferretSchema),
+        AlterFullTextGroupOperation a => AlterGroup(a, ferretSchema),
         DropFullTextGroupOperation d => DropGroup(d),
-        CreateJoinedTableTriggerOperation cj => CreateJoined(cj),
+        CreateJoinedTableTriggerOperation cj => CreateJoined(cj, ferretSchema),
         DropJoinedTableTriggerOperation dj => [Sql(FullTextDdlBuilder.DropChangeTrackingFunctionAndTrigger(
             dj.JoinedTable, dj.JoinedSchema,
+            dj.SidecarSchema,
             FullTextSidecarNaming.ChangeTrackingFunctionName(dj.SourceTable, dj.JoinedTable, dj.JoinedSchema),
             FullTextSidecarNaming.ChangeTrackingTriggerName(dj.SourceTable, dj.JoinedTable, dj.JoinedSchema)))],
         DropSidecarTableOperation ds => DropSidecar(ds),
         EnsurePgvectorExtensionOperation => [Sql(VectorDdlBuilder.EnsureExtension())],
-        EnsureVectorVersionRegistryOperation reg => [Sql(VectorDdlBuilder.CreateVersionRegistry(reg.Schema))],
+        EnsureVectorVersionRegistryOperation => [Sql(VectorDdlBuilder.CreateVersionRegistry(ferretSchema))],
         EnsureVectorSidecarTableOperation v => [Sql(VectorDdlBuilder.CreateSidecarTable(
             v.SidecarTable, v.SidecarSchema, v.SourceTable, v.SourceSchema, v.IdColumn, v.IdColumnType))],
         CreateVectorIndexOperation cv => CreateVector(cv),
@@ -43,7 +45,7 @@ internal static class FerretSql
         _ => throw new ArgumentOutOfRangeException(nameof(op), op.GetType().Name, "Not a Ferret migration operation."),
     };
 
-    private static IReadOnlyList<SqlOperation> CreateJoined(CreateJoinedTableTriggerOperation op) =>
+    private static IReadOnlyList<SqlOperation> CreateJoined(CreateJoinedTableTriggerOperation op, string ferretSchema) =>
     [
         Sql(FullTextDdlBuilder.CreateChangeTrackingFunctionAndTrigger(
             op.JoinedTable, op.JoinedSchema,
@@ -52,11 +54,11 @@ internal static class FerretSql
             op.JoinPath,
             FullTextSidecarNaming.ChangeTrackingFunctionName(op.SourceTable, op.JoinedTable, op.JoinedSchema),
             FullTextSidecarNaming.ChangeTrackingTriggerName(op.SourceTable, op.JoinedTable, op.JoinedSchema),
-            // Job identity is the source table: ReindexRunner matches m.TableName == job.Entity.
-            op.SourceTable, op.GroupName)),
+            ReindexJobIdentity.For(op.SourceSchema, op.SourceTable), op.GroupName,
+            functionSchema: op.SidecarSchema, ferretSchema)),
     ];
 
-    private static List<SqlOperation> CreateGroup(CreateFullTextGroupOperation op)
+    private static List<SqlOperation> CreateGroup(CreateFullTextGroupOperation op, string ferretSchema)
     {
         var columnName = op.Group.Name + op.ColumnSuffix;
         var indexName = FullTextSidecarNaming.IndexName(op.SidecarTable, columnName);
@@ -69,11 +71,11 @@ internal static class FerretSql
                 keyColumns, op.ColumnSuffix, op.AllGroupsAfter)),
         };
         AddReindex(ops, op.ReindexMode, op.SidecarTable, op.SidecarSchema, op.SourceTable, op.SourceSchema,
-            keyColumns, op.ColumnSuffix, op.AllGroupsAfter, op.Group.Name, op.ConcurrentBatchSize);
+            keyColumns, op.ColumnSuffix, op.AllGroupsAfter, op.Group.Name, op.ConcurrentBatchSize, ferretSchema);
         return ops;
     }
 
-    private static List<SqlOperation> AlterGroup(AlterFullTextGroupOperation op)
+    private static List<SqlOperation> AlterGroup(AlterFullTextGroupOperation op, string ferretSchema)
     {
         var keyColumns = ResolveKeyColumns(op.KeyColumns, op.IdColumn);
         var ops = new List<SqlOperation>
@@ -82,7 +84,7 @@ internal static class FerretSql
                 keyColumns, op.ColumnSuffix, op.AllGroupsAfter)),
         };
         AddReindex(ops, op.ReindexMode, op.SidecarTable, op.SidecarSchema, op.SourceTable, op.SourceSchema,
-            keyColumns, op.ColumnSuffix, op.AllGroupsAfter, op.Group.Name, op.ConcurrentBatchSize);
+            keyColumns, op.ColumnSuffix, op.AllGroupsAfter, op.Group.Name, op.ConcurrentBatchSize, ferretSchema);
         return ops;
     }
 
@@ -92,7 +94,7 @@ internal static class FerretSql
         var indexName = FullTextSidecarNaming.IndexName(op.SidecarTable, columnName);
         return
         [
-            Sql(FullTextDdlBuilder.DropGroupIndex(indexName)),
+            Sql(FullTextDdlBuilder.DropGroupIndex(op.SidecarSchema, indexName)),
             Sql(FullTextDdlBuilder.DropGroupColumn(op.SidecarTable, op.SidecarSchema, columnName)),
             Sql(SyncTrigger(op.SidecarTable, op.SidecarSchema, op.SourceTable, op.SourceSchema,
                 ResolveKeyColumns(op.KeyColumns, op.IdColumn), op.ColumnSuffix, op.AllGroupsAfter)),
@@ -104,7 +106,7 @@ internal static class FerretSql
         var ops = new List<SqlOperation>();
         if (op.SourceTable is not null)
             ops.Add(Sql(FullTextDdlBuilder.DropSyncFunctionAndTrigger(
-                op.SourceTable, op.SourceSchema,
+                op.SourceTable, op.SourceSchema, op.SidecarSchema,
                 FullTextSidecarNaming.SyncFunctionName(op.SourceTable),
                 FullTextSidecarNaming.SyncTriggerName(op.SourceTable))));
         ops.Add(Sql(FullTextDdlBuilder.DropSidecarTable(op.SidecarTable, op.SidecarSchema)));
@@ -148,7 +150,7 @@ internal static class FerretSql
         List<SqlOperation> ops, ReindexMode mode,
         string sidecarTable, string? sidecarSchema, string sourceTable, string? sourceSchema,
         IReadOnlyList<string> keyColumns, string columnSuffix, IReadOnlyList<FullTextGroup> allGroupsAfter,
-        string groupName, int batchSize)
+        string groupName, int batchSize, string ferretSchema)
     {
         switch (mode)
         {
@@ -158,7 +160,8 @@ internal static class FerretSql
                     keyColumns, columnSuffix, allGroupsAfter)));
                 break;
             case ReindexMode.Concurrent:
-                ops.Add(Sql(FullTextDdlBuilder.EnqueueReindexJob(sourceTable, groupName, batchSize)));
+                ops.Add(Sql(FullTextDdlBuilder.EnqueueReindexJob(
+                    ferretSchema, ReindexJobIdentity.For(sourceSchema, sourceTable), groupName, batchSize)));
                 break;
         }
     }
@@ -168,6 +171,9 @@ internal static class FerretSql
 
     private static SqlOperation Sql(string sql, bool suppress = false) =>
         new() { Sql = sql, SuppressTransaction = suppress };
+
+    private static string Qualify(string? schema, string name) =>
+        schema is null ? $"\"{Escape(name)}\"" : $"\"{Escape(schema)}\".\"{Escape(name)}\"";
 
     private static string Escape(string identifier) => identifier.Replace("\"", "\"\"");
 }

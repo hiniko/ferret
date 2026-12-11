@@ -59,7 +59,7 @@ public class RankedCandidateTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "id", SearchTerm = "blue widget",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "blue widget",
             Groups = groups, Limit = 0, Offset = 0,
         };
 
@@ -93,7 +93,7 @@ public class RankedCandidateTests
         };
         var ctx = new FullTextSqlContext
         {
-            SourceTable = "products", IdColumn = "id", SearchTerm = "x",
+            SourceTable = "products", QuotedSourceTable = "\"products\"", IdColumn = "id", SearchTerm = "x",
             Groups = groups, Limit = 0, Offset = 0,
         };
 
