@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Diagnostics;
 using System.Globalization;
 using Dapper;
 using Ferret.Abstractions;
@@ -170,16 +171,12 @@ public class VectorSearchEndToEndTests
     }
 
     [SkippableFact]
-    public async Task Recall_changes_with_ef_search()
+    public async Task Configured_ef_search_is_raised_to_cover_the_page_window()
     {
-        // This test is the BLOCKER #2 GATE: it proves EfSearch reaches the
-        // SET LOCAL hnsw.ef_search = N inside the transaction. pgvector's HNSW
-        // scan returns at most ef_search candidates; when ef_search < LIMIT it
-        // therefore returns FEWER than LIMIT rows. So with ef_search=1 the query
-        // yields ~1 row and with ef_search=1000 it yields the full LIMIT. This
-        // row-count gap is a deterministic, distribution-independent proof that
-        // the session-local setting actually reaches the ranking SELECT (a value
-        // that never reached the query would leave both runs at the full LIMIT).
+        // pgvector's HNSW scan returns at most ef_search candidates, so before the engine raised
+        // ef_search to the page window (offset + limit + 1), a configured ef_search of 1 returned
+        // ~1 row of a LIMIT 20 page. Both runs returning the full page proves the raise reaches the
+        // ranking SELECT; Configured_ef_search_reaches_the_session proves the configured value does.
         var provider = new FakeEmbeddingProvider(8);
 
         const int n = 1000;
@@ -221,17 +218,49 @@ public class VectorSearchEndToEndTests
         var resultHigh = await engineHigh.SearchOffsetAsync<VDoc, Guid>(sessionHigh,
             new PagedQuery<VDoc, Guid> { Mode = PaginationMode.Offset, Search = searchTerm, Limit = limit });
 
-        // ef_search=1000 (>= LIMIT) returns the full page, exact match ranked first.
-        resultHigh.Items.Should().HaveCount(limit,
-            "ef_search=1000 >= LIMIT so the HNSW scan yields the full page");
+        // The engine raises ef_search to cover the page window (offset + limit + 1), so even a
+        // configured ef_search of 1 can no longer starve the page: both runs return the full LIMIT.
+        resultHigh.Items.Should().HaveCount(limit);
         resultHigh.Items[0].Body.Should().Be(searchTerm,
             "ef_search=1000 is exhaustive on a 1000-row dataset — exact match must rank first");
+        resultLow.Items.Should().HaveCount(limit,
+            "ef_search=1 is raised to offset + limit + 1, so the HNSW scan still yields the full page");
+    }
 
-        // ef_search=1 caps the HNSW candidate list below LIMIT, so the query
-        // returns FEWER than LIMIT rows. If the SET LOCAL never reached the SELECT
-        // this run would also return the full LIMIT — the gap is the proof (blocker #2).
-        resultLow.Items.Count.Should().BeLessThan(resultHigh.Items.Count,
-            "ef_search=1 caps the candidate list below LIMIT={0}, so fewer rows come back — proving SET LOCAL hnsw.ef_search reached the ranking SELECT", limit);
+    [SkippableTheory]
+    [InlineData(500, 500)] // above the page window: the configured value is used as is
+    [InlineData(1, 21)]    // below it: raised to offset + limit + 1
+    public async Task Configured_ef_search_reaches_the_session(int configured, int expected)
+    {
+        var provider = new FakeEmbeddingProvider(8);
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await SeedAsync(conn, provider, ["alpha", "beta", "gamma"]);
+
+        await using var sp = BuildServices(provider, configured, SourceScoping.WhenFiltered);
+        var csb = new NpgsqlConnectionStringBuilder(_fx.ConnectionString) { PersistSecurityInfo = true };
+        await using var session = new DapperSession(
+            ct => Task.FromResult<DbConnection>(new NpgsqlConnection(csb.ConnectionString)),
+            sp.GetRequiredService<ISqlDialect>());
+
+        // Npgsql traces every command it sends; the SET LOCAL batch runs on the ranking query's
+        // connection and transaction.
+        var sent = new List<string>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = src => src.Name == "Npgsql",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = a =>
+            {
+                lock (sent) sent.AddRange(a.TagObjects.Select(t => t.Value).OfType<string>());
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        await sp.GetRequiredService<IFerretEngine>().SearchOffsetAsync<VDoc, Guid>(session,
+            new PagedQuery<VDoc, Guid> { Mode = PaginationMode.Offset, Search = "alpha", Limit = 20 });
+
+        lock (sent) sent.Should().Contain(s => s.Contains($"SET LOCAL hnsw.ef_search = {expected};"));
     }
 
     private static ServiceProvider BuildServices(

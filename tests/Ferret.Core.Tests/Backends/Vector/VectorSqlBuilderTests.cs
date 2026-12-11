@@ -7,7 +7,7 @@ namespace Ferret.Core.Tests.Backends.Vector;
 public class VectorSqlBuilderTests
 {
     [Fact]
-    public void Builds_cosine_ordered_query_with_total_count()
+    public void Builds_cosine_ordered_query_without_a_count()
     {
         var builder = new VectorSqlBuilder(new PostgresDialect(), new VectorOptions());
         var frag = builder.BuildRanking(new VectorSqlContext
@@ -17,7 +17,7 @@ public class VectorSqlBuilderTests
             GroupColumn = "content_embedding",
             IdColumn = "id",
             KeyColumns = null,
-            Limit = 10,
+            Limit = 26,
             Offset = 0,
             QueryVectorParameterName = "@qvec",
             EfSearch = 40,
@@ -25,15 +25,35 @@ public class VectorSqlBuilderTests
             CandidateKeyParameterNames = null,
         });
 
-        // total_count is a true count over the full (unbounded) candidate set, not a window over
-        // the already-LIMIT-bounded KNN result — see docs/vector-filtering.md and
-        // VectorOffsetPagingTests. The scalar subquery form keeps the ranked-rows subquery's
-        // ORDER BY ... LIMIT untouched so the HNSW index scan is still eligible for it.
-        frag.Sql.Should().Contain("SELECT COUNT(*) FROM \"products_vec\" s WHERE");
-        frag.Sql.Should().Contain("AS total_count");
+        frag.Sql.Should().NotContain("total_count");
+        frag.Sql.Should().NotContain("COUNT(");
         frag.Sql.Should().Contain("<=> (@qvec)::vector");
-        frag.Sql.Should().Contain("ORDER BY");
-        frag.Sql.Should().Contain("LIMIT 10 OFFSET 0");
+        frag.Sql.Should().Contain("LIMIT 26 OFFSET 0");
+        // Index path: the window orders by distance alone, so HNSW can serve it; the page is
+        // re-sorted with the key for a stable order within it.
+        frag.Sql.Should().Contain("ORDER BY s.\"content_embedding\" <=> (@qvec)::vector\n");
+        frag.Sql.Should().Contain("ORDER BY knn.distance, knn.\"id\"");
+    }
+
+    [Fact]
+    public void Key_tiebreak_orders_the_window_by_distance_then_key()
+    {
+        var builder = new VectorSqlBuilder(new PostgresDialect(), new VectorOptions());
+        var frag = builder.BuildRanking(new VectorSqlContext
+        {
+            SidecarTable = "products_vec",
+            GroupColumn = "content_embedding",
+            IdColumn = "id",
+            Limit = 26,
+            Offset = 0,
+            QueryVectorParameterName = "@qvec",
+            EfSearch = 40,
+            KeyTiebreak = true,
+        });
+
+        // Exact scan: ties are cut by key inside the window, so none straddle a page boundary.
+        frag.Sql.Should().Contain("ORDER BY s.\"content_embedding\" <=> (@qvec)::vector, s.\"id\"\n");
+        frag.Sql.Should().Contain("ORDER BY knn.distance, knn.\"id\"");
     }
 
     [Fact]

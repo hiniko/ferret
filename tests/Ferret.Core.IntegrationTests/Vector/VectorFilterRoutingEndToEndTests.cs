@@ -85,18 +85,12 @@ public class VectorFilterRoutingEndToEndTests
     }
 
     [SkippableFact]
-    public async Task AlwaysIndex_strategy_returns_full_page_now_that_offset_paging_counts_the_true_total()
+    public async Task AlwaysIndex_with_iterative_scan_returns_full_page_on_selective_filter()
     {
-        // Historically this test forced "always HNSW" on a 50k-row/1%-selective dataset to prove
-        // the short-page bug (HNSW ranks then the WHERE clause truncates the page). Fixing vector
-        // offset-paging TotalCount/HasMore (see VectorOffsetPagingTests) means the ranking query
-        // must always evaluate the true filtered candidate set for total_count, not just an
-        // ef_search-bounded window — so even under AlwaysIndex, Postgres no longer has a cheap
-        // "just walk the HNSW graph and stop early" plan available once a filter is present, and
-        // falls back to a full (but exact) scan + sort. Byproduct: AlwaysIndex + a filter now also
-        // returns the full page on offset paging, same as the Auto/AlwaysExact routes below.
-        // AlwaysIndex is no longer distinguishable from AlwaysExact for offset-paged filtered
-        // vector search — the routing knob's effect is now confined to the (untouched) cursor path.
+        // Forces "always HNSW" on a 50k-row/1%-selective dataset. Offset paging no longer counts,
+        // so nothing forces full evaluation of the filtered set: the full page has to come from
+        // the default RelaxedOrder iterative scan (MaxScanTuples = 20_000) continuing the index
+        // walk until the filter has produced enough rows.
         var provider = new FakeEmbeddingProvider(Dimensions);
 
         await using var conn = new NpgsqlConnection(_fx.ConnectionString);
@@ -123,8 +117,7 @@ public class VectorFilterRoutingEndToEndTests
             });
 
         result.Items.Should().HaveCount(limit,
-            "offset paging now always evaluates the true filtered candidate set for total_count, so " +
-            "even AlwaysIndex returns the full requested page over a ~1% selective filter on {0} rows " +
+            "iterative scan must carry a ~1% selective filter on {0} rows to a full page on the index path " +
             "(see docs/vector-filtering.md)", RowCount);
     }
 
@@ -295,13 +288,16 @@ public class VectorFilterRoutingEndToEndTests
 
         // Bulk-seed random rows server-side (fast — no per-row round trips). Region is deterministic
         // on row id (1 in SelectiveModulus is "emea") so selectivity is exact, not probabilistic.
+        // "WHERE g > 0" correlates the vector subquery with the row: uncorrelated, Postgres runs it
+        // once as an InitPlan and every row gets the same vector, and an HNSW graph over identical
+        // vectors lets the index walk reach only a few hundred tuples.
         await conn.ExecuteAsync($"""
             INSERT INTO vdocs_routing (id, body, region)
             SELECT g, 'document number ' || g, CASE WHEN g % {SelectiveModulus} = 0 THEN 'emea' ELSE 'apac' END
             FROM generate_series(1, {RowCount}) g;
 
             INSERT INTO "{sidecar}" (id, "{col}")
-            SELECT g, (SELECT array_agg(random())::vector({Dimensions}) FROM generate_series(1, {Dimensions}))
+            SELECT g, (SELECT array_agg(random())::vector({Dimensions}) FROM generate_series(1, {Dimensions}) WHERE g > 0)
             FROM generate_series(1, {RowCount}) g;
             """, commandTimeout: 120);
 
@@ -322,4 +318,5 @@ public class VectorFilterRoutingEndToEndTests
             ANALYZE "{sidecar}";
             """, commandTimeout: 120);
     }
+
 }

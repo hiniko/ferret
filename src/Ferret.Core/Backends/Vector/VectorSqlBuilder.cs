@@ -30,6 +30,13 @@ internal sealed record VectorSqlContext
 
     /// <summary>Base table, already quoted and schema-qualified by the caller.</summary>
     public string? QuotedBaseTable { get; init; }
+
+    /// <summary>
+    /// Orders the KNN window by distance then key, so tied distances page deterministically.
+    /// Only for the exact scan (index disabled): HNSW cannot serve the key tiebreak, so the
+    /// index path orders by distance alone.
+    /// </summary>
+    public bool KeyTiebreak { get; init; }
 }
 
 internal sealed class VectorSqlBuilder
@@ -58,10 +65,8 @@ internal sealed class VectorSqlBuilder
         if (ctx.CandidatePredicateSql == PagedSqlBuilder.UnfilteredScope && ctx.CandidateIdsParameterName is null)
         {
             // Unfiltered source scope (SourceScoping.Always): a correlated EXISTS, not the CTE
-            // below. That CTE is referenced twice (KNN and total_count), so Postgres
-            // materialises it and hash-joins the whole sidecar, losing the HNSW index; EXISTS
-            // keeps the KNN an index-ordered scan with key lookups on the base table, whose
-            // RLS policies still apply.
+            // below: EXISTS keeps the KNN an index-ordered scan with key lookups on the base
+            // table, whose RLS policies still apply.
             var keyMatch = string.Join(" AND ", keyColumns.Select(k =>
             {
                 var q = _dialect.QuoteIdentifier(k);
@@ -96,24 +101,25 @@ internal sealed class VectorSqlBuilder
 
         var innerKeyList = string.Join(", ", keyColumns.Select(k => $"s.{_dialect.QuoteIdentifier(k)}"));
         var outerKeyList = string.Join(", ", keyColumns.Select(k => $"knn.{_dialect.QuoteIdentifier(k)}"));
+        var distance = $"s.{col} <=> ({ctx.QueryVectorParameterName})::vector";
 
-        // The ORDER BY ... <=> ... LIMIT must stay in its own inner subquery so Postgres uses
-        // the HNSW index scan (and so hnsw.ef_search keeps bounding the candidate list) —
-        // wrapping COUNT(*) OVER() directly around the distance ORDER BY forces a WindowAgg
-        // over a full Seq Scan + Sort, bypassing the index entirely. COUNT(*) OVER() on the
-        // already-LIMIT-bounded KNN result can never exceed the page size though, so total_count
-        // is a separate scalar subquery counting the full (unbounded, post-filter) candidate
-        // set — one query, same WHERE clause, no LIMIT — matching the true totals the sibling
-        // builders (TrigramSqlBuilder, FullTextSqlBuilder, HybridSqlBuilder) produce.
+        // The inner ORDER BY distance ... LIMIT is what HNSW serves (hnsw.ef_search bounds its
+        // candidate list), so the index path orders by distance alone: tied distances at the
+        // window edge are approximate, like the rest of ANN offset paging. The exact scan adds the
+        // key (KeyTiebreak) so ties never drop or repeat across pages. The outer ORDER BY restates
+        // the order, with the key for a stable order within the page, because a subquery's order is
+        // not otherwise guaranteed. The candidates CTE is referenced once, so Postgres inlines it.
+        var innerOrder = ctx.KeyTiebreak ? $"{distance}, {innerKeyList}" : distance;
         var sql = $"""
-            {preSql}SELECT {outerKeyList}, (SELECT COUNT(*) FROM {sidecar} s WHERE {where}) AS total_count
+            {preSql}SELECT {outerKeyList}
             FROM (
-                SELECT {innerKeyList}
+                SELECT {innerKeyList}, {distance} AS distance
                 FROM {sidecar} s
                 WHERE {where}
-                ORDER BY s.{col} <=> ({ctx.QueryVectorParameterName})::vector
+                ORDER BY {innerOrder}
                 LIMIT {ctx.Limit} OFFSET {ctx.Offset}
             ) knn
+            ORDER BY knn.distance, {outerKeyList}
             """;
 
         return new SearchSqlFragment(sql, Array.Empty<KeyValuePair<string, object?>>());

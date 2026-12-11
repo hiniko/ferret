@@ -21,6 +21,12 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - `HasMore` on the full-text path is taken from one extra fetched row (`limit + 1`).
 - **Breaking (behaviour):** trigram search counts only with `RequestTotalCount = true`; `TotalCount` is null otherwise. Consumer action: set `RequestTotalCount` where a total is needed.
 - A past-the-end listing page runs no probe query unless counted.
+- **Breaking (behaviour):** vector search never counts: `TotalCount` is always null and `RequestTotalCount` is ignored. Offset paging no longer evaluates the whole filtered set, and `HasMore` is taken from one extra fetched row. `hnsw.ef_search` is raised to cover `offset + limit + 1` (capped at 1000). On the HNSW index path offset paging is approximate; the exact scan orders tied distances by key. Consumer action: stop reading `TotalCount` on vector search.
+- Removed: the vector short-page warning log.
+
+### Fixed
+
+- A past-the-end vector page no longer embeds the query twice.
 
 ## [0.3.0] - 2026-12-11
 

@@ -134,7 +134,7 @@ public class SourceScopingTests
 
         var r = await engine.SearchOffsetAsync<ScopeVDoc, Guid>(session, Query<ScopeVDoc>("report"));
 
-        r.TotalCount.Should().Be(3);
+        r.TotalCount.Should().BeNull();
         r.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
     }
 

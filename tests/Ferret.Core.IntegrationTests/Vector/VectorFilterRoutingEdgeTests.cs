@@ -240,7 +240,7 @@ public class VectorFilterRoutingEdgeTests
     }
 
     [SkippableFact]
-    public async Task Always_false_filter_returns_empty_result_with_zero_total_and_no_exception()
+    public async Task Always_false_filter_returns_empty_result_with_null_total_and_no_exception()
     {
         var provider = new FakeEmbeddingProvider(Dimensions);
         await using var conn = new NpgsqlConnection(_fx.ConnectionString);
@@ -267,7 +267,7 @@ public class VectorFilterRoutingEdgeTests
 
         var result = await act.Should().NotThrowAsync();
         result.Subject.Items.Should().BeEmpty();
-        result.Subject.TotalCount.Should().Be(0);
+        result.Subject.TotalCount.Should().BeNull();
     }
 
     [SkippableFact]

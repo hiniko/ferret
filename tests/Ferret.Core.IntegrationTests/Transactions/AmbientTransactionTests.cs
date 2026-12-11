@@ -212,7 +212,7 @@ public class AmbientTransactionTests
 
         var r = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10 });
 
-        r.TotalCount.Should().Be(3);
+        r.TotalCount.Should().BeNull();
         r.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
         await tx.CommitAsync();
     }
@@ -258,7 +258,7 @@ public class AmbientTransactionTests
 
             var r = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10 });
 
-            r.TotalCount.Should().Be(3);
+            r.TotalCount.Should().BeNull();
             r.Items.Should().HaveCount(3).And.OnlyContain(d => d.TenantId == RlsHarness.TenantA);
             ts.Complete();
         }
@@ -279,7 +279,8 @@ public class AmbientTransactionTests
         using var ts = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
         var r = await service.SearchOffsetAsync<TxVDoc, Guid>(new PagedQuery<TxVDoc, Guid> { Mode = PaginationMode.Offset, Search = "report", Limit = 10 });
 
-        r.TotalCount.Should().Be(8); // owner connection, no tenant role
+        r.TotalCount.Should().BeNull();
+        r.Items.Should().HaveCount(8); // owner connection, no tenant role
         ts.Complete();
     }
 

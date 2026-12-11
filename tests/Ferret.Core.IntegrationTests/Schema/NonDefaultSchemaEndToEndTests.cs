@@ -128,7 +128,8 @@ public class NonDefaultSchemaEndToEndTests
 
         r.Items.Should().NotBeEmpty();
         r.Items[0].Id.Should().Be(A);
-        r.TotalCount.Should().Be(2);
+        r.TotalCount.Should().BeNull();
+        r.Items.Should().HaveCount(2);
     }
 
     [SkippableFact]

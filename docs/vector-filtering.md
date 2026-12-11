@@ -165,16 +165,16 @@ Known gap: **filter + hybrid search** throws `NotSupportedException` (a v1 limit
 this work), so the routing does not apply there. Use a per-query `Backend` override to search a
 single backend with filters.
 
-### Offset paging computes a true total
+### Offset paging never counts
 
-Offset-paged vector search (`TotalCount`/`HasMore`) always evaluates the full (post-filter)
-candidate set, the same as trigram and full-text search — not just the current page. This is
-necessary for `TotalCount` to be correct rather than capped at the page size, but it means an
-offset-paged vector query cannot rely on the HNSW index's early-exit: Postgres must rank (and,
-under `Auto`/`AlwaysExact` routing, exact-scan) every filter-matching row to produce the count, so
-the cost is the same order as an exact scan regardless of `FilterStrategy`. **Cursor paging avoids
-this cost** — it never computes a total and keeps the HNSW index scan eligible — and is the
-recommended pagination mode for vector search.
+Offset-paged vector search never computes a total: `TotalCount` is always null and
+`RequestTotalCount` is ignored. `HasMore` comes from fetching one row past the page, so a page costs
+the same whatever the size of the filtered set. Ferret raises `hnsw.ef_search` to cover
+`offset + limit + 1`, capped at pgvector's maximum of 1000. On the exact-scan path, rows with tied
+distances are ordered by key, so walking the pages returns every row exactly once. Offset paging on
+the HNSW index path is approximate, like the index itself: each page is a separate index walk, so a
+row near a page boundary can repeat or be skipped, and pages past the 1000-row `ef_search` cap can
+come back short.
 
 ## Tuning
 
@@ -188,11 +188,9 @@ dimensionality, row width and your latency budget. For reference, on 384-dimensi
 exact scan over 40,000 rows measured ~30 ms, and over 200,000 rows ~38 ms; it scales far better
 than linearly, because the work is a bounded top-k heap over a sequential scan.
 
-**If you have already tuned around the old behaviour**, `AlwaysIndex` keeps the HNSW index
-eligible for cursor-paged filtered search. On offset-paged filtered search it no longer reproduces
-the pre-routing short-page behaviour: computing a true `TotalCount` (above) forces the full
-candidate set to be evaluated regardless of `FilterStrategy`, so `AlwaysIndex` and `AlwaysExact`
-converge on offset paging. Use cursor paging to keep `AlwaysIndex` on its HNSW-only path.
+**If you have already tuned around the old behaviour**, `AlwaysIndex` keeps filtered search on the
+HNSW index, and the page is filled by iterative scan (`IterativeScan`, `MaxScanTuples`), not by an
+exact scan.
 
 **Keep statistics fresh.** Under `Auto`, routing uses the planner's estimate, and a bulk insert
 without an `ANALYZE` can leave it wildly wrong — measured 144× low. The result stays correct
