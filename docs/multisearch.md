@@ -102,9 +102,12 @@ EF/Dapper path.
 
 ## v1 limits
 
-- Backends: trigram and fulltext arms only. A vector or hybrid-configured entity in
-  a multisearch throws `NotSupportedException`. Single-backend-per-entity rules
-  match normal search (`AsPrimary()` for multi-backend entities).
+- Backends: trigram, fulltext and hybrid (trigram + fulltext) arms. A hybrid arm is
+  ranked by the same reciprocal-rank fusion as a single-entity hybrid search (same
+  weights and thresholds), within the entity's group only; groups are never merged
+  across entities. An entity with a vector backend, alone or in a hybrid, throws
+  `NotSupportedException`. Other multi-backend entities follow normal search
+  (`AsPrimary()`).
 - No offset/cursor paging, no total counts, no scores, no `MatchInfo`, no
   `CandidateKeys`.
 - Projections: member-init (or constructor call, core-only) over direct entity

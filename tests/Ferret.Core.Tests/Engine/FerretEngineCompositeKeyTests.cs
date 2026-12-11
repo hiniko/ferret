@@ -13,6 +13,7 @@ public sealed class FerretEngineCompositeKeyTests
         public Guid TenantId { get; init; }
         public long OrderId { get; init; }
         public string Name { get; init; } = "";
+        public int? Rank { get; init; }
     }
 
     [SearchableEntity]
@@ -70,6 +71,29 @@ public sealed class FerretEngineCompositeKeyTests
         predicate.Parameters.Should().HaveCount(2);
         predicate.Parameters[0].Should().Be(tenant);
         predicate.Parameters[1].Should().Be(7L);
+    }
+
+    [Fact]
+    public void EncodeAnchor_round_trips_a_null_sort_value_as_null()
+    {
+        var model = Model<CompositeKeyEntity>();
+        var meta = Meta<CompositeKeyEntity>();
+        var row = new CompositeKeyEntity { TenantId = Guid.NewGuid(), OrderId = 7, Rank = null };
+        var keyProps = model.Key
+            .Select(k => (typeof(CompositeKeyEntity).GetProperty(k.PropertyName)!, k.ClrType))
+            .ToList();
+
+        var token = FerretEngine.EncodeAnchor(
+            row, [typeof(CompositeKeyEntity).GetProperty(nameof(CompositeKeyEntity.Rank))!], keyProps, "fp");
+        var payload = CursorToken.Decode(token);
+        payload.SortKeys.Should().Equal([null]);
+
+        var sort = PagedSqlBuilder.EnsureTiebreaker(meta,
+            [new SortClause { Field = nameof(CompositeKeyEntity.Rank), Direction = SortDirection.Ascending }]);
+        var predicate = PagedSqlBuilder.BuildCursorPredicate(meta, sort, payload, CursorDirection.Forward, 0);
+
+        predicate.Sql.Should().Be("((\"rank\" IS NULL AND (\"tenant_id\", \"order_id\") > (@p0, @p1)))");
+        predicate.Parameters.Should().Equal(row.TenantId, 7L);
     }
 
     [Fact]
