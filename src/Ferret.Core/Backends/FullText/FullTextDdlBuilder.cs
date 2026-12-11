@@ -401,10 +401,13 @@ public static class FullTextDdlBuilder
 
     // The per-owner refresh for the owners LockBatch locked, bound as @owners (its JSON). A
     // separate statement, so under READ COMMITTED it reads with a snapshot taken after the locks.
+    // keyTypes are the key columns' SQL types (format_type), in keyColumns order: the JSON is
+    // read back with json_to_recordset over the key columns only, since populating the owner's
+    // whole row type would run every other column's input with NULL and fail on a NOT NULL domain.
     internal static string RefreshLockedOwners(
         string sidecarTable, string? sidecarSchema,
         string sourceTable,  string? sourceSchema,
-        IReadOnlyList<string> keyColumns, string columnSuffix,
+        IReadOnlyList<string> keyColumns, IReadOnlyList<string> keyTypes, string columnSuffix,
         IReadOnlyList<FullTextGroup> groups)
     {
         var source = Qualify(sourceSchema, sourceTable);
@@ -412,7 +415,8 @@ public static class FullTextDdlBuilder
         var keyColumnList = string.Join(", ", escapedKeys.Select(k => $"\"{k}\""));
         var composed = ComposeGroups(groups, sourceTable, sourceSchema, keyColumns);
         var where = $"WHERE ({string.Join(", ", escapedKeys.Select(k => OwnerKeyRef(composed, k)))}) IN " +
-                    $"(SELECT {keyColumnList} FROM json_populate_recordset(NULL::{source}, @owners::json))";
+                    $"(SELECT {keyColumnList} FROM json_to_recordset(@owners::json) AS \"_owners\"(" +
+                    string.Join(", ", escapedKeys.Select((k, i) => $"\"{k}\" {keyTypes[i]}")) + "))";
 
         var sb = new StringBuilder();
         AppendOwnerRefresh(sb, Qualify(sidecarSchema, sidecarTable), source, keyColumns, columnSuffix, composed, where);

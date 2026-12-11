@@ -177,15 +177,20 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
             collapse.Transaction = tx;
             // Collapse only duplicates that target the same owner key (or, for
             // full backfills, share the same NULL cursor). Distinct targeted owners
-            // must each survive as their own claimable unit.
+            // must each survive as their own claimable unit. A targeted job's owner key
+            // and a range job's resume cursor share last_id, so a duplicate must also be
+            // of the same kind: a failed range job resuming after K must not delete the
+            // pending targeted job for owner K.
             collapse.CommandText = $"""
                 DELETE FROM {_jobsTable}
                 WHERE "entity" = @entity AND "group_name" = @group
                   AND "id" <> @id
                   AND "last_id" IS NOT DISTINCT FROM
                       (SELECT "last_id" FROM {_jobsTable} WHERE "id" = @id)
-                  AND ("status" = 'pending' OR "status" = 'running' OR "status" = 'failed');
+                  AND ("status" = 'pending' OR "status" = 'running' OR "status" = 'failed')
+                  AND ("status" = 'pending' AND "last_id" IS NOT NULL) = @targeted;
                 """;
+            collapse.Parameters.AddWithValue("targeted", targeted);
             collapse.Parameters.AddWithValue("entity", entity);
             collapse.Parameters.AddWithValue("group", group);
             collapse.Parameters.AddWithValue("id", jobId);
@@ -290,7 +295,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
             return await RunCompositeRangeAsync(conn, request, keyColumns, onBatchCommitted, ct);
 
         var batchSql = LockSql(request, keyColumns, greaterThan: true);
-        var refreshSql = RefreshSql(request, keyColumns);
+        var refreshSql = await RefreshSqlAsync(conn, request, keyColumns, ct);
 
         // When seeding from min(id) the first batch must be inclusive (>=) to
         // index the min row; when resuming from a committed cursor it stays
@@ -349,11 +354,36 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
             ReindexJobIdentity.For(request.SourceSchema, request.SourceTable),
             request.JobGroup ?? request.Groups[0].Name);
 
-    private static string RefreshSql(ReindexRangeRequest request, IReadOnlyList<string> keyColumns) =>
-        FullTextDdlBuilder.RefreshLockedOwners(
+    private static async Task<string> RefreshSqlAsync(
+        NpgsqlConnection conn, ReindexRangeRequest request, IReadOnlyList<string> keyColumns, CancellationToken ct)
+    {
+        // The key columns' SQL types, read once per run, to type the locked keys' JSON.
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT format_type(a.atttypid, a.atttypmod)
+            FROM unnest(@cols) WITH ORDINALITY AS c(name, ord)
+            JOIN pg_attribute a ON a.attrelid = @rel::regclass AND a.attname = c.name
+            ORDER BY c.ord;
+            """;
+        cmd.Parameters.AddWithValue("cols", keyColumns.ToArray());
+        cmd.Parameters.AddWithValue("rel", QualifiedSource(request));
+        var keyTypes = new List<string>(keyColumns.Count);
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+                keyTypes.Add(reader.GetString(0));
+        }
+
+        return FullTextDdlBuilder.RefreshLockedOwners(
             request.SidecarTable, request.SidecarSchema,
             request.SourceTable,  request.SourceSchema,
-            keyColumns, request.ColumnSuffix, request.Groups);
+            keyColumns, keyTypes, request.ColumnSuffix, request.Groups);
+    }
+
+    private static string QualifiedSource(ReindexRangeRequest request) =>
+        request.SourceSchema is null
+            ? $"\"{request.SourceTable.Replace("\"", "\"\"")}\""
+            : $"\"{request.SourceSchema.Replace("\"", "\"\"")}\".\"{request.SourceTable.Replace("\"", "\"\"")}\"";
 
     // One full-text batch: LockBatch locks the batch's owners (skipping and re-enqueueing any
     // another transaction holds), then the refresh recomputes only the locked owners. The
@@ -591,7 +621,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         var arity = keyColumns.Count;
 
         var batchSql = LockSql(request, keyColumns, greaterThan: true);
-        var refreshSql = RefreshSql(request, keyColumns);
+        var refreshSql = await RefreshSqlAsync(conn, request, keyColumns, ct);
 
         // First batch is inclusive (>=) when seeding from the minimum composite key
         // so the min row is indexed; resuming from a committed cursor stays exclusive.
@@ -657,7 +687,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         await RunBatchAsync(
             conn, request,
             LockSql(request, keyColumns, greaterThan: false),
-            RefreshSql(request, keyColumns),
+            await RefreshSqlAsync(conn, request, keyColumns, ct),
             keyColumns.Count,
             p =>
             {
@@ -687,9 +717,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         if (request.StartAfterId is not null)
             return request.StartAfterId;
 
-        var source = request.SourceSchema is null
-            ? $"\"{request.SourceTable.Replace("\"", "\"\"")}\""
-            : $"\"{request.SourceSchema.Replace("\"", "\"\"")}\".\"{request.SourceTable.Replace("\"", "\"\"")}\"";
+        var source = QualifiedSource(request);
         var id = $"\"{request.IdColumn.Replace("\"", "\"\"")}\"";
 
         // Use ORDER BY ... LIMIT 1 rather than min(): min() has no aggregate for some
@@ -706,9 +734,7 @@ internal sealed class ReindexJobProcessor(string ferretSchema)
         IReadOnlyList<string> keyColumns,
         CancellationToken ct)
     {
-        var source = request.SourceSchema is null
-            ? $"\"{request.SourceTable.Replace("\"", "\"\"")}\""
-            : $"\"{request.SourceSchema.Replace("\"", "\"\"")}\".\"{request.SourceTable.Replace("\"", "\"\"")}\"";
+        var source = QualifiedSource(request);
         var cols = string.Join(", ", keyColumns.Select(c => $"\"{c.Replace("\"", "\"\"")}\""));
 
         // ORDER BY the full key in declaration order so the seed matches the keyset

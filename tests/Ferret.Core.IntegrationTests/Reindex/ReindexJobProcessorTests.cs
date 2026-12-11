@@ -244,6 +244,61 @@ public class ReindexJobProcessorTests
     }
 
     [Fact]
+    public async Task RunRange_refreshes_an_owner_table_with_a_not_null_domain_column()
+    {
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await ReindexTestSchema.ResetAsync(conn);
+        await using (var ddl = conn.CreateCommand())
+        {
+            // The refresh must read the locked keys without building whole owner rows: a
+            // NOT NULL domain column rejects the NULL every non-key column would get.
+            ddl.CommandText = $"""
+                DROP DOMAIN IF EXISTS reindex_nn_text CASCADE;
+                CREATE DOMAIN reindex_nn_text AS text NOT NULL;
+                ALTER TABLE {ReindexTestSchema.SourceTable} ADD COLUMN tag reindex_nn_text NOT NULL DEFAULT 'x';
+                """;
+            await ddl.ExecuteNonQueryAsync();
+        }
+        await ReindexTestSchema.SeedAsync(conn, 3);
+
+        await new ReindexJobProcessor("public").RunRangeAsync(conn, Request(), null, CancellationToken.None);
+
+        await using var check = conn.CreateCommand();
+        check.CommandText = $"SELECT count(*) FROM {ReindexTestSchema.SidecarTable} WHERE content_tsv IS NOT NULL;";
+        ((long)(await check.ExecuteScalarAsync())!).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task Drain_keeps_a_requeued_owner_job_when_a_failed_range_job_resumes_from_its_key()
+    {
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await ReindexTestSchema.ResetAsync(conn);
+        await ReindexTestSchema.SeedAsync(conn, 5);
+        await InstallSyncTriggerAsync(conn); // after seeding: the sidecar starts empty
+
+        // A range job that failed with its cursor at 3, and the targeted job a batch requeued
+        // for owner 3 (held at the time, e.g. by an edit of a non-indexed column). Both carry
+        // last_id '3', but the range job resumes after 3, so only the targeted job indexes 3.
+        await using (var jobs = conn.CreateCommand())
+        {
+            jobs.CommandText = """
+                INSERT INTO ferret_reindex_jobs (entity, group_name, status, batch_size, last_id) VALUES
+                    ('public.reindex_docs', 'content', 'failed', 100, '3'),
+                    ('public.reindex_docs', 'content', 'pending', 0, '3');
+                """;
+            await jobs.ExecuteNonQueryAsync();
+        }
+
+        (await DrainAsync()).Should().Be(2);
+
+        await using var ids = conn.CreateCommand();
+        ids.CommandText = $"SELECT array_agg(id ORDER BY id) FROM {ReindexTestSchema.SidecarTable};";
+        ((long[])(await ids.ExecuteScalarAsync())!).Should().Equal(3, 4, 5);
+    }
+
+    [Fact]
     public async Task RunRange_empty_table_runs_zero_batches()
     {
         await using var conn = new NpgsqlConnection(_fx.ConnectionString);
