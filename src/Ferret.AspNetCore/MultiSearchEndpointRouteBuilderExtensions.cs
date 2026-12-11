@@ -58,15 +58,21 @@ public static class MultiSearchEndpointRouteBuilderExtensions
         {
             builder.AddOpenApiOperationTransformer((operation, context, ct) =>
             {
-                operation.Parameters ??= new List<IOpenApiParameter>();
-                AddQueryParameter(operation, "q", "Search term.");
-                AddQueryParameter(operation, "types", "Comma-separated entity type names to search; defaults to all configured.");
-                AddQueryParameter(operation, "limit", "Maximum hits per entity type.");
+                DescribeParameters(operation);
                 return Task.CompletedTask;
             });
         }
 
         return builder;
+    }
+
+    // Shared with the MVC transformer.
+    internal static void DescribeParameters(OpenApiOperation operation)
+    {
+        operation.Parameters ??= new List<IOpenApiParameter>();
+        AddQueryParameter(operation, "q", "Search term.");
+        AddQueryParameter(operation, "types", "Comma-separated entity type names to search; defaults to all configured.");
+        AddQueryParameter(operation, "limit", "Maximum hits per entity type.");
     }
 
     private static void AddQueryParameter(OpenApiOperation operation, string name, string description)

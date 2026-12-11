@@ -65,8 +65,8 @@ public static class FerretEndpointRouteBuilderExtensions
         {
             builder.AddOpenApiOperationTransformer((operation, context, ct) =>
             {
-                DescribeParameters<T>(
-                    operation, cursor,
+                DescribeParameters(
+                    operation, cursor, typeof(T),
                     context.ApplicationServices.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity,
                     context.ApplicationServices.GetService<IOptions<PaginationOptions>>()?.Value.PageNumbering
                         ?? PageNumbering.OneBased);
@@ -83,15 +83,16 @@ public static class FerretEndpointRouteBuilderExtensions
     private static bool HasOpenApiServices(IServiceProvider services)
         => services.GetService<IConfigureOptions<OpenApiOptions>>() is not null;
 
-    private static OpenApiOperation DescribeParameters<T>(
-        OpenApiOperation operation, bool cursor, IFerretFieldNameResolver names, PageNumbering numbering)
+    // Shared with the MVC transformer. entity is null when the action's result type is unknown.
+    internal static OpenApiOperation DescribeParameters(
+        OpenApiOperation operation, bool cursor, Type? entity, IFerretFieldNameResolver names, PageNumbering numbering)
     {
         operation.Parameters ??= new List<IOpenApiParameter>();
 
         AddQueryParameter(operation, "q", "Full-text search term.");
         AddQueryParameter(operation, "fields", "Comma-separated list of fields to search.");
-        AddQueryParameter(operation, "filter", "Filter clause in field:operator:value form. Repeatable." + Fields<T>(names, typeof(FilterableAttribute)));
-        AddQueryParameter(operation, "sort", "Sort clause in field:direction form. Repeatable." + Fields<T>(names, typeof(SortableAttribute)));
+        AddQueryParameter(operation, "filter", "Filter clause in field:operator:value form. Repeatable." + Fields(entity, names, typeof(FilterableAttribute)));
+        AddQueryParameter(operation, "sort", "Sort clause in field:direction form. Repeatable." + Fields(entity, names, typeof(SortableAttribute)));
         AddQueryParameter(operation, "limit", "Maximum number of items to return.");
 
         if (cursor)
@@ -108,16 +109,17 @@ public static class FerretEndpointRouteBuilderExtensions
         return operation;
     }
 
-    private static string Fields<T>(IFerretFieldNameResolver names, Type attribute)
+    private static string Fields(Type? entity, IFerretFieldNameResolver names, Type attribute)
     {
-        var wire = typeof(T).GetProperties()
+        if (entity is null) return "";
+        var wire = entity.GetProperties()
             .Where(p => p.IsDefined(attribute, inherit: false))
             .Select(p => names.ToWire(p.Name))
             .ToArray();
         return wire.Length == 0 ? "" : $" Fields: {string.Join(", ", wire)}.";
     }
 
-    private static void AddQueryParameter(OpenApiOperation operation, string name, string description)
+    internal static void AddQueryParameter(OpenApiOperation operation, string name, string description)
     {
         if (operation.Parameters!.Any(p => string.Equals(p.Name, name, StringComparison.Ordinal)))
         {

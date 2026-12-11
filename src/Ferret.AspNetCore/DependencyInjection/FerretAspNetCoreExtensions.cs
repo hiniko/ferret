@@ -1,6 +1,7 @@
 using Ferret.AspNetCore.Binding;
 using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -34,6 +35,8 @@ public static class FerretAspNetCoreExtensions
     /// name: <c>Get([FromQuery] OffsetApiQuery q)</c> makes MVC look for <c>q.Q</c>,
     /// <c>q.limit</c>, … the moment a request carries <c>?q=</c>, so every property
     /// silently takes its default and searches quietly return unfiltered pages.
+    /// <para>With <c>AddOpenApi()</c>, also documents those parameters and the paging result via
+    /// <see cref="FerretMvcOpenApiOperationTransformer"/>.</para>
     /// </remarks>
     public static IServiceCollection AddFerretMvcBinding(
         this IServiceCollection services, Action<FerretAspNetCoreOptions>? configure = null)
@@ -44,6 +47,8 @@ public static class FerretAspNetCoreExtensions
             o.ModelBinderProviders.Insert(0, new FerretQueryModelBinderProvider());
             o.Filters.Add<FerretProblemDetailsFilter>();
         });
+        // Applies to every OpenAPI document; inert when AddOpenApi() is never called.
+        services.ConfigureAll<OpenApiOptions>(o => o.AddOperationTransformer<FerretMvcOpenApiOperationTransformer>());
         return AddFieldNames(services, configure);
     }
 
