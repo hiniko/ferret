@@ -282,7 +282,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var result = await ExecuteOffsetSearchCoreAsync<T, TKey>(session, model, meta, query, baseClauses, offset, limit, ct);
         var items = result.Items;
 
-        var (nextCursor, hasMore) = ComputeNextSearchCursor(offset, limit, items.Count, maxOffset, fp);
+        var (nextCursor, hasMore) = ComputeNextSearchCursor(offset, limit, result.HasMore, maxOffset, fp);
 
         string? prevCursor = offset > 0
             ? CursorToken.Encode(new CursorPayload { Version = 2, Offset = Math.Max(0, offset - limit), Fingerprint = fp })
@@ -443,10 +443,10 @@ internal sealed partial class FerretEngine : IFerretEngine
     }
 
     internal static (string? NextCursor, bool HasMore) ComputeNextSearchCursor(
-        int offset, int limit, int fetchedCount, int maxOffset, string fingerprint)
+        int offset, int limit, bool hasMore, int maxOffset, string fingerprint)
     {
         var nextOffset = offset + limit;
-        if (fetchedCount < limit || nextOffset > maxOffset)
+        if (!hasMore || nextOffset > maxOffset)
             return (null, false);
         var next = CursorToken.Encode(new CursorPayload { Version = 2, Offset = nextOffset, Fingerprint = fingerprint });
         return (next, true);

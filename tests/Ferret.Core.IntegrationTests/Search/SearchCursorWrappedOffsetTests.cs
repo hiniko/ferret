@@ -82,6 +82,37 @@ public class SearchCursorWrappedOffsetTests
     }
 
     [Fact]
+    public async Task Cursor_exact_last_page_has_no_next_cursor()
+    {
+        await SeedAsync(10);
+
+        await using var sp = BuildServices();
+        var (engine, session) = Open(sp);
+        await using var _ = session;
+
+        var page1 = await engine.SearchCursorAsync<RDoc, Guid>(session, new PagedQuery<RDoc, Guid>
+        {
+            Mode = PaginationMode.Cursor,
+            Search = "report",
+            Limit = 5,
+        });
+        page1.HasMore.Should().BeTrue();
+
+        var page2 = await engine.SearchCursorAsync<RDoc, Guid>(session, new PagedQuery<RDoc, Guid>
+        {
+            Mode = PaginationMode.Cursor,
+            Search = "report",
+            Limit = 5,
+            Cursor = page1.NextCursor,
+            CursorDirection = CursorDirection.Forward,
+        });
+
+        page2.Items.Should().HaveCount(5);
+        page2.HasMore.Should().BeFalse();
+        page2.NextCursor.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Cursor_stops_at_MaxSearchCursorOffset_cap_even_with_rows_remaining()
     {
         // 20 matching docs, cap=10, limit=5. Offsets walk 0 -> 5 -> 10.

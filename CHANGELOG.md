@@ -29,6 +29,7 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 
 - A past-the-end vector page no longer embeds the query twice.
 - The hybrid candidate depth no longer overflows at very large offsets.
+- The search cursor no longer reports `HasMore` (and a dead next cursor) on an exact last page.
 
 ## [0.3.0] - 2026-12-11
 
