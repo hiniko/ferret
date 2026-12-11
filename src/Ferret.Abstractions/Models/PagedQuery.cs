@@ -24,6 +24,14 @@ public sealed record PagedQuery<T, TKey>
 
     public IReadOnlyList<string> SearchFields { get; init; } = [];
 
+    /// <summary>
+    /// Result order, applied in sequence with the key as the final tiebreaker. Fields must be
+    /// <c>[Sortable]</c>. With <see cref="Search"/> set, an explicit sort wins over rank (rank
+    /// becomes the tiebreaker before the key); empty means rank order. Trigram and full-text
+    /// sort every match. Vector and hybrid have no match threshold, so they sort a fixed window
+    /// of the most relevant rows (<c>FerretOptions.WithSortedSearchCandidateLimit</c>, default
+    /// 1000): <c>TotalCount</c> is the window size and pages past it are empty.
+    /// </summary>
     public IReadOnlyList<SortClause> Sort { get; init; } = [];
     public IReadOnlyList<FilterClause> Filter { get; init; } = [];
 

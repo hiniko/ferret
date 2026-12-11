@@ -616,7 +616,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         float[]? searchVector, int limit, int offset, bool hasCandidateIds,
         EntityMetadata meta, IReadOnlyList<string>? candidateKeyParameterNames,
         string? resolvedVectorColumn, IReadOnlyList<string> searchFields,
-        SqlFragment? candidatePredicate)
+        SqlFragment? candidatePredicate, string? sortSql, int sortWindow)
     {
         var keyColumns = meta.IsComposite ? meta.Key.Select(k => k.ColumnName).ToList() : null;
         var predicateSql = candidatePredicate?.Sql;
@@ -637,6 +637,7 @@ internal sealed partial class FerretEngine : IFerretEngine
                 KeyColumns = keyColumns,
                 CandidateKeyParameterNames = hasCandidateIds ? candidateKeyParameterNames : null,
                 CandidatePredicateSql = predicateSql,
+                SortSql = sortSql,
             });
         }
 
@@ -656,7 +657,9 @@ internal sealed partial class FerretEngine : IFerretEngine
                 CandidateIdsParameterName = hasCandidateIds ? "@candidate_ids" : null,
                 CandidateKeyParameterNames = hasCandidateIds ? candidateKeyParameterNames : null,
                 CandidatePredicateSql = predicateSql,
-                QuotedBaseTable = predicateSql is not null ? model.QuotedTable(dialect) : null,
+                QuotedBaseTable = predicateSql is not null || sortSql is not null ? model.QuotedTable(dialect) : null,
+                SortSql = sortSql,
+                SortWindow = sortWindow,
             });
         }
 
@@ -675,7 +678,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             Offset = offset,
             CandidatePredicateSql = predicateSql,
         };
-        return backend.BuildRankingQuery(ctx);
+        return backend is TrigramSearchBackend tg ? tg.BuildRankingQuery(ctx, sortSql) : backend.BuildRankingQuery(ctx);
     }
 
     private async Task<string> ResolveActiveVectorColumnAsync(
@@ -708,13 +711,15 @@ internal sealed partial class FerretEngine : IFerretEngine
     private (SearchSqlFragment Fragment, bool VectorParticipates) BuildHybridFragment(
         EntityModel model, HybridConfig config, HybridOptions opts, ISqlDialect dialect,
         string term, int limit, int offset, EntityMetadata meta, string? resolvedVectorColumn,
-        SqlFragment? predicate, SqlFragment? scope, bool emitRank = false)
+        SqlFragment? predicate, SqlFragment? scope, string? sortSql = null, bool emitRank = false)
     {
         var keyColumns = meta.IsComposite
             ? meta.Key.Select(k => k.ColumnName).ToList()
             : new List<string> { model.KeyColumnName };
 
-        var depth = (limit + offset) * opts.CandidateDepth;
+        // A sorted search fuses a fixed window, the same per-arm depth an unsorted first page of
+        // SortedSearchCandidateLimit rows uses, so the window does not move with the page.
+        var depth = (sortSql is null ? limit + offset : _options.SortedSearchCandidateLimit) * opts.CandidateDepth;
         if (depth <= 0) depth = opts.CandidateDepth;
 
         var vectorParticipates = false;
@@ -828,6 +833,9 @@ internal sealed partial class FerretEngine : IFerretEngine
             RrfK = opts.RrfK,
             EmitRank = emitRank,
             Backends = fragments,
+            SortSql = sortSql,
+            SortWindow = _options.SortedSearchCandidateLimit,
+            QuotedSourceTable = model.QuotedTable(dialect),
         };
 
         var fragment = new HybridSqlBuilder(dialect).Build(hybridCtx);
@@ -899,9 +907,16 @@ internal sealed partial class FerretEngine : IFerretEngine
     {
         var page = limit > 0 ? offset / limit : 0;
 
+        // An explicit sort wins over rank (issue #31). Compiled before any round trip, through
+        // the same CompileSort as browse ([Sortable] check, wire-name errors), against the source
+        // table aliased "e" that every builder joins for the sort values.
+        var sortSql = query.Sort.Count == 0
+            ? null
+            : string.Join(", ", query.Sort.Select(s => PagedSqlBuilder.CompileSort(s, meta, "e").Sql));
+
         if (ResolveHybrid(model, query.Backend) is { } hybridConfig)
             return await ExecuteOffsetHybridCoreAsync<T, TKey>(
-                session, model, meta, hybridConfig, query, baseClauses, offset, limit, ct);
+                session, model, meta, hybridConfig, query, baseClauses, offset, limit, sortSql, ct);
 
         var backend = query.Backend is { } forced
             ? ResolveBackendByEnum(model, forced)
@@ -957,7 +972,7 @@ internal sealed partial class FerretEngine : IFerretEngine
             backend, model, session.Dialect, query.Search!.Trim(),
             searchVector, limit, offset, candidateKeys is not null,
             meta, candidateKeyParameterNames, resolvedVectorColumn, query.SearchFields,
-            candidatePredicate);
+            candidatePredicate, sortSql, _options.SortedSearchCandidateLimit);
 
         var executionParams = fragment.Parameters.ToList();
         if (vectorBackend is not null && searchVector is not null)
@@ -1111,7 +1126,8 @@ internal sealed partial class FerretEngine : IFerretEngine
 
     private async Task<OffsetResult<T>> ExecuteOffsetHybridCoreAsync<T, TKey>(
         IFerretSession session, EntityModel model, EntityMetadata meta, HybridConfig config,
-        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int offset, int limit, CancellationToken ct)
+        PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int offset, int limit, string? sortSql,
+        CancellationToken ct)
         where T : class where TKey : notnull
     {
         var page = limit > 0 ? offset / limit : 0;
@@ -1142,7 +1158,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         if (predicate is not null) backendActivity?.SetTag(Tags.FilterCount, query.Filter.Count);
 
         var (fragment, vectorParticipates) = BuildHybridFragment(
-            model, config, opts, session.Dialect, term, limit, offset, meta, resolvedVectorColumn, predicate, scope);
+            model, config, opts, session.Dialect, term, limit, offset, meta, resolvedVectorColumn, predicate, scope, sortSql);
 
         var executionParams = fragment.Parameters.ToList();
         if (scope is { } sc)
