@@ -57,6 +57,11 @@ public Task<CursorResult<Product>> Stream(
 }
 ```
 
+With `q`, results are in rank order unless `sort` is given: an explicit `sort` wins. Trigram and
+full-text sort every match; vector and hybrid sort a fixed window of the most relevant rows
+(`WithSortedSearchCandidateLimit`, default 1000), see
+[vector-search.md](vector-search.md#sorting-results).
+
 Field names in `filter` / `sort` are CLR property names (PascalCase). Filter operators: `eq`,
 `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in` (comma-separated list, e.g.
 `filter=Category:in:tools,garden`), `isnull`, `notnull` (no value, e.g. `filter=DeletedAt:isnull`).
@@ -110,7 +115,7 @@ would add an `IFerretQueryService` that builds a `DapperSession` per call, mirro
 | `q`          | both       | Full-text / trigram search term |
 | `fields`     | both       | Property names to search: comma-separated and/or repeated (`fields=Name,Sku`) |
 | `filter`     | both       | `Field:op:value`, repeatable. Ops: `eq`, `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in`, `isnull`, `notnull` (`isnull`/`notnull` take no value: `field:isnull`) |
-| `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable |
+| `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable. Wins over rank when `q` is set |
 | `limit`      | both       | Page size; `400` if above the configured max |
 | `page`       | offset     | 1-based page number |
 | `count`      | offset     | `false` to skip the total-count query; anything other than `true`/`false` is `400` |
@@ -126,6 +131,18 @@ Offset → `OffsetResult<T>` (`items`, `limit`, `page`, `totalCount`, `hasMore`,
 Cursor → `CursorResult<T>` (`items`, `limit`, `nextCursor`, `prevCursor`, `hasMore`,
 `hasPrev`). Feed `nextCursor` back as `after`, `prevCursor` as `before`. An invalid or tampered
 token returns `400 Problem`.
+
+### Error handling
+
+A request fault (bad operator, unsortable field, unparseable value, ...) throws
+`FerretQueryException`. `MapFerret` and `AddFerretMvcBinding` (via `FerretProblemDetailsFilter`)
+turn it into a `400` ProblemDetails whose `field` extension is the wire name.
+
+An app that catches the exception itself sees the same spelling: `Field` is the name the caller
+sent (`display_title` under snake_case), and `PropertyName` is the CLR property
+(`DisplayTitle`), or `null` when the fault is not about an entity property. Parameter faults
+(`q`, `sort`, `limit`, ...) keep the parameter name in `Field`. Only queries built by
+`ToPagedQuery` carry the mapping; a `PagedQuery` you build yourself reports property names.
 
 ### Sibling routes & OpenAPI
 

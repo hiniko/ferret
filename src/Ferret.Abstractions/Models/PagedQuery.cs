@@ -24,6 +24,14 @@ public sealed record PagedQuery<T, TKey>
 
     public IReadOnlyList<string> SearchFields { get; init; } = [];
 
+    /// <summary>
+    /// Result order, applied in sequence with the key as the final tiebreaker. Fields must be
+    /// <c>[Sortable]</c>. With <see cref="Search"/> set, an explicit sort wins over rank (rank
+    /// becomes the tiebreaker before the key); empty means rank order. Trigram and full-text
+    /// sort every match. Vector and hybrid have no match threshold, so they sort a fixed window
+    /// of the most relevant rows (<c>FerretOptions.WithSortedSearchCandidateLimit</c>, default
+    /// 1000): <c>TotalCount</c> is the window size and pages past it are empty.
+    /// </summary>
     public IReadOnlyList<SortClause> Sort { get; init; } = [];
     public IReadOnlyList<FilterClause> Filter { get; init; } = [];
 
@@ -32,7 +40,15 @@ public sealed record PagedQuery<T, TKey>
     /// clause in <see cref="Filter"/> targeting the same field is REPLACED, not combined. Use for
     /// restrictions a caller must not be able to widen or escape — tenant scoping, soft-delete,
     /// permission boundaries — so a hostile <c>?filter=TenantId:eq:other</c> cannot take effect.
+    /// <para>
+    /// Trusted server clauses: like base filters they skip the <c>[Filterable]</c> check and the
+    /// per-property operator restriction, so they may target any mapped property. Set them in
+    /// server code only and never copy caller input into them: a caller-chosen clause here could
+    /// probe columns <c>[Filterable]</c> keeps private. JSON never sets this
+    /// (<see cref="JsonIgnoreAttribute"/>), so a query bound from a request body cannot inject one.
+    /// </para>
     /// </summary>
+    [JsonIgnore]
     public IReadOnlyList<FilterClause> AuthoritativeFilter { get; init; } = [];
 
     /// <summary>
@@ -79,4 +95,13 @@ public sealed record PagedQuery<T, TKey>
     /// </summary>
     [JsonIgnore]
     public IReadOnlyCollection<string> DisabledBaseFilters { get; init; } = [];
+
+    /// <summary>
+    /// Maps a property name to the wire name the caller used, so a <see cref="FerretQueryException"/>
+    /// the engine raises about a field reports <see cref="FerretQueryException.Field"/> as the wire name
+    /// and keeps the CLR name in <see cref="FerretQueryException.PropertyName"/>. Set by the API-layer
+    /// query DTOs; null for code-built queries, whose faults keep the property name. Never bound from JSON.
+    /// </summary>
+    [JsonIgnore]
+    public Func<string, string>? WireFieldName { get; init; }
 }

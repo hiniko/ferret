@@ -44,6 +44,7 @@ public sealed record CursorApiQuery : PaginationParameters
             SearchFields = FieldNameTranslator.SearchFields<T>(FieldNames, Fields),
             Sort = FieldNameTranslator.Sorts<T>(FieldNames, Sort),
             Filter = FieldNameTranslator.Filters<T>(FieldNames, Filter),
+            WireFieldName = FieldNameTranslator.WireName(FieldNames),
             AuthoritativeFilter = authoritativeFilters,
             Cursor = After ?? Before,
             CursorDirection = direction,

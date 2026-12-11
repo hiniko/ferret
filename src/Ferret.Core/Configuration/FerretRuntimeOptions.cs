@@ -14,4 +14,10 @@ public sealed class FerretRuntimeOptions
 
     /// <summary>How offset pages are numbered. Defaults to <see cref="PageNumbering.OneBased"/>.</summary>
     public PageNumbering PageNumbering { get; init; } = PageNumbering.OneBased;
+
+    /// <summary>
+    /// Relevance window a sorted vector or hybrid search orders and pages over. Defaults to 1000.
+    /// See <see cref="FerretOptions.WithSortedSearchCandidateLimit"/>.
+    /// </summary>
+    public int SortedSearchCandidateLimit { get; init; } = 1000;
 }

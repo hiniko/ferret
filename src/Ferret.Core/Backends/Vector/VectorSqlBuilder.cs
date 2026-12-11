@@ -30,6 +30,16 @@ internal sealed record VectorSqlContext
 
     /// <summary>Base table, already quoted and schema-qualified by the caller.</summary>
     public string? QuotedBaseTable { get; init; }
+
+    /// <summary>
+    /// Compiled caller sort against the base table aliased <c>e</c>, or <c>null</c> for
+    /// distance order. Vector search has no match threshold, so a sort orders the
+    /// <see cref="SortWindow"/> nearest rows, then pages them (issue #31).
+    /// </summary>
+    public string? SortSql { get; init; }
+
+    /// <summary>How many nearest rows a sorted search orders and pages over.</summary>
+    public int SortWindow { get; init; }
 }
 
 internal sealed class VectorSqlBuilder
@@ -105,6 +115,31 @@ internal sealed class VectorSqlBuilder
         // is a separate scalar subquery counting the full (unbounded, post-filter) candidate
         // set — one query, same WHERE clause, no LIMIT — matching the true totals the sibling
         // builders (TrigramSqlBuilder, FullTextSqlBuilder, HybridSqlBuilder) produce.
+        if (ctx.SortSql is { } sortSql)
+        {
+            // A fixed window of nearest rows (independent of the page, so pages stay disjoint),
+            // still an index-eligible ORDER BY <=> LIMIT; the outer query sorts and pages it.
+            // total_count is the window size. LEFT JOIN: the sort reads values, never filters.
+            var keyJoin = string.Join(" AND ", keyColumns.Select(k =>
+            {
+                var q = _dialect.QuoteIdentifier(k);
+                return $"e.{q} = knn.{q}";
+            }));
+            return new SearchSqlFragment($"""
+                {preSql}SELECT {outerKeyList}, COUNT(*) OVER() AS total_count
+                FROM (
+                    SELECT {innerKeyList}, s.{col} <=> ({ctx.QueryVectorParameterName})::vector AS distance
+                    FROM {sidecar} s
+                    WHERE {where}
+                    ORDER BY s.{col} <=> ({ctx.QueryVectorParameterName})::vector
+                    LIMIT {ctx.SortWindow}
+                ) knn
+                LEFT JOIN {ctx.QuotedBaseTable!} e ON {keyJoin}
+                ORDER BY {sortSql}, knn.distance, {outerKeyList}
+                LIMIT {ctx.Limit} OFFSET {ctx.Offset}
+                """, Array.Empty<KeyValuePair<string, object?>>());
+        }
+
         var sql = $"""
             {preSql}SELECT {outerKeyList}, (SELECT COUNT(*) FROM {sidecar} s WHERE {where}) AS total_count
             FROM (

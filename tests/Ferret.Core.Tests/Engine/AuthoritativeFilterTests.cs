@@ -25,12 +25,13 @@ public class AuthoritativeFilterTests
         [Filterable] public Guid TenantId { get; init; }
         [Filterable] public bool IsDeleted { get; init; }
         [Filterable] public string Status { get; init; } = "";
+        public Guid ParentId { get; init; }
     }
 
     private static readonly Guid Server = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid Attacker = Guid.Parse("22222222-2222-2222-2222-222222222222");
 
-    /// <summary>Mirrors what the engine does on entry, via the same public surface a caller uses.</summary>
+    /// <summary>Runs the engine's entry-point merge rule.</summary>
     private static PagedQuery<Doc, Guid> Merge(
         IReadOnlyList<FilterClause> caller,
         IReadOnlyList<FilterClause> authoritative)
@@ -41,12 +42,7 @@ public class AuthoritativeFilterTests
             Filter = caller,
             AuthoritativeFilter = authoritative,
         };
-
-        // The engine folds authoritative filters in at the entry point; reproduce that here so the
-        // test asserts on the merge rule itself rather than on SQL text.
-        var enforced = query.AuthoritativeFilter.Select(f => f.Field).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var merged = query.Filter.Where(f => !enforced.Contains(f.Field)).Concat(query.AuthoritativeFilter).ToList();
-        return query with { Filter = merged, AuthoritativeFilter = [] };
+        return FerretEngine.ApplyAuthoritativeFilters(query);
     }
 
     [Fact]
@@ -56,8 +52,8 @@ public class AuthoritativeFilterTests
             caller: [Filters.Eq(nameof(Doc.TenantId), Attacker)],
             authoritative: [Filters.Eq(nameof(Doc.TenantId), Server)]);
 
-        merged.Filter.Should().ContainSingle("the caller's clause is replaced, not added alongside");
-        merged.Filter[0].Value.Should().Be(Server.ToString());
+        merged.Filter.Should().BeEmpty("the caller's clause is replaced, not added alongside");
+        merged.AuthoritativeFilter.Should().ContainSingle().Which.Value.Should().Be(Server.ToString());
     }
 
     [Fact]
@@ -67,9 +63,8 @@ public class AuthoritativeFilterTests
             caller: [Filters.Eq(nameof(Doc.Status), "open")],
             authoritative: [Filters.Eq(nameof(Doc.TenantId), Server)]);
 
-        merged.Filter.Should().HaveCount(2);
-        merged.Filter.Should().Contain(f => f.Field == nameof(Doc.Status) && f.Value == "open");
-        merged.Filter.Should().Contain(f => f.Field == nameof(Doc.TenantId) && f.Value == Server.ToString());
+        merged.Filter.Should().ContainSingle(f => f.Field == nameof(Doc.Status) && f.Value == "open");
+        merged.AuthoritativeFilter.Should().ContainSingle(f => f.Field == nameof(Doc.TenantId) && f.Value == Server.ToString());
     }
 
     [Fact]
@@ -80,8 +75,7 @@ public class AuthoritativeFilterTests
             caller: [Filters.Eq("tenantid", Attacker)],
             authoritative: [Filters.Eq(nameof(Doc.TenantId), Server)]);
 
-        merged.Filter.Should().ContainSingle();
-        merged.Filter[0].Value.Should().Be(Server.ToString());
+        merged.Filter.Should().BeEmpty();
     }
 
     [Fact]
@@ -95,21 +89,19 @@ public class AuthoritativeFilterTests
             ],
             authoritative: [Filters.Eq(nameof(Doc.TenantId), Server)]);
 
-        merged.Filter.Should().ContainSingle("every caller clause on an enforced field is removed");
-        merged.Filter[0].Operator.Should().Be(FilterOperator.Equals);
-        merged.Filter[0].Value.Should().Be(Server.ToString());
+        merged.Filter.Should().BeEmpty("every caller clause on an enforced field is removed");
     }
 
     [Fact]
-    public void Authoritative_filter_is_cleared_after_merge()
+    public void Authoritative_filter_stays_out_of_the_caller_filter()
     {
         var merged = Merge(
             caller: [],
             authoritative: [Filters.Eq(nameof(Doc.TenantId), Server)]);
 
-        merged.AuthoritativeFilter.Should().BeEmpty(
-            "downstream consumers read Filter only; leaving both populated risks applying it twice");
-        merged.Filter.Should().ContainSingle();
+        merged.Filter.Should().BeEmpty(
+            "caller clauses compile with the [Filterable] check; server clauses travel separately, trusted");
+        merged.AuthoritativeFilter.Should().ContainSingle();
     }
 
     [Fact]
@@ -122,11 +114,27 @@ public class AuthoritativeFilterTests
             caller: [Filters.Eq(nameof(Doc.TenantId), Attacker)],
             authoritative: [Filters.Eq(nameof(Doc.TenantId), Server)]);
 
-        var fragment = PagedSqlBuilder.CompileFilter(merged.Filter[0], meta, 0, tableAlias: "e", parameterPrefix: "f");
+        var fragment = PagedSqlBuilder.CompileFilters(merged.Filter, merged.AuthoritativeFilter, meta, 0, "e", "f")!.Value;
 
         fragment.Sql.Should().Contain("tenant_id");
         fragment.Parameters.Should().ContainSingle();
         fragment.Parameters[0].Should().Be(Server, "the server's value is what reaches SQL, never the caller's");
+    }
+
+    [Fact]
+    public void Trusted_clause_may_target_a_non_filterable_property()
+    {
+        var registry = EntityRegistry.Build([typeof(Doc)], new SnakeCaseNamingStrategy());
+        var meta = EntityMetadata.From(registry.Get<Doc>(), new PostgresDialect());
+        var parent = Filters.Eq(nameof(Doc.ParentId), Server);
+
+        var fragment = PagedSqlBuilder.CompileFilters([], [parent], meta, 0, "e", "f")!.Value;
+        fragment.Sql.Should().Contain("parent_id");
+        fragment.Parameters.Should().ContainSingle().Which.Should().Be(Server);
+
+        // The same clause from a caller is still a query fault (400).
+        var act = () => PagedSqlBuilder.CompileFilters([parent], [], meta);
+        act.Should().Throw<FerretQueryException>().WithMessage("*not filterable*");
     }
 
     [Fact]

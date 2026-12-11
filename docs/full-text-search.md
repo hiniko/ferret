@@ -132,6 +132,17 @@ The migration backfills per the group's `ReindexMode` (`Inline` / `Concurrent` /
 backfill only; ongoing freshness of joined columns is `[SearchJoin(Sync = ...)]`
 ([above](#joined-tables)).
 
+## Sorting results
+
+Without `sort`, search results come back in rank order. An explicit `sort` (`PagedQuery.Sort`,
+`?sort=Name:asc`) wins: trigram and full-text search order **every** match by the sort, then
+rank, then key, and page that. `TotalCount` is still the number of matches, and page 2 of an
+alphabetical list is the next rows alphabetically. Sort fields must be `[Sortable]`, as in
+browse; anything else is a 400.
+
+Hybrid search has no fixed match set, so a sort orders a window of the best fused results
+instead: see [Sorting vector and hybrid results](vector-search.md#sorting-results).
+
 ## Hybrid
 
 An entity that declares more than one backend on its searchable properties auto-routes to
