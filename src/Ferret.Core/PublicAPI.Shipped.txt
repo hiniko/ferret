@@ -198,8 +198,6 @@ Ferret.Core.Engine.Cursor.CursorPayload.Offset.get -> int?
 Ferret.Core.Engine.Cursor.CursorPayload.Offset.init -> void
 Ferret.Core.Engine.Cursor.CursorPayload.PrimaryKeys.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Ferret.Core.Engine.Cursor.CursorPayload.PrimaryKeys.init -> void
-Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.get -> System.Collections.Generic.IReadOnlyList<string!>!
-Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.init -> void
 Ferret.Core.Engine.Cursor.CursorPayload.Version.get -> int
 Ferret.Core.Engine.Cursor.CursorPayload.Version.init -> void
 Ferret.Core.Engine.Cursor.CursorPrimaryKey

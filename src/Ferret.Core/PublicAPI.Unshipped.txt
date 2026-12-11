@@ -1,1 +1,3 @@
 #nullable enable
+Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.get -> System.Collections.Generic.IReadOnlyList<string?>!
+Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.init -> void

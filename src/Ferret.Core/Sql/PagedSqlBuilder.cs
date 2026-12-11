@@ -205,22 +205,27 @@ internal static class PagedSqlBuilder
         if (cursor.SortKeys.Count > totalValues || cursor.PrimaryKeys.Count != meta.Key.Count)
             throw new InvalidCursorException(Invalid);
 
-        var sb = new StringBuilder();
         var parameters = new List<object?>();
         var cols = new string[totalValues];
         var ops = new char[totalValues];
+        // Placeholder per column; null when the anchor row's value was SQL NULL (binds nothing).
+        var placeholders = new string?[totalValues];
+        var nullable = new bool[totalValues];
         for (int i = 0; i < totalValues; i++)
         {
             cols[i] = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sortWithTiebreaker[i].Field]);
             // Forward past a descending column means "smaller"; Backward is the mirror.
             var desc = sortWithTiebreaker[i].Direction == SortDirection.Descending;
             ops[i] = (direction == CursorDirection.Forward) != desc ? '>' : '<';
-            string raw;
+            string? raw;
             Type clr;
             if (i < cursor.SortKeys.Count)
             {
                 raw = cursor.SortKeys[i];
                 clr = meta.ClrTypeByPropertyName[sortWithTiebreaker[i].Field];
+                // ponytail: every reference type counts as nullable, so string sorts lose the row-value
+                // form below; read NullabilityInfoContext into the metadata if a profile shows it matters.
+                nullable[i] = !clr.IsValueType || Nullable.GetUnderlyingType(clr) is not null;
             }
             else
             {
@@ -231,35 +236,50 @@ internal static class PagedSqlBuilder
                 raw = cursor.PrimaryKeys[keyIndex];
                 clr = meta.Key[keyIndex].ClrType;
             }
+            if (raw is null)
+            {
+                if (!nullable[i]) throw new InvalidCursorException(Invalid);
+                continue;
+            }
             try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true)); }
             catch (FerretQueryException)
             {
                 throw new InvalidCursorException(Invalid);
             }
+            placeholders[i] = $"@p{parameterIndex + parameters.Count - 1}";
         }
 
-        if (ops.All(o => o == ops[0]))
+        string sql;
+        if (ops.All(o => o == ops[0]) && !nullable.Contains(true))
         {
-            // Uniform direction: one row-value comparison.
-            sb.Append('(').Append(string.Join(", ", cols)).Append(") ").Append(ops[0]).Append(" (");
-            sb.Append(string.Join(", ", Enumerable.Range(0, totalValues).Select(i => $"@p{parameterIndex + i}")));
-            sb.Append(')');
+            // Uniform direction over non-null columns: one row-value comparison.
+            sql = $"({string.Join(", ", cols)}) {ops[0]} ({string.Join(", ", placeholders)})";
         }
         else
         {
-            // Mixed directions (e.g. an ascending sort plus a descending key): expand lexicographically.
-            sb.Append('(');
+            // Lexicographic expansion. NULL is the largest value, matching the ORDER BY's
+            // NULLS LAST (ascending) / NULLS FIRST (descending), so nothing is "> NULL".
+            var disjuncts = new List<string>();
             for (int i = 0; i < totalValues; i++)
             {
-                if (i > 0) sb.Append(" OR ");
-                sb.Append('(');
-                for (int j = 0; j < i; j++) sb.Append(cols[j]).Append(" = @p").Append(parameterIndex + j).Append(" AND ");
-                sb.Append(cols[i]).Append(' ').Append(ops[i]).Append(" @p").Append(parameterIndex + i).Append(')');
+                var cmp = (placeholders[i], ops[i]) switch
+                {
+                    (null, '>') => null,
+                    (null, _) => $"{cols[i]} IS NOT NULL",
+                    (var p, '>') when nullable[i] => $"({cols[i]} > {p} OR {cols[i]} IS NULL)",
+                    (var p, var op) => $"{cols[i]} {op} {p}",
+                };
+                if (cmp is null) continue;
+                if (i == 0 && cmp[0] == '(') { disjuncts.Add(cmp); continue; }
+                var terms = Enumerable.Range(0, i)
+                    .Select(j => placeholders[j] is { } p ? $"{cols[j]} = {p}" : $"{cols[j]} IS NULL")
+                    .Append(cmp);
+                disjuncts.Add($"({string.Join(" AND ", terms)})");
             }
-            sb.Append(')');
+            sql = disjuncts.Count == 0 ? "FALSE" : $"({string.Join(" OR ", disjuncts)})";
         }
 
-        return new SqlFragment(sb.ToString(), parameters, parameterIndex);
+        return new SqlFragment(sql, parameters, parameterIndex);
     }
 
     private static Exception Fault(bool fromWire, string field, string reason) =>

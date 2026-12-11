@@ -38,6 +38,14 @@ public class CursorTokenTests
     }
 
     [Fact]
+    public void Null_sort_key_round_trips()
+    {
+        var payload = new CursorPayload { SortKeys = ["a", null], PrimaryKeys = ["1"], Fingerprint = "fp" };
+        var decoded = CursorToken.Decode(CursorToken.Encode(payload));
+        decoded.SortKeys.Should().Equal("a", null);
+    }
+
+    [Fact]
     public void Round_trip_token_with_multiple_sort_keys()
     {
         var payload = new CursorPayload

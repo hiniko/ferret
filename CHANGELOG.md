@@ -25,12 +25,15 @@ Ferret is pre-1.0 — see `VERSIONING.md` for what that means for breaking chang
 - Removed: the vector short-page warning log.
 - **Breaking (behaviour):** hybrid search never counts: `TotalCount` is always null and `RequestTotalCount` is ignored. `HasMore` is taken from one extra fetched row, and the fused page is ordered by RRF score then key. `hnsw.ef_search` for the vector arm follows the same rule as single-backend vector search (raised to cover `offset + limit + 1`, capped at 1000), scoped or not. Consumer action: stop reading `TotalCount` on hybrid search.
 - `totalCount` is always present on the wire, `null` when uncounted, even under `WhenWritingNull`. The OpenAPI `count` text says counting is opt-in.
+- **Breaking:** `CursorPayload.SortKeys` is `IReadOnlyList<string?>`; `null` marks an anchor row whose sort value was SQL NULL (0.3.0 wrote `""`). The cursor version is unchanged, so a cursor minted by 0.3.0 at a NULL anchor fails once with 400 (`InvalidCursorException`) or, on a string column, pages on from `""` and may repeat rows. Consumer action: restart paging without a cursor; code that reads `SortKeys` handles null.
+- Keyset cursor ORDER BY spells out `NULLS LAST` (ascending) / `NULLS FIRST` (descending), Postgres's defaults. A user sort on a reference-type or `Nullable<T>` column takes the expanded OR predicate instead of the row-value comparison.
 
 ### Fixed
 
 - A past-the-end vector page no longer embeds the query twice.
 - The hybrid candidate depth no longer overflows at very large offsets.
 - The search cursor no longer reports `HasMore` (and a dead next cursor) on an exact last page.
+- Keyset cursors on nullable sort columns: NULLs sort last ascending and first descending, and paging walks through them forward and backward. Before, a nullable string column ended paging early and other nullable types failed with 400 on every next page.
 
 ## [0.3.0] - 2026-12-11
 

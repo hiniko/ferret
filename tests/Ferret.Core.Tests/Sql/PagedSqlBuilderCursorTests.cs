@@ -12,6 +12,7 @@ public class PagedSqlBuilderCursorTests
         public Guid Id { get; init; }
         [Filterable, Sortable]
         public string Name { get; init; } = "";
+        [Sortable] public int Rank { get; init; }
     }
 
     private static EntityMetadata Build()
@@ -26,12 +27,12 @@ public class PagedSqlBuilderCursorTests
         var meta = Build();
         var sort = new List<SortClause>
         {
-            new() { Field = "Name", Direction = SortDirection.Ascending },
+            new() { Field = "Rank", Direction = SortDirection.Ascending },
             new() { Field = "Id", Direction = SortDirection.Ascending },
         };
         var cursor = new CursorPayload
         {
-            SortKeys = ["Brass Hammer"],
+            SortKeys = ["7"],
             PrimaryKeys = [Guid.NewGuid().ToString("N")],
             Fingerprint = "fp",
         };
@@ -39,7 +40,7 @@ public class PagedSqlBuilderCursorTests
         var fragment = PagedSqlBuilder.BuildCursorPredicate(
             meta, sort, cursor, CursorDirection.Forward, parameterIndex: 0);
 
-        fragment.Sql.Should().Contain("(\"name\", \"id\") > (");
+        fragment.Sql.Should().Contain("(\"rank\", \"id\") > (");
         fragment.Sql.Should().NotContain("<");
         fragment.Parameters[^1].Should().BeOfType<Guid>();
     }
@@ -50,12 +51,12 @@ public class PagedSqlBuilderCursorTests
         var meta = Build();
         var sort = new List<SortClause>
         {
-            new() { Field = "Name", Direction = SortDirection.Ascending },
+            new() { Field = "Rank", Direction = SortDirection.Ascending },
             new() { Field = "Id", Direction = SortDirection.Ascending },
         };
         var cursor = new CursorPayload
         {
-            SortKeys = ["Brass Hammer"],
+            SortKeys = ["7"],
             PrimaryKeys = [Guid.NewGuid().ToString("N")],
             Fingerprint = "fp",
         };
@@ -63,7 +64,7 @@ public class PagedSqlBuilderCursorTests
         var fragment = PagedSqlBuilder.BuildCursorPredicate(
             meta, sort, cursor, CursorDirection.Backward, parameterIndex: 0);
 
-        fragment.Sql.Should().Contain("(\"name\", \"id\") < (");
+        fragment.Sql.Should().Contain("(\"rank\", \"id\") < (");
         fragment.Parameters[^1].Should().BeOfType<Guid>();
     }
 
@@ -120,6 +121,7 @@ public class PagedSqlBuilderCursorTests
                 ["Region"] = "region",
                 ["Sku"] = "sku",
                 ["Name"] = "name",
+                ["Rank"] = "rank",
             },
             ClrTypeByPropertyName = new Dictionary<string, Type>
             {
@@ -127,9 +129,10 @@ public class PagedSqlBuilderCursorTests
                 ["Region"] = typeof(int),
                 ["Sku"] = typeof(string),
                 ["Name"] = typeof(string),
+                ["Rank"] = typeof(int),
             },
             Filterable = new Dictionary<string, FilterableAttribute>(),
-            Sortable = new HashSet<string> { "TenantId", "Region", "Sku", "Name" },
+            Sortable = new HashSet<string> { "TenantId", "Region", "Sku", "Name", "Rank" },
             Dialect = new PostgresDialect(),
         };
     }
@@ -140,14 +143,14 @@ public class PagedSqlBuilderCursorTests
         var meta = BuildComposite(2);
         var sort = new List<SortClause>
         {
-            new() { Field = "Name", Direction = SortDirection.Ascending },
+            new() { Field = "Rank", Direction = SortDirection.Ascending },
             new() { Field = "TenantId", Direction = SortDirection.Ascending },
             new() { Field = "Region", Direction = SortDirection.Ascending },
         };
         var tenant = Guid.NewGuid();
         var cursor = new CursorPayload
         {
-            SortKeys = ["Brass Hammer"],
+            SortKeys = ["50"],
             PrimaryKeys = [tenant.ToString("N"), "42"],
             Fingerprint = "fp",
         };
@@ -155,9 +158,9 @@ public class PagedSqlBuilderCursorTests
         var fragment = PagedSqlBuilder.BuildCursorPredicate(
             meta, sort, cursor, CursorDirection.Forward, parameterIndex: 0);
 
-        fragment.Sql.Should().Contain("(\"name\", \"tenant_id\", \"region\") > (");
+        fragment.Sql.Should().Contain("(\"rank\", \"tenant_id\", \"region\") > (");
         fragment.Parameters.Should().HaveCount(3);
-        fragment.Parameters[0].Should().Be("Brass Hammer");
+        fragment.Parameters[0].Should().Be(50);
         fragment.Parameters[1].Should().Be(tenant);
         fragment.Parameters[2].Should().Be(42);
     }
@@ -168,7 +171,7 @@ public class PagedSqlBuilderCursorTests
         var meta = BuildComposite(3);
         var sort = new List<SortClause>
         {
-            new() { Field = "Name", Direction = SortDirection.Ascending },
+            new() { Field = "Rank", Direction = SortDirection.Ascending },
             new() { Field = "TenantId", Direction = SortDirection.Ascending },
             new() { Field = "Region", Direction = SortDirection.Ascending },
             new() { Field = "Sku", Direction = SortDirection.Ascending },
@@ -176,7 +179,7 @@ public class PagedSqlBuilderCursorTests
         var tenant = Guid.NewGuid();
         var cursor = new CursorPayload
         {
-            SortKeys = ["Brass Hammer"],
+            SortKeys = ["50"],
             PrimaryKeys = [tenant.ToString("N"), "7", "ABC-123"],
             Fingerprint = "fp",
         };
@@ -184,7 +187,7 @@ public class PagedSqlBuilderCursorTests
         var fragment = PagedSqlBuilder.BuildCursorPredicate(
             meta, sort, cursor, CursorDirection.Forward, parameterIndex: 0);
 
-        fragment.Sql.Should().Contain("(\"name\", \"tenant_id\", \"region\", \"sku\") > (");
+        fragment.Sql.Should().Contain("(\"rank\", \"tenant_id\", \"region\", \"sku\") > (");
         fragment.Parameters.Should().HaveCount(4);
         fragment.Parameters[1].Should().Be(tenant);
         fragment.Parameters[2].Should().Be(7);
@@ -196,34 +199,34 @@ public class PagedSqlBuilderCursorTests
     {
         var meta = BuildComposite(2);
         var tenant = Guid.NewGuid();
-        var cursor = new CursorPayload { SortKeys = ["x"], PrimaryKeys = [tenant.ToString("N"), "1"], Fingerprint = "fp" };
+        var cursor = new CursorPayload { SortKeys = ["50"], PrimaryKeys = [tenant.ToString("N"), "1"], Fingerprint = "fp" };
         SortClause S(string f, SortDirection d) => new() { Field = f, Direction = d };
 
         var desc = PagedSqlBuilder.BuildCursorPredicate(meta,
-            [S("Name", SortDirection.Descending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            [S("Rank", SortDirection.Descending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
             cursor, CursorDirection.Forward, 0);
         desc.Sql.Should().Contain(") < (");
 
         var mixed = PagedSqlBuilder.BuildCursorPredicate(meta,
-            [S("Name", SortDirection.Ascending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            [S("Rank", SortDirection.Ascending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
             cursor, CursorDirection.Forward, 0);
-        mixed.Sql.Should().Contain("(\"name\" = @p0 AND \"tenant_id\" = @p1 AND \"region\" < @p2)");
+        mixed.Sql.Should().Contain("(\"rank\" = @p0 AND \"tenant_id\" = @p1 AND \"region\" < @p2)");
 
         var back = PagedSqlBuilder.BuildCursorPredicate(meta,
-            [S("Name", SortDirection.Descending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            [S("Rank", SortDirection.Descending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
             cursor, CursorDirection.Backward, 0);
         back.Sql.Should().Contain(") > (");
 
         var backMixed = PagedSqlBuilder.BuildCursorPredicate(meta,
-            [S("Name", SortDirection.Ascending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
+            [S("Rank", SortDirection.Ascending), S("TenantId", SortDirection.Descending), S("Region", SortDirection.Descending)],
             cursor, CursorDirection.Backward, 0);
-        backMixed.Sql.Should().Contain("(\"name\" < @p0) OR (\"name\" = @p0 AND \"tenant_id\" > @p1) OR (\"name\" = @p0 AND \"tenant_id\" = @p1 AND \"region\" > @p2)");
+        backMixed.Sql.Should().Contain("(\"rank\" < @p0) OR (\"rank\" = @p0 AND \"tenant_id\" > @p1) OR (\"rank\" = @p0 AND \"tenant_id\" = @p1 AND \"region\" > @p2)");
 
         var asc = PagedSqlBuilder.BuildCursorPredicate(meta,
-            [S("Name", SortDirection.Ascending), S("TenantId", SortDirection.Ascending), S("Region", SortDirection.Ascending)],
+            [S("Rank", SortDirection.Ascending), S("TenantId", SortDirection.Ascending), S("Region", SortDirection.Ascending)],
             cursor, CursorDirection.Backward, 0);
         asc.Sql.Should().Contain(") < (");
-        mixed.Sql.Should().Contain("(\"name\" > @p0) OR (\"name\" = @p0 AND \"tenant_id\" < @p1)");
+        mixed.Sql.Should().Contain("(\"rank\" > @p0) OR (\"rank\" = @p0 AND \"tenant_id\" < @p1)");
     }
 
     [Fact]
@@ -247,5 +250,69 @@ public class PagedSqlBuilderCursorTests
             meta, sort, cursor, CursorDirection.Forward, parameterIndex: 0);
 
         act.Should().Throw<Ferret.Abstractions.Models.FerretQueryException>().Which.Field.Should().Be("cursor");
+    }
+    [SearchableEntity]
+    private sealed class Scored : ISearchableEntity<int>
+    {
+        public int Id { get; init; }
+        [Sortable] public int? Score { get; init; }
+    }
+
+    private static (EntityMetadata Meta, IReadOnlyList<SortClause> Sort) BuildScored(SortDirection dir)
+    {
+        var reg = EntityRegistry.Build([typeof(Scored)], new SnakeCaseNamingStrategy());
+        var meta = EntityMetadata.From(reg.Get<Scored>(), new PostgresDialect());
+        return (meta, PagedSqlBuilder.EnsureTiebreaker(meta, [new SortClause { Field = "Score", Direction = dir }]));
+    }
+
+    [Fact]
+    public void Null_anchor_forward_asc_seeks_within_nulls()
+    {
+        var (meta, sort) = BuildScored(SortDirection.Ascending);
+        var cursor = new CursorPayload { SortKeys = [null], PrimaryKeys = ["5"], Fingerprint = "fp" };
+
+        var fragment = PagedSqlBuilder.BuildCursorPredicate(meta, sort, cursor, CursorDirection.Forward, 0);
+
+        fragment.Sql.Should().Contain("\"score\" IS NULL AND \"id\" > @p0");
+        fragment.Sql.Should().NotContain("\"score\" >");
+        fragment.Parameters.Should().Equal(5);
+    }
+
+    [Fact]
+    public void Value_anchor_forward_asc_includes_nulls()
+    {
+        var (meta, sort) = BuildScored(SortDirection.Ascending);
+        var cursor = new CursorPayload { SortKeys = ["3"], PrimaryKeys = ["5"], Fingerprint = "fp" };
+
+        var fragment = PagedSqlBuilder.BuildCursorPredicate(meta, sort, cursor, CursorDirection.Forward, 0);
+
+        fragment.Sql.Should().Contain("(\"score\" > @p0 OR \"score\" IS NULL)");
+        fragment.Sql.Should().Contain("\"score\" = @p0 AND \"id\" > @p1");
+        fragment.Parameters.Should().Equal(3, 5);
+    }
+
+    [Fact]
+    public void Null_anchor_forward_desc_moves_to_values()
+    {
+        var (meta, sort) = BuildScored(SortDirection.Descending);
+        var cursor = new CursorPayload { SortKeys = [null], PrimaryKeys = ["5"], Fingerprint = "fp" };
+
+        var fragment = PagedSqlBuilder.BuildCursorPredicate(meta, sort, cursor, CursorDirection.Forward, 0);
+
+        fragment.Sql.Should().Contain("\"score\" IS NOT NULL");
+        fragment.Sql.Should().Contain("\"score\" IS NULL AND \"id\" < @p0");
+        fragment.Parameters.Should().Equal(5);
+    }
+
+    [Fact]
+    public void String_sort_takes_the_null_aware_form()
+    {
+        var meta = Build();
+        var sort = PagedSqlBuilder.EnsureTiebreaker(meta, [new SortClause { Field = "Name", Direction = SortDirection.Ascending }]);
+        var cursor = new CursorPayload { SortKeys = ["Brass Hammer"], PrimaryKeys = [Guid.NewGuid().ToString("N")], Fingerprint = "fp" };
+
+        var fragment = PagedSqlBuilder.BuildCursorPredicate(meta, sort, cursor, CursorDirection.Forward, 0);
+
+        fragment.Sql.Should().Be("((\"name\" > @p0 OR \"name\" IS NULL) OR (\"name\" = @p0 AND \"id\" > @p1))");
     }
 }
