@@ -13,6 +13,14 @@ public class FerretQueryException : ArgumentException
     {
     }
 
+    /// <summary>The 0.4.0 shape: an unclassified fault on <paramref name="field"/>, mapped from <paramref name="propertyName"/>.</summary>
+    [Obsolete("Build a FerretFault and use FerretQueryException(FerretFault, Exception?), then set PropertyName.")]
+    public FerretQueryException(string? field, string reason, string? propertyName, Exception? innerException = null)
+        : this(new FerretFault("", field, FerretFaultKind.Other, null, reason), innerException)
+    {
+        PropertyName = propertyName;
+    }
+
     public FerretQueryException(FerretFault fault)
         : this(fault, null)
     {
@@ -50,6 +58,9 @@ public class FerretQueryException : ArgumentException
 
     // Set once an IFerretFaultHandler has seen this fault, so a later boundary does not ask again.
     internal bool Handled { get; set; }
+
+    // Set when the engine already put Field in the caller's spelling: error mapping must not re-case it.
+    internal bool WireSpelled { get; set; }
 
     internal static string? FieldOrParameter(FerretFault fault)
         => fault.Field ?? (fault.Parameter.Length == 0 ? null : fault.Parameter);

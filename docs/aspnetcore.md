@@ -200,8 +200,10 @@ public sealed class MyFaultHandler : IFerretFaultHandler
 It is called once per fault (a singleton from DI), where the engine's search methods let a
 `FerretQueryException` out and where `MapFerret` / `FerretProblemDetailsFilter` would write the
 ProblemDetails. A returned exception is thrown instead of Ferret's, and over HTTP it propagates
-to the app's own exception handling rather than becoming Ferret's `400`. Returning `null` keeps the
-default behaviour.
+to the app's own exception handling rather than becoming Ferret's `400`. Returning a
+`FerretQueryException` rewords the fault instead (e.g. `new FerretQueryException(fault with
+{ Message = ... })`): it is still a `400` ProblemDetails, built from the returned fault. Returning
+`null` keeps the default behaviour.
 
 ### Sibling routes & OpenAPI
 

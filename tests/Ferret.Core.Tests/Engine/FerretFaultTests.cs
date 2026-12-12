@@ -108,6 +108,50 @@ public sealed class FerretFaultTests
     }
 
     [Fact]
+    public async Task Unknown_search_field_reports_the_raw_value_sent()
+    {
+        var ex = await Offset(Q with
+        {
+            Search = "x",
+            SearchFields = ["fooBar"],
+            WireFieldName = System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName,
+        });
+        (ex.Parameter, ex.Field, ex.PropertyName).Should().Be(("fields", "fooBar", null));
+    }
+
+    [Fact]
+    public async Task Unsearchable_mapped_search_field_reports_its_wire_spelling()
+    {
+        var ex = await Offset(Q with
+        {
+            Search = "x",
+            SearchFields = ["Status"],
+            WireFieldName = System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName,
+        });
+        (ex.Parameter, ex.Field, ex.PropertyName).Should().Be(("fields", "status", "Status"));
+    }
+
+    [Fact]
+    public async Task Multi_search_unknown_type_names_only_the_callers_value()
+    {
+        var table = EntityRegistry.Build([typeof(Doc)], new SnakeCaseNamingStrategy()).Get<Doc>().TableName;
+        var query = new MultiSearchQuery
+        {
+            Search = "x",
+            Types = ["nope"],
+            Entities = [new MultiSearchEntityDefinition
+            {
+                EntityType = typeof(Doc),
+                Projection = (System.Linq.Expressions.Expression<Func<Doc, string>>)(d => d.Title),
+            }],
+        };
+        var ex = (await FluentActions.Awaiting(() => Engine().MultiSearchAsync(new Session(), query))
+            .Should().ThrowAsync<FerretQueryException>()).Which;
+        (ex.Parameter, ex.Kind, ex.Fault.Value).Should().Be(("types", FerretFaultKind.InvalidValue, "nope"));
+        ex.Message.Should().Contain("nope").And.NotContain(table);
+    }
+
+    [Fact]
     public async Task Handler_replaces_the_exception()
     {
         var handler = new Handler(f => new Replaced(f));

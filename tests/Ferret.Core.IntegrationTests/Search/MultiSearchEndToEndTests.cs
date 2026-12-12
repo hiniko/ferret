@@ -206,11 +206,12 @@ public class MultiSearchEndToEndTests
 
         subset.Groups.Should().ContainSingle().Which.EntityType.Should().Be("ms_books");
 
-        await FluentActions.Awaiting(() => engine.MultiSearchAsync(session, q => q
+        (await FluentActions.Awaiting(() => engine.MultiSearchAsync(session, q => q
                 .Search("moby")
                 .Types("nope")
                 .Entity<Author>(a => new Author { Name = a.Name })))
-            .Should().ThrowAsync<ArgumentException>().WithMessage("*nope*ms_authors*");
+            .Should().ThrowAsync<ArgumentException>()).Which.Message.Should()
+            .Contain("nope").And.NotContain("ms_authors", "#56: the fault must not list table names");
     }
 
     [Fact]

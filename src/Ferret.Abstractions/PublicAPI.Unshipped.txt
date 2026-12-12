@@ -6,6 +6,7 @@ Ferret.Abstractions.Search.SearchContext.IncludeTotalCount.init -> void
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.WireFieldName.get -> System.Func<string!, string!>?
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.WireFieldName.init -> void
 Ferret.Abstractions.Models.FerretQueryException.PropertyName.get -> string?
+Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(string? field, string! reason, string? propertyName, System.Exception? innerException = null) -> void
 Ferret.Abstractions.Attributes.JoinSyncMode
 Ferret.Abstractions.Attributes.JoinSyncMode.Inline = 1 -> Ferret.Abstractions.Attributes.JoinSyncMode
 Ferret.Abstractions.Attributes.JoinSyncMode.Queued = 0 -> Ferret.Abstractions.Attributes.JoinSyncMode

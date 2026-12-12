@@ -19,8 +19,12 @@ public sealed class FerretProblemDetailsFilter : IExceptionFilter
 
         var services = context.HttpContext.RequestServices;
         var names = services.GetService(typeof(IFerretFieldNameResolver)) as IFerretFieldNameResolver;
-        var fault = FerretProblems.WireFault(ex, names);
-        if (FerretProblems.Replacement(services, ex, fault) is { } replacement)
+        FerretFault fault;
+        try
+        {
+            fault = FerretProblems.Handle(services, ex, FerretProblems.WireFault(ex, names));
+        }
+        catch (Exception replacement)
         {
             // Unhandled: MVC rethrows the context's exception, now the handler's.
             context.Exception = replacement;

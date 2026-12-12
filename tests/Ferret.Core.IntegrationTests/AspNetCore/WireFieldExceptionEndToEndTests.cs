@@ -35,7 +35,7 @@ public sealed class WireFieldExceptionEndToEndTests
     public sealed class WfBook : ISearchableEntity<Guid>
     {
         public Guid Id { get; init; }
-        [Filterable(Operators = [FilterOperator.Equals])] public string DisplayTitle { get; init; } = "";
+        [Searchable, Filterable(Operators = [FilterOperator.Equals])] public string DisplayTitle { get; init; } = "";
         [Filterable, Sortable] public int ReleaseYear { get; init; }
     }
 
@@ -121,7 +121,7 @@ public sealed class WireFieldExceptionEndToEndTests
         { "filter=nope:eq:x", "filter", "unknownField", "nope" },
         { "filter=nofield", "filter", "malformed", "filter" },
         { "filter=display_title:like:x", "filter", "unknownOperator", "display_title" },
-        { "q=x", "q", "notSearchable", "q" },
+        { "q=x&fields=fooBar", "fields", "notSearchable", "fooBar" }, // raw value, not re-cased to foo_bar
         { "limit=0", "limit", "outOfRange", "limit" },
         { "limit=1&limit=2", "limit", "repeatedParameter", "limit" },
         { "count=maybe", "count", "invalidValue", "count" },
@@ -193,6 +193,26 @@ public sealed class WireFieldExceptionEndToEndTests
         var thrown = (await act.Should().ThrowAsync<AppFault>()).Which;
         thrown.Fault.Parameter.Should().Be("filter");
         thrown.Fault.Field.Should().Be(qs.Split('=', ':')[1]);
+        handler.Seen.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("filter=display_title:gt:x", "/min/books")]   // engine fault: the engine calls the handler
+    [InlineData("filter=nope:eq:x", "/min/books")]            // binding fault: ToResult calls it
+    [InlineData("filter=display_title:gt:x", "/wf/books-handled")]
+    [InlineData("filter=nope:eq:x", "/wf/books-handled")]
+    public async Task Handler_rewording_via_FerretQueryException_is_a_400_with_the_new_message(string qs, string path)
+    {
+        var handler = new CountingHandler(f => new FerretQueryException(f with { Message = "reworded" }));
+        var (app, _) = await StartAsync(handler);
+        await using var _ = app;
+
+        var response = await app.GetTestClient().GetAsync($"{path}?{qs}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("detail").GetString().Should().EndWith(": reworded");
+        body.GetProperty("parameter").GetString().Should().Be("filter");
         handler.Seen.Should().ContainSingle();
     }
 

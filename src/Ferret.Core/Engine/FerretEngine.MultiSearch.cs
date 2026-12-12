@@ -22,7 +22,7 @@ internal sealed partial class FerretEngine
         }
         catch (FerretQueryException ex)
         {
-            var surfaced = Surface(ex, null);
+            var surfaced = Surface(ex, null, null);
             if (surfaced == ex) throw;
             throw surfaced;
         }
@@ -87,10 +87,9 @@ internal sealed partial class FerretEngine
             var unknown = query.Types.Where(t => !known.Contains(t)).ToList();
             if (unknown.Count > 0)
             {
-                // Type names are the wire vocabulary here (each group's EntityType), not hidden schema.
+                // Only the caller's own values: listing the valid ones would name every table.
                 throw new FerretQueryException(new FerretFault("types", null, FerretFaultKind.InvalidValue,
-                    string.Join(",", unknown),
-                    $"unknown type(s): {string.Join(", ", unknown)}. Valid types: {string.Join(", ", known)}"));
+                    string.Join(",", unknown), $"unknown type(s): {string.Join(", ", unknown)}"));
             }
         }
 

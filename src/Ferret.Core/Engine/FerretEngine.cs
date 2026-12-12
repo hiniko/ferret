@@ -65,24 +65,34 @@ internal sealed partial class FerretEngine : IFerretEngine
         }
         catch (FerretQueryException ex)
         {
-            var surfaced = Surface(ex, query.WireFieldName);
+            var surfaced = Surface(ex, query.WireFieldName, typeof(T));
             if (surfaced == ex) throw;
             throw surfaced;
         }
     }
 
     /// <summary>
-    /// The one place a public entry point lets a <see cref="FerretQueryException"/> out: field faults
-    /// below name the property, so report the wire spelling the caller sent, then give the
-    /// <see cref="IFerretFaultHandler"/> (if any) the chance to replace the exception.
+    /// The one place a public entry point lets a <see cref="FerretQueryException"/> out: a field fault
+    /// that names a property of <paramref name="entityType"/> is reported in the wire spelling the
+    /// caller sent (any other field is already the caller's raw value), then the
+    /// <see cref="IFerretFaultHandler"/> (if any) may replace the exception.
     /// </summary>
-    private Exception Surface(FerretQueryException ex, Func<string, string>? toWire)
+    private Exception Surface(FerretQueryException ex, Func<string, string>? toWire, Type? entityType)
     {
-        if (toWire is not null && ex.Fault.Field is { } property && toWire(property) is var wire && wire != property)
+        if (toWire is not null && ex.Fault.Field is { } property && entityType?.GetProperty(property) is not null
+            && toWire(property) is var wire && wire != property)
             ex = new FerretQueryException(ex.Fault with { Field = wire }, ex) { PropertyName = property };
+        ex.WireSpelled |= toWire is not null;
         if (_faultHandler is null || ex.Handled) return ex;
         ex.Handled = true;
-        return _faultHandler.Handle(ex.Fault) ?? ex;
+        var replacement = _faultHandler.Handle(ex.Fault);
+        // A reworded FerretQueryException is the handler's answer: later boundaries must not ask again.
+        if (replacement is FerretQueryException reworded)
+        {
+            reworded.Handled = true;
+            reworded.WireSpelled = ex.WireSpelled;
+        }
+        return replacement ?? ex;
     }
 
     private async Task<OffsetResult<T>> SearchOffsetCoreAsync<T, TKey>(
@@ -173,7 +183,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         }
         catch (FerretQueryException ex)
         {
-            var surfaced = Surface(ex, query.WireFieldName);
+            var surfaced = Surface(ex, query.WireFieldName, typeof(T));
             if (surfaced == ex) throw;
             throw surfaced;
         }
