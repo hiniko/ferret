@@ -8,6 +8,7 @@ namespace Ferret.Core.Tests.Sql;
 public class PagedSqlBuilderTests
 {
     private enum Colour { Red = 1, Green = 2 }
+    [Flags] public enum Perms { Read = 1, Write = 2, Exec = 4 }
 
     [SearchableEntity]
     private sealed class Widget : ISearchableEntity<Guid>
@@ -20,6 +21,7 @@ public class PagedSqlBuilderTests
         [Filterable] public int Count { get; init; }
         [Filterable] public bool Flag { get; init; }
         [Filterable] public Colour Colour { get; init; }
+        [Filterable] public Perms Perm { get; init; }
         [Filterable] public DateTimeOffset? Seen { get; init; }
         [Filterable] public DateTime Stamp { get; init; }
         [Filterable(Operators = [FilterOperator.Equals])] public string Tag { get; init; } = "";
@@ -421,5 +423,29 @@ public class PagedSqlBuilderTests
         var act = () => PagedSqlBuilder.CompileFilter(
             new FilterClause { Field = "Colour", Operator = op, Value = value }, Build(), 0);
         act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("Colour");
+    }
+
+    [Theory]
+    [InlineData("Read", Perms.Read)]
+    [InlineData("read, WRITE", Perms.Read | Perms.Write)]
+    [InlineData("Read,Write,Exec", Perms.Read | Perms.Write | Perms.Exec)]
+    public void Flags_enum_filter_accepts_a_combo_of_defined_names(string value, Perms expected)
+    {
+        var f = PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Perm", Operator = FilterOperator.Equals, Value = value }, Build(), 0);
+        f.Parameters.Should().ContainSingle().Which.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("3")]
+    [InlineData("8")]
+    [InlineData("Read,8")]
+    [InlineData("Read,Nope")]
+    [InlineData("Read,")]
+    public void Flags_enum_filter_rejects_numbers_and_undefined_parts(string value)
+    {
+        var act = () => PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Perm", Operator = FilterOperator.Equals, Value = value }, Build(), 0);
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("Perm");
     }
 }

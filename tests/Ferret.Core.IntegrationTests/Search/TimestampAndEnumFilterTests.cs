@@ -44,7 +44,7 @@ public class TimestampAndEnumFilterTests
     public sealed class EnumDoc : ISearchableEntity<Guid>
     {
         [Sortable] public Guid Id { get; init; }
-        [Filterable] public State State { get; init; }
+        [Filterable, Sortable] public State State { get; init; }
     }
 
     private static readonly Guid[] Ids = [.. Enumerable.Range(1, 3).Select(i => Guid.Parse($"00000000-0000-0000-0000-00000000000{i}"))];
@@ -204,5 +204,35 @@ public class TimestampAndEnumFilterTests
             .Items.Select(i => i.Id).Should().Equal(Ids[1]);
         (await engine.SearchOffsetAsync<EnumDoc, Guid>(session, Q<EnumDoc>("State", FilterOperator.In, "Archive,Draft")))
             .Items.Select(i => i.Id).Should().Equal(Ids[0], Ids[2]);
+    }
+
+    [Fact]
+    public async Task Cursor_walk_sorted_on_native_enum_round_trips_the_anchor_name()
+    {
+        var (engine, session) = await SetupAsync();
+        await using var _ = session;
+        var seen = new List<Guid>();
+        string? cursor = null;
+        for (var guard = 0; guard < 10; guard++)
+        {
+            var r = await engine.SearchCursorAsync<EnumDoc, Guid>(session, new PagedQuery<EnumDoc, Guid>
+            {
+                Mode = PaginationMode.Cursor, Limit = 1, Cursor = cursor,
+                Sort = [new SortClause { Field = "State", Direction = SortDirection.Ascending }],
+            });
+            seen.AddRange(r.Items.Select(i => i.Id));
+            if (!r.HasMore) break;
+            cursor = r.NextCursor;
+        }
+        seen.Should().Equal(Ids[0], Ids[1], Ids[2]);
+    }
+
+    [Fact]
+    public async Task Native_enum_filter_rejects_a_number()
+    {
+        var (engine, session) = await SetupAsync();
+        await using var _ = session;
+        var act = () => engine.SearchOffsetAsync<EnumDoc, Guid>(session, Q<EnumDoc>("State", FilterOperator.Equals, "1"));
+        (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("State");
     }
 }
