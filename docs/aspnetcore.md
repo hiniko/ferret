@@ -113,7 +113,7 @@ would add an `IFerretQueryService` that builds a `DapperSession` per call, mirro
 | Parameter    | Applies to | Meaning |
 |--------------|------------|---------|
 | `q`          | both       | Full-text / trigram search term |
-| `fields`     | both       | Property names to search: comma-separated and/or repeated (`fields=Name,Sku`) |
+| `fields`     | both       | Property names to search: comma-separated and/or repeated (`fields=Name,Sku`). A name that is not a searchable field is `400` (`field: "fields"`) |
 | `filter`     | both       | `Field:op:value`, repeatable. Ops: `eq`, `neq`, `contains`, `gt`, `gte`, `lt`, `lte`, `in`, `isnull`, `notnull` (`isnull`/`notnull` take no value: `field:isnull`) |
 | `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable. Wins over rank when `q` is set |
 | `limit`      | both       | Page size; `400` if above the configured max |
@@ -124,6 +124,10 @@ would add an `IFerretQueryService` that builds a `DapperSession` per call, mirro
 
 Scalar parameters (`q`, `limit`, `page`, `count`, `after`, `before`) may be given once; a repeated key is `400`.
 `filter`, `sort` and `fields` may repeat.
+
+Enum filter values (`eq`, `neq`, `in`) are member names, matched case-insensitively
+(`filter=Colour:eq:green`). A number (`Colour:eq:2`) or an undefined name is `400` with `field`
+set to the filter field.
 
 ### Responses
 

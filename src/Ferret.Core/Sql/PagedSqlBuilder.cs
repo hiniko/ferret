@@ -272,7 +272,7 @@ internal static class PagedSqlBuilder
                 notNull[i] = false;
                 continue;
             }
-            try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true)); }
+            try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true, lenientEnum: true)); }
             catch (FerretQueryException)
             {
                 throw new InvalidCursorException(Invalid);
@@ -321,7 +321,7 @@ internal static class PagedSqlBuilder
             ? new FerretQueryException(field, reason)
             : new InvalidOperationException($"Server filter on '{field}': {reason}.");
 
-    private static object ConvertFilterValue(string raw, Type clrType, string field, bool fromWire)
+    private static object ConvertFilterValue(string raw, Type clrType, string field, bool fromWire, bool lenientEnum = false)
     {
         var u = Nullable.GetUnderlyingType(clrType) ?? clrType;
         try
@@ -346,9 +346,17 @@ internal static class PagedSqlBuilder
                 return DateTimeOffset.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).ToUniversalTime();
             if (u.IsEnum)
             {
-                return Enum.TryParse(u, raw, ignoreCase: true, out var v)
-                    ? v
-                    : throw new FormatException();
+                // Cursor anchors are server-written via ToString(): "Read, Write" or an undefined "7".
+                if (lenientEnum)
+                    return Enum.TryParse(u, raw, ignoreCase: true, out var v) ? v : throw new FormatException();
+                // Caller values: member names only (Enum.TryParse also takes "2" and undefined numbers).
+                // A [Flags] enum may combine defined names with commas.
+                var names = Enum.GetNames(u);
+                var parts = u.IsDefined(typeof(FlagsAttribute), false)
+                    ? raw.Split(',', StringSplitOptions.TrimEntries)
+                    : [raw];
+                var matched = parts.Select(x => names.FirstOrDefault(n => string.Equals(n, x, StringComparison.OrdinalIgnoreCase))).ToList();
+                return matched.All(n => n is not null) ? Enum.Parse(u, string.Join(',', matched)) : throw new FormatException();
             }
             return Convert.ChangeType(raw, u, CultureInfo.InvariantCulture)
                    ?? throw new FormatException();

@@ -6,6 +6,8 @@ namespace Ferret.Core.Tests.Sql;
 
 public class PagedSqlBuilderCursorTests
 {
+    [Flags] public enum Perms { Read = 1, Write = 2 }
+
     [SearchableEntity]
     private sealed class Widget : ISearchableEntity<Guid>
     {
@@ -13,6 +15,7 @@ public class PagedSqlBuilderCursorTests
         [Filterable, Sortable]
         public string Name { get; init; } = "";
         [Sortable] public int Rank { get; init; }
+        [Sortable] public Perms Perm { get; init; }
         [Sortable] public string? Nick { get; init; }
     }
 
@@ -421,6 +424,25 @@ public class PagedSqlBuilderCursorTests
     public void Oblivious_string_sort_takes_the_null_aware_form() =>
         ForwardSql<Oblivious>("Name", "Brass Hammer")
             .Should().Be("((\"name\" > @p0) OR (\"name\" IS NULL) OR (\"name\" = @p0 AND \"id\" > @p1))");
+
+    // FormatAnchor writes an enum with ToString(): "Read, Write" for a flags combo, "8" for an undefined value.
+    // Anchors are server-written, so they decode leniently even though caller filters are names-only.
+    [Theory]
+    [InlineData("Read, Write", Perms.Read | Perms.Write)]
+    [InlineData("8", (Perms)8)]
+    public void Cursor_anchor_decodes_flags_combo_and_undefined_enum_values(string anchor, Perms expected)
+    {
+        var payload = new CursorPayload { SortKeys = [anchor], PrimaryKeys = [Guid.NewGuid().ToString("N")], Fingerprint = "fp" };
+        var sort = new List<SortClause>
+        {
+            new() { Field = "Perm", Direction = SortDirection.Ascending },
+            new() { Field = "Id", Direction = SortDirection.Ascending },
+        };
+
+        var fragment = PagedSqlBuilder.BuildCursorPredicate(Build(), sort, payload, CursorDirection.Forward, 0);
+
+        fragment.Parameters[0].Should().Be(expected);
+    }
 }
 
 #nullable disable

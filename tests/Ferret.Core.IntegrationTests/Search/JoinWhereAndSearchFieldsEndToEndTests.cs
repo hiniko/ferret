@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Dapper;
 using Ferret.Abstractions;
+using Ferret.Abstractions.Models;
 using Ferret.Core.IntegrationTests.Fixtures;
 using Ferret.Hydration.Dapper;
 using FluentAssertions;
@@ -140,20 +141,25 @@ public class JoinWhereAndSearchFieldsEndToEndTests : IAsyncLifetime
         result.Items.Select(p => p.Id).Should().BeEquivalentTo([PWithLive]);
     }
 
-    [Fact]
-    public async Task SearchFields_with_only_unknown_names_returns_empty()
+    [Theory]
+    [InlineData("no_such_field")]
+    [InlineData("title,no_such_field")]
+    public async Task SearchFields_unknown_name_is_a_400_offset_and_cursor(string fields)
     {
         var engine = BuildEngine();
+        var names = fields.Split(',');
 
-        var result = await engine.SearchOffsetAsync<SjProduct, Guid>(NewSession(), new PagedQuery<SjProduct, Guid>
+        var offset = () => engine.SearchOffsetAsync<SjProduct, Guid>(NewSession(), new PagedQuery<SjProduct, Guid>
         {
-            Mode = PaginationMode.Offset,
-            Search = "coat",
-            SearchFields = ["no_such_field"],
-            Limit = 25,
+            Mode = PaginationMode.Offset, Search = "coat", SearchFields = names, Limit = 25,
+        });
+        var cursor = () => engine.SearchCursorAsync<SjProduct, Guid>(NewSession(), new PagedQuery<SjProduct, Guid>
+        {
+            Mode = PaginationMode.Cursor, Search = "coat", SearchFields = names, Limit = 25,
         });
 
-        result.Items.Should().BeEmpty();
+        (await offset.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("fields");
+        (await cursor.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("fields");
     }
 
     private DapperSession NewSession()
