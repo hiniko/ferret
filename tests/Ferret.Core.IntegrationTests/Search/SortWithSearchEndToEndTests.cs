@@ -171,6 +171,25 @@ public class SortWithSearchEndToEndTests
         (await SearchAsync<SDocHybrid>(sp, "reindexing", [NameDesc], limit: 2, page: 4)).Items.Should().BeEmpty();
     }
 
+    // A sorted page reads the same Window nearest rows whatever the page, so hnsw.ef_search is
+    // sized by the window: sized by the page it grows page by page and, with iterative scan off,
+    // moves the window. Window 6, ef 1: page 3 of 2 is 6 (window), never 7 (offset 4 + fetch 3).
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sorted_deep_page_sizes_ef_search_by_the_window_not_the_page(bool hybrid)
+    {
+        await SeedAsync();
+        await using var sp = BuildServices(efSearch: 1);
+        using var capture = new NpgsqlCommandCapture();
+
+        if (hybrid) await SearchAsync<SDocHybrid>(sp, "reindexing", [NameDesc], limit: 2, page: 3);
+        else await SearchAsync<SDocVec>(sp, "reindexing", [NameAsc], limit: 2, page: 3);
+
+        capture.Texts.Should().Contain(t => t.Contains($"SET LOCAL hnsw.ef_search = {Window};"))
+            .And.NotContain(t => t.Contains("SET LOCAL hnsw.ef_search = 7;"));
+    }
+
     private async Task<List<string>> WalkOffsetAsync<T>(
         ServiceProvider sp, string term, IReadOnlyList<SortClause> sort, int limit, int pages,
         Func<T, string> name, int expectedRows, bool counted)
@@ -202,7 +221,7 @@ public class SortWithSearchEndToEndTests
         _ => Task.FromResult<DbConnection>(new NpgsqlConnection(_fx.ConnectionString)),
         sp.GetRequiredService<ISqlDialect>());
 
-    private static ServiceProvider BuildServices()
+    private static ServiceProvider BuildServices(int? efSearch = null)
     {
         var sc = new ServiceCollection();
         sc.AddLogging();
@@ -210,7 +229,16 @@ public class SortWithSearchEndToEndTests
             .WithSortedSearchCandidateLimit(Window)
             .UseTrigramSearch()
             .UseFullTextSearch(ft => ft.DefaultConfig = "english")
-            .UseVectorSearch(v => v.UseEmbeddingProvider(_ => Provider))
+            .UseVectorSearch(v =>
+            {
+                v.UseEmbeddingProvider(_ => Provider);
+                if (efSearch is { } ef)
+                {
+                    v.EfSearch = ef;
+                    // The index path is the one that sets ef_search; Auto would exact-scan this tiny table.
+                    v.FilterStrategy = VectorFilterStrategy.AlwaysIndex;
+                }
+            })
             .UseHybridSearch(_ => { }));
         return sc.BuildServiceProvider();
     }
