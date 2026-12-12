@@ -1,15 +1,1 @@
 #nullable enable
-Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.get -> System.Collections.Generic.IReadOnlyList<string?>!
-Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.init -> void
-const Ferret.Core.Configuration.FerretOptions.MaxSortedSearchCandidateLimit = 100000 -> int
-Ferret.Core.Configuration.FerretOptions.WithSortedSearchCandidateLimit(int limit) -> Ferret.Core.Configuration.FerretOptions!
-Ferret.Core.Configuration.FerretRuntimeOptions.SortedSearchCandidateLimit.get -> int
-Ferret.Core.Configuration.FerretRuntimeOptions.SortedSearchCandidateLimit.init -> void
-Ferret.Core.Configuration.FerretFaultOptions
-Ferret.Core.Configuration.FerretFaultOptions.FerretFaultOptions() -> void
-Ferret.Core.Configuration.FerretFaultOptions.Use<T>() -> Ferret.Core.Configuration.FerretFaultOptions!
-Ferret.Core.Configuration.FerretOptions.Faults.get -> Ferret.Core.Configuration.FerretFaultOptions!
-Ferret.Core.Engine.EntityModel.NullableSortable.get -> System.Collections.Generic.IReadOnlyDictionary<string!, Ferret.Abstractions.Attributes.Nulls>!
-Ferret.Core.Engine.EntityModel.NullableSortable.init -> void
-Ferret.Core.Engine.IEntityNullabilitySource
-Ferret.Core.Engine.IEntityNullabilitySource.GetNullability(System.Collections.Generic.IEnumerable<System.Type!>! entityTypes) -> System.Collections.Generic.IReadOnlyDictionary<System.Type!, System.Collections.Generic.IReadOnlyDictionary<string!, bool>!>!
