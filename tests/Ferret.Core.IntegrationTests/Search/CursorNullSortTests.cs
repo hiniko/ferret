@@ -8,12 +8,13 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
+using static Ferret.Core.IntegrationTests.Search.NullableCursorRows;
 
 namespace Ferret.Core.IntegrationTests.Search;
 
 /// <summary>
-/// Issue #38: cursor walks over a nullable sort column must visit every row exactly once, in the
-/// order of the unpaged ORDER BY (Postgres default: NULLs last ascending, first descending).
+/// Browse half of the nullable-sort traversal matrix: every cursor walk over a column with a declared NULL
+/// placement visits each row exactly once, in the order of the unpaged <c>ORDER BY … NULLS FIRST|LAST</c>.
 /// </summary>
 [Collection("postgres")]
 public class CursorNullSortTests
@@ -22,122 +23,179 @@ public class CursorNullSortTests
 
     public CursorNullSortTests(PostgresFixture fx) => _fx = fx;
 
-    [SearchableEntity(Table = "cursor_nulls")]
-    public sealed class NullRow : ISearchableEntity<Guid>
+    [SearchableEntity(Table = "cursor_nonnull")]
+    public sealed class NonNullRow : ISearchableEntity<Guid>
     {
         public Guid Id { get; init; }
-        [Sortable] public int? Score { get; init; }
-        [Sortable] public string? Label { get; init; }
+        // No "" initializer: Dapper leaves a NULL column at the property's default, and the anchor must see NULL.
+        [Sortable] public string Title { get; init; } = null!;
     }
 
-    // 4 NULL scores, 3 NULL labels; duplicate scores so the second sort column decides.
-    private static readonly (int Seq, int? Score, string? Label)[] Rows =
-    [
-        (1, 10, "b"), (2, null, "a"), (3, 20, null), (4, 10, "a"), (5, null, null), (6, 30, "c"),
-        (7, 20, "b"), (8, null, "c"), (9, 10, null), (10, 40, "a"), (11, 20, "a"), (12, null, "b"),
-    ];
-
-    private static Guid IdOf(int seq) => Guid.Parse($"00000000-0000-0000-0000-{seq:D12}");
-
-    public static TheoryData<string> Sorts => new() { "Score+", "Score-", "Score+,Label-", "Score-,Label+", "Label+", "Label-" };
+    public static TheoryData<string, string, int> Matrix()
+    {
+        var data = new TheoryData<string, string, int>();
+        foreach (var entity in new[] { "Last", "First" })
+            foreach (var sort in new[] { "Due+", "Due-", "Due+,Grp-", "Grp+,Due+", "Grp-,Due-", "Grp+,Due-", "Due+,Id-" })
+                foreach (var limit in new[] { 1, 3 })
+                    data.Add(entity, sort, limit);
+        return data;
+    }
 
     [Theory]
-    [MemberData(nameof(Sorts))]
-    public async Task Forward_walk_visits_every_row_once_in_order_by_order(string sort)
+    [MemberData(nameof(Matrix))]
+    public async Task Forward_walk_visits_every_row_once_in_reference_order(string entity, string sort, int limit)
     {
-        var (engine, session) = await Setup();
+        var (engine, session) = await Setup(_fx.ConnectionString);
         await using var _ = session;
+        var seen = await Forward(engine, session, entity, sort, limit, cursor: null);
+        seen.Should().Equal(await Reference(entity, sort));
+    }
+
+    [Theory]
+    [MemberData(nameof(Matrix))]
+    public async Task Backward_walk_from_the_end_visits_every_row_once_in_reference_order(string entity, string sort, int limit)
+    {
+        var (engine, session) = await Setup(_fx.ConnectionString);
+        await using var _ = session;
+
+        var page = await Page(engine, session, entity, sort, limit, null, back: false);
+        for (var guard = 0; page.HasMore; guard++)
+        {
+            guard.Should().BeLessThan(40);
+            page = await Page(engine, session, entity, sort, limit, page.NextCursor, back: false);
+        }
 
         var seen = new List<Guid>();
-        string? cursor = null;
-        for (var guard = 0; guard < 20; guard++)
+        for (var guard = 0; ; guard++)
         {
-            var r = await engine.SearchCursorAsync<NullRow, Guid>(session, Q(sort, cursor));
-            seen.AddRange(r.Items.Select(i => i.Id));
-            if (!r.HasMore) break;
-            cursor = r.NextCursor;
+            guard.Should().BeLessThan(40);
+            seen.InsertRange(0, page.Ids);
+            if (!page.HasPrev) break;
+            page = await Page(engine, session, entity, sort, limit, page.PrevCursor, back: true);
         }
 
-        seen.Should().Equal(await ExpectedOrder(sort));
+        seen.Should().Equal(await Reference(entity, sort));
     }
 
     [Theory]
-    [MemberData(nameof(Sorts))]
-    public async Task Backward_walk_from_the_end_visits_every_row_once_in_order_by_order(string sort)
+    [MemberData(nameof(Matrix))]
+    public async Task Walk_from_a_null_anchor_continues_both_ways(string entity, string sort, int limit)
     {
-        var (engine, session) = await Setup();
-        await using var _ = session;
-
-        var page = await engine.SearchCursorAsync<NullRow, Guid>(session, Q(sort, null));
-        for (var guard = 0; page.HasMore && guard < 20; guard++)
-            page = await engine.SearchCursorAsync<NullRow, Guid>(session, Q(sort, page.NextCursor));
-
-        var seen = page.Items.Select(i => i.Id).ToList();
-        for (var guard = 0; page.HasPrev && guard < 20; guard++)
-        {
-            page = await engine.SearchCursorAsync<NullRow, Guid>(session, Q(sort, page.PrevCursor, back: true));
-            seen.InsertRange(0, page.Items.Select(i => i.Id));
-        }
-
-        seen.Should().Equal(await ExpectedOrder(sort));
-    }
-
-    [Theory]
-    [MemberData(nameof(Sorts))]
-    public async Task Walk_from_a_cursor_anchored_on_a_null_row_continues_both_ways(string sort)
-    {
-        var (engine, session) = await Setup();
-        await using var _ = session;
-        var expected = await ExpectedOrder(sort);
-        var firstField = sort.Split(',')[0][..^1];
-        var nullSeqs = Rows.Where(r => (firstField == "Score" ? r.Score is null : r.Label is null))
-            .Select(r => IdOf(r.Seq)).ToHashSet();
+        var expected = await Reference(entity, sort);
+        var nullIds = Rows.Where(r => r.Due is null).Select(r => IdOf(r.Seq)).ToHashSet();
         // Anchor on the second NULL row in walk order, so rows lie on both sides of it.
-        var anchorIndex = expected.Select((id, i) => (id, i)).Where(x => nullSeqs.Contains(x.id)).ElementAt(1).i;
+        var anchorIndex = expected.Select((id, i) => (id, i)).Where(x => nullIds.Contains(x.id)).ElementAt(1).i;
 
+        var (engine, session) = await Setup(_fx.ConnectionString);
+        await using var _ = session;
         // Reach the anchor one row at a time, so the engine mints the NULL-valued cursor itself.
-        CursorResult<NullRow>? anchorPage = null;
+        PageResult? anchorPage = null;
         string? cursor = null;
         for (var i = 0; i <= anchorIndex; i++)
         {
-            anchorPage = await engine.SearchCursorAsync<NullRow, Guid>(session, Q(sort, cursor, limit: 1));
+            anchorPage = await Page(engine, session, entity, sort, 1, cursor, back: false);
             cursor = anchorPage.NextCursor;
         }
-        anchorPage!.Items.Single().Id.Should().Be(expected[anchorIndex]);
+        anchorPage!.Ids.Should().Equal(expected[anchorIndex]);
 
-        var after = new List<Guid>();
-        cursor = anchorPage.NextCursor;
-        for (var guard = 0; guard < 20; guard++)
-        {
-            var r = await engine.SearchCursorAsync<NullRow, Guid>(session, Q(sort, cursor));
-            after.AddRange(r.Items.Select(i => i.Id));
-            if (!r.HasMore) break;
-            cursor = r.NextCursor;
-        }
+        var after = await Forward(engine, session, entity, sort, limit, anchorPage.NextCursor);
         after.Should().Equal(expected.Skip(anchorIndex + 1));
 
         var before = new List<Guid>();
         cursor = anchorPage.PrevCursor;
-        for (var guard = 0; guard < 20; guard++)
+        for (var guard = 0; ; guard++)
         {
-            var r = await engine.SearchCursorAsync<NullRow, Guid>(session, Q(sort, cursor, back: true));
-            before.InsertRange(0, r.Items.Select(i => i.Id));
+            guard.Should().BeLessThan(40);
+            var r = await Page(engine, session, entity, sort, limit, cursor, back: true);
+            before.InsertRange(0, r.Ids);
             if (!r.HasPrev) break;
             cursor = r.PrevCursor;
         }
         before.Should().Equal(expected.Take(anchorIndex));
     }
 
-    private static IReadOnlyList<SortClause> ParseSort(string sort) =>
-    [
-        .. sort.Split(',').Select(s => new SortClause
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)] // only NULL Dues
+    public async Task Filtered_walk_visits_every_matching_row_once(int grp)
+    {
+        var (engine, session) = await Setup(_fx.ConnectionString);
+        await using var _ = session;
+        PagedQuery<LastRow, Guid> Q(string? cursor) => new()
         {
-            Field = s[..^1],
-            Direction = s[^1] == '-' ? SortDirection.Descending : SortDirection.Ascending,
-        }),
-    ];
+            Mode = PaginationMode.Cursor,
+            Limit = 1,
+            Cursor = cursor,
+            Sort = ParseSort("Due+"),
+            Filter = [new FilterClause { Field = "Grp", Operator = FilterOperator.Equals, Value = grp.ToString() }],
+        };
 
-    private static PagedQuery<NullRow, Guid> Q(string sort, string? cursor, bool back = false, int limit = 5) => new()
+        var seen = new List<Guid>();
+        var r = await engine.SearchCursorAsync<LastRow, Guid>(session, Q(null));
+        for (var guard = 0; ; guard++)
+        {
+            guard.Should().BeLessThan(40);
+            seen.AddRange(r.Items.Select(i => i.Id));
+            if (!r.HasMore) break;
+            r = await engine.SearchCursorAsync<LastRow, Guid>(session, Q(r.NextCursor));
+        }
+
+        seen.Should().Equal(await ReferenceOrder(_fx.ConnectionString, "Last", "Due+", "ASC", where: $"grp = {grp}"));
+    }
+
+    [Fact]
+    public async Task Null_anchor_on_a_non_null_declared_column_is_InvalidCursor()
+    {
+        await using (var conn = new NpgsqlConnection(_fx.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync("CREATE TABLE IF NOT EXISTS cursor_nonnull (id uuid primary key, title text null)");
+            await conn.ExecuteAsync("TRUNCATE cursor_nonnull");
+            await conn.ExecuteAsync("INSERT INTO cursor_nonnull (id, title) VALUES (@Id, @Title)",
+                new[] { (1, "a"), (2, "b"), (3, "c"), (4, (string?)null) }.Select(r => new { Id = IdOf(r.Item1), Title = r.Item2 }));
+        }
+        var sc = new ServiceCollection();
+        sc.AddLogging();
+        sc.AddFerret(o => o.ScanAssembly(typeof(NonNullRow).Assembly).UseTrigramSearch());
+        var sp = sc.BuildServiceProvider();
+        await using var session = new DapperSession(
+            ct => Task.FromResult<DbConnection>(new NpgsqlConnection(_fx.ConnectionString)),
+            sp.GetRequiredService<ISqlDialect>());
+        var engine = sp.GetRequiredService<IFerretEngine>();
+        PagedQuery<NonNullRow, Guid> Q(string? cursor) => new()
+        {
+            Mode = PaginationMode.Cursor,
+            Limit = 1,
+            Cursor = cursor,
+            Sort = ParseSort("Title-"),
+        };
+
+        // A forward keyset can never reach a NULL on a column it believes non-null, so the walk meets the
+        // NULL row where Postgres puts it unasked: first, descending, on the first page.
+        var first = await engine.SearchCursorAsync<NonNullRow, Guid>(session, Q(null));
+        first.Items.Should().ContainSingle().Which.Id.Should().Be(IdOf(4));
+
+        var act = () => engine.SearchCursorAsync<NonNullRow, Guid>(session, Q(first.NextCursor));
+        var ex = (await act.Should().ThrowAsync<InvalidCursorException>()).Which;
+        ex.Fault.Kind.Should().Be(FerretFaultKind.InvalidCursor);
+        ex.Parameter.Should().Be("after");
+    }
+
+    private sealed record PageResult(List<Guid> Ids, bool HasMore, bool HasPrev, string? NextCursor, string? PrevCursor);
+
+    private static async Task<PageResult> Page(
+        IFerretEngine engine, DapperSession session, string entity, string sort, int limit, string? cursor, bool back)
+    {
+        if (entity == "Last")
+        {
+            var r = await engine.SearchCursorAsync<LastRow, Guid>(session, Q<LastRow>(sort, limit, cursor, back));
+            return new([.. r.Items.Select(i => i.Id)], r.HasMore, r.HasPrev, r.NextCursor, r.PrevCursor);
+        }
+        var f = await engine.SearchCursorAsync<FirstRow, Guid>(session, Q<FirstRow>(sort, limit, cursor, back));
+        return new([.. f.Items.Select(i => i.Id)], f.HasMore, f.HasPrev, f.NextCursor, f.PrevCursor);
+    }
+
+    private static PagedQuery<T, Guid> Q<T>(string sort, int limit, string? cursor, bool back) where T : class => new()
     {
         CursorDirection = back ? CursorDirection.Backward : CursorDirection.None,
         Mode = PaginationMode.Cursor,
@@ -146,38 +204,22 @@ public class CursorNullSortTests
         Sort = ParseSort(sort),
     };
 
-    // The unpaged ORDER BY the walk must reproduce: the user sort plus the id tiebreaker, which
-    // takes the direction of the last sort column (PagedSqlBuilder.EnsureTiebreaker).
-    private async Task<List<Guid>> ExpectedOrder(string sort)
+    // Walks forward from cursor to the end; HasMore is true on every page but the last.
+    private static async Task<List<Guid>> Forward(
+        IFerretEngine engine, DapperSession session, string entity, string sort, int limit, string? cursor)
     {
-        var clauses = ParseSort(sort);
-        var order = string.Join(", ", clauses.Select(c =>
-            $"{c.Field.ToLowerInvariant()} {(c.Direction == SortDirection.Descending ? "DESC" : "ASC")}"));
-        var idDir = clauses[^1].Direction == SortDirection.Descending ? "DESC" : "ASC";
-        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
-        return [.. await conn.QueryAsync<Guid>($"SELECT id FROM cursor_nulls ORDER BY {order}, id {idDir}")];
-    }
-
-    private async Task<(IFerretEngine, DapperSession)> Setup()
-    {
-        await using (var conn = new NpgsqlConnection(_fx.ConnectionString))
+        var seen = new List<Guid>();
+        for (var guard = 0; ; guard++)
         {
-            await conn.OpenAsync();
-            await conn.ExecuteAsync(
-                "CREATE TABLE IF NOT EXISTS cursor_nulls (id uuid primary key, score int null, label text null)");
-            await conn.ExecuteAsync("TRUNCATE cursor_nulls");
-            await conn.ExecuteAsync(
-                "INSERT INTO cursor_nulls (id, score, label) VALUES (@Id, @Score, @Label)",
-                Rows.Select(r => new { Id = IdOf(r.Seq), r.Score, r.Label }));
+            guard.Should().BeLessThan(40);
+            var r = await Page(engine, session, entity, sort, limit, cursor, back: false);
+            seen.AddRange(r.Ids);
+            if (!r.HasMore) return seen;
+            cursor = r.NextCursor;
         }
-
-        var sc = new ServiceCollection();
-        sc.AddLogging();
-        sc.AddFerret(o => o.ScanAssembly(typeof(NullRow).Assembly));
-        var sp = sc.BuildServiceProvider();
-        var session = new DapperSession(
-            ct => Task.FromResult<DbConnection>(new NpgsqlConnection(_fx.ConnectionString)),
-            sp.GetRequiredService<ISqlDialect>());
-        return (sp.GetRequiredService<IFerretEngine>(), session);
     }
+
+    // Browse tiebreaks by key in the last sort clause's direction (PagedSqlBuilder.EnsureTiebreaker).
+    private Task<List<Guid>> Reference(string entity, string sort) =>
+        ReferenceOrder(_fx.ConnectionString, entity, sort, sort.EndsWith('-') ? "DESC" : "ASC");
 }

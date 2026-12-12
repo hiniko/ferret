@@ -149,6 +149,24 @@ public class PagedSqlBuilderCursorTests
     }
 
     [Fact]
+    public void Nulls_first_backward_from_a_null_reads_one_range()
+    {
+        // Backward on NULLS FIRST from a NULL: only the NULLs before it remain; no value precedes a NULL.
+        var page = Page([Asc("Due")], Anchor([null]), CursorDirection.Backward);
+
+        page.Sql.Should().Be($"SELECT \"id\" FROM {T} WHERE \"due\" IS NULL AND \"id\" < @p0 ORDER BY \"due\" DESC, \"id\" DESC {L}");
+        page.Parameters.Should().Equal(G);
+    }
+
+    [Fact]
+    public void Two_nullable_columns_are_refused_before_any_sql()
+    {
+        var act = () => Page([Asc("Nick"), Asc("Due")], null);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*at most one nullable column*");
+    }
+
+    [Fact]
     public void First_page_reads_both_ranges()
     {
         var page = Page([Asc("Nick")], null);

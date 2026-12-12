@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.Serialization;
@@ -214,129 +213,6 @@ internal static class PagedSqlBuilder
         return result.Count == sort.Count ? sort : result;
     }
 
-    private static readonly ConcurrentDictionary<PropertyInfo, bool> NullableProps = new();
-
-    private static bool AllowsNull(PropertyInfo prop) =>
-        NullableProps.GetOrAdd(prop, static p => new NullabilityInfoContext().Create(p).ReadState != NullabilityState.NotNull);
-
-    public static SqlFragment BuildCursorPredicate(
-        EntityMetadata meta,
-        IReadOnlyList<SortClause> sortWithTiebreaker,
-        CursorPayload cursor,
-        CursorDirection direction,
-        int parameterIndex)
-    {
-        ArgumentNullException.ThrowIfNull(meta);
-        ArgumentNullException.ThrowIfNull(sortWithTiebreaker);
-        ArgumentNullException.ThrowIfNull(cursor);
-
-        if (direction == CursorDirection.None)
-            throw new InvalidOperationException("Cursor predicate requires Forward or Backward direction.");
-        if (sortWithTiebreaker.Count == 0)
-            throw new InvalidOperationException("Cursor predicate requires at least one sort column (a PK tiebreaker is added by EnsureTiebreaker).");
-
-        var totalValues = sortWithTiebreaker.Count;
-        // A forged or old cursor is user input: every fault below is an InvalidCursorException.
-        const string Invalid = "cursor invalid for current sort/filter; restart without cursor";
-        // SortKeys cover the leading (user-sort) columns; trailing columns are appended key parts,
-        // looked up by property name so a key already in the user sort is not paired twice.
-        if (cursor.SortKeys.Count > totalValues || cursor.PrimaryKeys.Count != meta.Key.Count)
-            throw new InvalidCursorException(Invalid, CursorParameter(direction));
-
-        var parameters = new List<object?>();
-        var cols = new string[totalValues];
-        var ops = new char[totalValues];
-        // Placeholder per column; null when the anchor row's value was SQL NULL (binds nothing).
-        var ps = new string?[totalValues];
-        // A key part, a non-nullable value type, or a reference type declared non-null cannot hold
-        // NULL; anything else might.
-        var notNull = new bool[totalValues];
-        for (int i = 0; i < totalValues; i++)
-        {
-            var field = sortWithTiebreaker[i].Field;
-            cols[i] = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[field]);
-            // Forward past a descending column means "smaller"; Backward is the mirror.
-            var desc = sortWithTiebreaker[i].Direction == SortDirection.Descending;
-            ops[i] = (direction == CursorDirection.Forward) != desc ? '>' : '<';
-            var isKey = meta.Key.Any(k => k.PropertyName == field);
-            string? raw;
-            Type clr;
-            if (i < cursor.SortKeys.Count)
-            {
-                raw = cursor.SortKeys[i];
-                clr = meta.ClrTypeByPropertyName[field];
-                // ponytail: a property declared non-null in C# is treated as non-null (row-value form, can seek
-                // a btree). If the DB holds NULL there, paging still works but takes the null-aware form
-                // once a NULL anchor appears, losing the index seek; ASC from a non-null anchor ends early at
-                // the NULLs. Consumer action: annotate nullable sort columns as nullable (`string?`).
-                // Unknown (oblivious) counts as nullable.
-                notNull[i] = isKey
-                    || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null)
-                    || (!clr.IsValueType && meta.EntityType?.GetProperty(field) is { } prop && !AllowsNull(prop));
-            }
-            else
-            {
-                var keyIndex = -1;
-                for (var k = 0; k < meta.Key.Count; k++)
-                    if (meta.Key[k].PropertyName == field) { keyIndex = k; break; }
-                if (keyIndex < 0) throw new InvalidCursorException(Invalid, CursorParameter(direction));
-                raw = cursor.PrimaryKeys[keyIndex];
-                clr = meta.Key[keyIndex].ClrType;
-                notNull[i] = true;
-            }
-            if (raw is null)
-            {
-                // Forged on a key or a non-nullable value type: reject. On a reference type declared
-                // non-null the DB holds NULL anyway, so take the null-aware form rather than 400 every time.
-                if (isKey || i >= cursor.SortKeys.Count || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null))
-                    throw new InvalidCursorException(Invalid, CursorParameter(direction));
-                notNull[i] = false;
-                continue;
-            }
-            try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true, lenientEnum: true)); }
-            catch (FerretQueryException)
-            {
-                throw new InvalidCursorException(Invalid, CursorParameter(direction));
-            }
-            ps[i] = $"@p{parameterIndex + parameters.Count - 1}";
-        }
-
-        // Postgres sorts NULL above every value (ASC NULLS LAST, DESC NULLS FIRST), and the
-        // backward walk flips both, so "after" a column value v means:
-        //   '>' : v NULL -> nothing;     v set -> col > v, plus NULLs if the column may hold them
-        //   '<' : v NULL -> col NOT NULL; v set -> col < v (a NULL never compares smaller)
-        // The rows are the lexicographic OR of "equal on every earlier column, after on this one".
-        // The longest trailing run of NULL-free, same-direction columns keeps the index-friendly
-        // row-value comparison.
-        var suffix = totalValues;
-        while (suffix > 0 && notNull[suffix - 1] && ps[suffix - 1] is not null && ops[suffix - 1] == ops[^1])
-            suffix--;
-
-        var terms = new List<string>();
-        void Term(int i, string after) => terms.Add(string.Join(" AND ", Enumerable.Range(0, i)
-            .Select(j => ps[j] is null ? $"{cols[j]} IS NULL" : $"{cols[j]} = {ps[j]}")
-            .Append(after)));
-        for (int i = 0; i < suffix; i++)
-        {
-            if (ps[i] is null)
-            {
-                if (ops[i] == '<') Term(i, $"{cols[i]} IS NOT NULL");
-                continue;
-            }
-            Term(i, $"{cols[i]} {ops[i]} {ps[i]}");
-            if (ops[i] == '>' && !notNull[i]) Term(i, $"{cols[i]} IS NULL");
-        }
-        if (suffix < totalValues)
-            Term(suffix, suffix == totalValues - 1
-                ? $"{cols[suffix]} {ops[suffix]} {ps[suffix]}"
-                : $"({string.Join(", ", cols[suffix..])}) {ops[suffix]} ({string.Join(", ", ps[suffix..])})");
-
-        var sql = suffix == 0
-            ? terms[0]
-            : terms.Count == 0 ? "FALSE" : $"({string.Join(" OR ", terms.Select(t => $"({t})"))})";
-        return new SqlFragment(sql, parameters, parameterIndex);
-    }
-
     /// <summary>
     /// The whole id query for one cursor page. <paramref name="filter"/>'s parameters are <c>@p0</c>..; anchor
     /// values follow. <paramref name="direction"/> None walks forward; a null <paramref name="anchor"/> is the
@@ -479,8 +355,9 @@ internal static class PagedSqlBuilder
         if (nKeyset != False) branches.Add(Branch($"{c} IS NOT NULL", nKeyset));
         if (zKeyset != False) branches.Add(Branch($"{c} IS NULL", zKeyset));
 
-        // Nothing after the anchor in either range (no tiebreaker suffix): an empty page.
-        if (branches.Count == 0) return new SqlFragment(Query(keySelect, False), parameters);
+        // Unreachable: the key tiebreaker always leaves a row after the anchor in one of the ranges.
+        if (branches.Count == 0)
+            throw new InvalidOperationException("Cursor page has no range after the anchor; EnsureTiebreaker must run first.");
         if (branches.Count == 1) return new SqlFragment(Query(keySelect, branches[0]), parameters);
 
         // The outer ORDER BY reads branch columns, so each branch projects the keys plus every sort column.

@@ -428,56 +428,12 @@ internal sealed partial class FerretEngine : IFerretEngine
 
         var sortWithTiebreaker = PagedSqlBuilder.EnsureTiebreaker(meta, query.Sort);
 
-        var filterFragments = new List<SqlFragment>();
-        var paramIndex = 0;
-        if (PagedSqlBuilder.CompileFilters(query.Filter, baseClauses, meta) is { } filter)
-        {
-            filterFragments.Add(filter);
-            paramIndex += filter.Parameters.Count;
-        }
-
-        SqlFragment? cursorPredicate = null;
-        if (decoded is not null)
-        {
-            cursorPredicate = PagedSqlBuilder.BuildCursorPredicate(
-                meta, sortWithTiebreaker, decoded, direction, paramIndex);
-            paramIndex += cursorPredicate.Value.Parameters.Count;
-        }
-
-        var keyColsSelect = string.Join(", ", meta.Key.Select(k => meta.Dialect.QuoteIdentifier(k.ColumnName)));
-        var sb = new StringBuilder();
-        sb.Append("SELECT ").Append(keyColsSelect);
-        sb.Append(" FROM ").Append(meta.QuotedTable);
-
-        var where = new List<string>();
-        foreach (var f in filterFragments) where.Add(f.Sql);
-        if (cursorPredicate is { } cp) where.Add(cp.Sql);
-        if (where.Count > 0) sb.Append(" WHERE ").Append(string.Join(" AND ", where));
-
-        sb.Append(" ORDER BY ");
-        for (int i = 0; i < sortWithTiebreaker.Count; i++)
-        {
-            if (i > 0) sb.Append(", ");
-            var sortClause = sortWithTiebreaker[i];
-            var col = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sortClause.Field]);
-            var baseDir = sortClause.Direction == SortDirection.Descending ? "DESC" : "ASC";
-            var emitDir = direction == CursorDirection.Backward
-                ? (baseDir == "DESC" ? "ASC" : "DESC")
-                : baseDir;
-            // Postgres's defaults, spelled out: the cursor predicate treats NULL as the largest value.
-            sb.Append(col).Append(' ').Append(emitDir).Append(emitDir == "ASC" ? " NULLS LAST" : " NULLS FIRST");
-        }
-        sb.Append(' ').Append(meta.Dialect.PagingClause(limit + 1, 0));
-
-        var allParams = new List<object?>();
-        foreach (var f in filterFragments) allParams.AddRange(f.Parameters);
-        if (cursorPredicate is { } cp2) allParams.AddRange(cp2.Parameters);
+        var pageSql = PagedSqlBuilder.BuildCursorPage(
+            meta, PagedSqlBuilder.CompileFilters(query.Filter, baseClauses, meta), sortWithTiebreaker, decoded, direction, limit + 1);
 
         var connection = await session.OpenConnectionAsync(ct);
-        var commandText = sb.ToString();
-
         var rankedIds = await ExecuteIdReaderAsync<TKey>(
-            connection, session.CurrentTransaction, "ferret.db.query.ids", commandText, allParams, meta.Key.Count, ct);
+            connection, session.CurrentTransaction, "ferret.db.query.ids", pageSql.Sql, pageSql.Parameters, meta.Key.Count, ct);
         var (page, fetchedExtra) = SplitExtraRow(rankedIds, limit);
         rankedIds = page;
         if (direction == CursorDirection.Backward) rankedIds.Reverse();
