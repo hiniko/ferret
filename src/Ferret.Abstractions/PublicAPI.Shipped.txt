@@ -1,4 +1,11 @@
 #nullable enable
+Ferret.Abstractions.Attributes.BaseFilterAttribute
+Ferret.Abstractions.Attributes.BaseFilterAttribute.BaseFilterAttribute(string! name, string! property, Ferret.Abstractions.Models.FilterOperator op) -> void
+Ferret.Abstractions.Attributes.BaseFilterAttribute.Name.get -> string!
+Ferret.Abstractions.Attributes.BaseFilterAttribute.Operator.get -> Ferret.Abstractions.Models.FilterOperator
+Ferret.Abstractions.Attributes.BaseFilterAttribute.Property.get -> string!
+Ferret.Abstractions.Attributes.BaseFilterAttribute.Value.get -> string!
+Ferret.Abstractions.Attributes.BaseFilterAttribute.Value.init -> void
 Ferret.Abstractions.Attributes.FilterableAttribute
 Ferret.Abstractions.Attributes.FilterableAttribute.FilterableAttribute() -> void
 Ferret.Abstractions.Attributes.FilterableAttribute.Operators.get -> Ferret.Abstractions.Models.FilterOperator[]!
@@ -18,6 +25,13 @@ Ferret.Abstractions.Attributes.HybridBackendAttribute.ConfidenceThreshold.init -
 Ferret.Abstractions.Attributes.HybridBackendAttribute.HybridBackendAttribute(Ferret.Abstractions.Attributes.SearchBackend backend) -> void
 Ferret.Abstractions.Attributes.HybridBackendAttribute.Weight.get -> double
 Ferret.Abstractions.Attributes.HybridBackendAttribute.Weight.init -> void
+Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Attributes.JoinSyncMode.Inline = 1 -> Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Attributes.JoinSyncMode.Queued = 0 -> Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Attributes.Nulls
+Ferret.Abstractions.Attributes.Nulls.First = 1 -> Ferret.Abstractions.Attributes.Nulls
+Ferret.Abstractions.Attributes.Nulls.Last = 2 -> Ferret.Abstractions.Attributes.Nulls
+Ferret.Abstractions.Attributes.Nulls.Unspecified = 0 -> Ferret.Abstractions.Attributes.Nulls
 Ferret.Abstractions.Attributes.ReindexMode
 Ferret.Abstractions.Attributes.ReindexMode.Concurrent = 1 -> Ferret.Abstractions.Attributes.ReindexMode
 Ferret.Abstractions.Attributes.ReindexMode.Deferred = 2 -> Ferret.Abstractions.Attributes.ReindexMode
@@ -46,6 +60,8 @@ Ferret.Abstractions.Attributes.SearchJoinAttribute.Depth.init -> void
 Ferret.Abstractions.Attributes.SearchJoinAttribute.ForeignKey.get -> string?
 Ferret.Abstractions.Attributes.SearchJoinAttribute.ForeignKey.init -> void
 Ferret.Abstractions.Attributes.SearchJoinAttribute.SearchJoinAttribute() -> void
+Ferret.Abstractions.Attributes.SearchJoinAttribute.Sync.get -> Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Attributes.SearchJoinAttribute.Sync.init -> void
 Ferret.Abstractions.Attributes.SearchJoinAttribute.Where.get -> string?
 Ferret.Abstractions.Attributes.SearchJoinAttribute.Where.init -> void
 Ferret.Abstractions.Attributes.SearchableAttribute
@@ -76,7 +92,12 @@ Ferret.Abstractions.Attributes.SearchableEntityAttribute.SearchableEntityAttribu
 Ferret.Abstractions.Attributes.SearchableEntityAttribute.Table.get -> string?
 Ferret.Abstractions.Attributes.SearchableEntityAttribute.Table.init -> void
 Ferret.Abstractions.Attributes.SortableAttribute
+Ferret.Abstractions.Attributes.SortableAttribute.Nulls.get -> Ferret.Abstractions.Attributes.Nulls
+Ferret.Abstractions.Attributes.SortableAttribute.Nulls.init -> void
 Ferret.Abstractions.Attributes.SortableAttribute.SortableAttribute() -> void
+Ferret.Abstractions.Configuration.PageNumbering
+Ferret.Abstractions.Configuration.PageNumbering.OneBased = 1 -> Ferret.Abstractions.Configuration.PageNumbering
+Ferret.Abstractions.Configuration.PageNumbering.ZeroBased = 0 -> Ferret.Abstractions.Configuration.PageNumbering
 Ferret.Abstractions.Configuration.PaginationDefaults
 Ferret.Abstractions.Configuration.PaginationDefaults.Deconstruct(out int DefaultLimit, out int MaxLimit) -> void
 Ferret.Abstractions.Configuration.PaginationDefaults.DefaultLimit.get -> int
@@ -97,6 +118,8 @@ Ferret.Abstractions.Configuration.PaginationOptions.DefaultLimit.get -> int
 Ferret.Abstractions.Configuration.PaginationOptions.DefaultLimit.set -> void
 Ferret.Abstractions.Configuration.PaginationOptions.MaxLimit.get -> int
 Ferret.Abstractions.Configuration.PaginationOptions.MaxLimit.set -> void
+Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
+Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.set -> void
 Ferret.Abstractions.Configuration.PaginationOptions.PaginationOptions() -> void
 Ferret.Abstractions.Embeddings.IEmbeddingProvider
 Ferret.Abstractions.Embeddings.IEmbeddingProvider.Dimensions.get -> int
@@ -107,6 +130,8 @@ Ferret.Abstractions.Hydration.HydrationRequest.<Clone>$() -> Ferret.Abstractions
 Ferret.Abstractions.Hydration.HydrationRequest.Deconstruct(out string! Sql, out System.Collections.Generic.IReadOnlyList<object?>! Parameters) -> void
 Ferret.Abstractions.Hydration.HydrationRequest.Equals(Ferret.Abstractions.Hydration.HydrationRequest? other) -> bool
 Ferret.Abstractions.Hydration.HydrationRequest.HydrationRequest(string! Sql, System.Collections.Generic.IReadOnlyList<object?>! Parameters) -> void
+Ferret.Abstractions.Hydration.HydrationRequest.IgnoredQueryFilters.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+Ferret.Abstractions.Hydration.HydrationRequest.IgnoredQueryFilters.init -> void
 Ferret.Abstractions.Hydration.HydrationRequest.Parameters.get -> System.Collections.Generic.IReadOnlyList<object?>!
 Ferret.Abstractions.Hydration.HydrationRequest.Parameters.init -> void
 Ferret.Abstractions.Hydration.HydrationRequest.Sql.get -> string!
@@ -115,6 +140,15 @@ Ferret.Abstractions.Hydration.IEntityHydrator
 Ferret.Abstractions.Hydration.IEntityHydrator.HydrateAsync<T>(System.Data.Common.DbConnection! connection, Ferret.Abstractions.Hydration.HydrationRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.List<T!>!>!
 Ferret.Abstractions.ISearchableEntity<TKey>
 Ferret.Abstractions.ISearchableEntity<TKey>.Id.get -> TKey
+Ferret.Abstractions.Models.BaseFilter
+Ferret.Abstractions.Models.BaseFilter.<Clone>$() -> Ferret.Abstractions.Models.BaseFilter!
+Ferret.Abstractions.Models.BaseFilter.BaseFilter(string! Name, System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.FilterClause!>! Clauses) -> void
+Ferret.Abstractions.Models.BaseFilter.Clauses.get -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.FilterClause!>!
+Ferret.Abstractions.Models.BaseFilter.Clauses.init -> void
+Ferret.Abstractions.Models.BaseFilter.Deconstruct(out string! Name, out System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.FilterClause!>! Clauses) -> void
+Ferret.Abstractions.Models.BaseFilter.Equals(Ferret.Abstractions.Models.BaseFilter? other) -> bool
+Ferret.Abstractions.Models.BaseFilter.Name.get -> string!
+Ferret.Abstractions.Models.BaseFilter.Name.init -> void
 Ferret.Abstractions.Models.CursorDirection
 Ferret.Abstractions.Models.CursorDirection.Backward = 2 -> Ferret.Abstractions.Models.CursorDirection
 Ferret.Abstractions.Models.CursorDirection.Forward = 1 -> Ferret.Abstractions.Models.CursorDirection
@@ -135,6 +169,49 @@ Ferret.Abstractions.Models.CursorResult<T>.NextCursor.get -> string?
 Ferret.Abstractions.Models.CursorResult<T>.NextCursor.init -> void
 Ferret.Abstractions.Models.CursorResult<T>.PrevCursor.get -> string?
 Ferret.Abstractions.Models.CursorResult<T>.PrevCursor.init -> void
+Ferret.Abstractions.Models.FerretFault
+Ferret.Abstractions.Models.FerretFault.<Clone>$() -> Ferret.Abstractions.Models.FerretFault!
+Ferret.Abstractions.Models.FerretFault.Deconstruct(out string! Parameter, out string? Field, out Ferret.Abstractions.Models.FerretFaultKind Kind, out string? Value, out string! Message) -> void
+Ferret.Abstractions.Models.FerretFault.Equals(Ferret.Abstractions.Models.FerretFault? other) -> bool
+Ferret.Abstractions.Models.FerretFault.FerretFault(string! Parameter, string? Field, Ferret.Abstractions.Models.FerretFaultKind Kind, string? Value, string! Message) -> void
+Ferret.Abstractions.Models.FerretFault.Field.get -> string?
+Ferret.Abstractions.Models.FerretFault.Field.init -> void
+Ferret.Abstractions.Models.FerretFault.Kind.get -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFault.Kind.init -> void
+Ferret.Abstractions.Models.FerretFault.Message.get -> string!
+Ferret.Abstractions.Models.FerretFault.Message.init -> void
+Ferret.Abstractions.Models.FerretFault.Parameter.get -> string!
+Ferret.Abstractions.Models.FerretFault.Parameter.init -> void
+Ferret.Abstractions.Models.FerretFault.Value.get -> string?
+Ferret.Abstractions.Models.FerretFault.Value.init -> void
+Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.ConflictingParameters = 12 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.InvalidCursor = 13 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.InvalidValue = 7 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.Malformed = 8 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.NotCursorSortable = 14 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.NotFilterable = 2 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.NotSearchable = 4 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.NotSortable = 3 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.OperatorNotAllowed = 6 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.Other = 0 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.OutOfRange = 9 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.RepeatedParameter = 11 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.Required = 10 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.UnknownField = 1 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.UnknownOperator = 5 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretQueryException
+Ferret.Abstractions.Models.FerretQueryException.Fault.get -> Ferret.Abstractions.Models.FerretFault!
+Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(Ferret.Abstractions.Models.FerretFault! fault) -> void
+Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(Ferret.Abstractions.Models.FerretFault! fault, System.Exception? innerException) -> void
+Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(string? field, string! reason) -> void
+Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(string? field, string! reason, string? propertyName, System.Exception? innerException = null) -> void
+Ferret.Abstractions.Models.FerretQueryException.Field.get -> string?
+Ferret.Abstractions.Models.FerretQueryException.Kind.get -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretQueryException.Parameter.get -> string!
+Ferret.Abstractions.Models.FerretQueryException.PropertyName.get -> string?
+Ferret.Abstractions.Models.FerretQueryException.PropertyName.init -> void
+Ferret.Abstractions.Models.FerretQueryException.Reason.get -> string!
 Ferret.Abstractions.Models.FilterClause
 Ferret.Abstractions.Models.FilterClause.<Clone>$() -> Ferret.Abstractions.Models.FilterClause!
 Ferret.Abstractions.Models.FilterClause.Equals(Ferret.Abstractions.Models.FilterClause? other) -> bool
@@ -157,8 +234,11 @@ Ferret.Abstractions.Models.FilterOperator.LessThanOrEqual = 6 -> Ferret.Abstract
 Ferret.Abstractions.Models.FilterOperator.NotEquals = 1 -> Ferret.Abstractions.Models.FilterOperator
 Ferret.Abstractions.Models.FilterOperator.NotNull = 9 -> Ferret.Abstractions.Models.FilterOperator
 Ferret.Abstractions.Models.Filters
+Ferret.Abstractions.Models.IFerretFaultHandler
+Ferret.Abstractions.Models.IFerretFaultHandler.Handle(Ferret.Abstractions.Models.FerretFault! fault) -> System.Exception?
 Ferret.Abstractions.Models.InvalidCursorException
 Ferret.Abstractions.Models.InvalidCursorException.InvalidCursorException(string! message) -> void
+Ferret.Abstractions.Models.InvalidCursorException.InvalidCursorException(string! message, string! parameter) -> void
 Ferret.Abstractions.Models.MultiSearchEntityDefinition
 Ferret.Abstractions.Models.MultiSearchEntityDefinition.EntityType.get -> System.Type!
 Ferret.Abstractions.Models.MultiSearchEntityDefinition.EntityType.init -> void
@@ -178,6 +258,8 @@ Ferret.Abstractions.Models.MultiSearchGroup.Hits.get -> System.Collections.Gener
 Ferret.Abstractions.Models.MultiSearchGroup.Hits.init -> void
 Ferret.Abstractions.Models.MultiSearchGroup.MultiSearchGroup() -> void
 Ferret.Abstractions.Models.MultiSearchQuery
+Ferret.Abstractions.Models.MultiSearchQuery.DisabledBaseFilters.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+Ferret.Abstractions.Models.MultiSearchQuery.DisabledBaseFilters.init -> void
 Ferret.Abstractions.Models.MultiSearchQuery.Entities.get -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.MultiSearchEntityDefinition!>!
 Ferret.Abstractions.Models.MultiSearchQuery.Entities.init -> void
 Ferret.Abstractions.Models.MultiSearchQuery.MultiSearchQuery() -> void
@@ -213,6 +295,8 @@ Ferret.Abstractions.Models.OffsetResult<T>.Limit.init -> void
 Ferret.Abstractions.Models.OffsetResult<T>.OffsetResult() -> void
 Ferret.Abstractions.Models.OffsetResult<T>.Page.get -> int
 Ferret.Abstractions.Models.OffsetResult<T>.Page.init -> void
+Ferret.Abstractions.Models.OffsetResult<T>.TotalCount.get -> int?
+Ferret.Abstractions.Models.OffsetResult<T>.TotalCount.init -> void
 Ferret.Abstractions.Models.PagedQuery<T, TKey>
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.AuthoritativeFilter.get -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.FilterClause!>!
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.AuthoritativeFilter.init -> void
@@ -224,6 +308,8 @@ Ferret.Abstractions.Models.PagedQuery<T, TKey>.Cursor.get -> string?
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.Cursor.init -> void
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.CursorDirection.get -> Ferret.Abstractions.Models.CursorDirection
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.CursorDirection.init -> void
+Ferret.Abstractions.Models.PagedQuery<T, TKey>.DisabledBaseFilters.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+Ferret.Abstractions.Models.PagedQuery<T, TKey>.DisabledBaseFilters.init -> void
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.Filter.get -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.FilterClause!>!
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.Filter.init -> void
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.Limit.get -> int
@@ -241,6 +327,8 @@ Ferret.Abstractions.Models.PagedQuery<T, TKey>.SearchFields.get -> System.Collec
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.SearchFields.init -> void
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.Sort.get -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.SortClause!>!
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.Sort.init -> void
+Ferret.Abstractions.Models.PagedQuery<T, TKey>.WireFieldName.get -> System.Func<string!, string!>?
+Ferret.Abstractions.Models.PagedQuery<T, TKey>.WireFieldName.init -> void
 Ferret.Abstractions.Models.PaginationMode
 Ferret.Abstractions.Models.PaginationMode.Cursor = 1 -> Ferret.Abstractions.Models.PaginationMode
 Ferret.Abstractions.Models.PaginationMode.Offset = 0 -> Ferret.Abstractions.Models.PaginationMode
@@ -267,6 +355,8 @@ Ferret.Abstractions.Naming.SnakeCaseNamingStrategy.ColumnName(System.Reflection.
 Ferret.Abstractions.Naming.SnakeCaseNamingStrategy.SnakeCaseNamingStrategy() -> void
 Ferret.Abstractions.Naming.SnakeCaseNamingStrategy.TableName(System.Type! entityType) -> string!
 Ferret.Abstractions.Querying.FerretQueryServiceMultiSearchExtensions
+Ferret.Abstractions.Querying.IFerretBaseFilterProvider
+Ferret.Abstractions.Querying.IFerretBaseFilterProvider.GetBaseFilters(System.Type! entityType) -> System.Collections.Generic.IEnumerable<Ferret.Abstractions.Models.BaseFilter!>!
 Ferret.Abstractions.Querying.IFerretQueryService
 Ferret.Abstractions.Querying.IFerretQueryService.MultiSearchAsync(Ferret.Abstractions.Models.MultiSearchQuery! query, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Ferret.Abstractions.Models.MultiSearchResult!>!
 Ferret.Abstractions.Querying.IFerretQueryService.SearchCursorAsync<T, TKey>(Ferret.Abstractions.Models.PagedQuery<T!, TKey>! query, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Ferret.Abstractions.Models.CursorResult<T!>!>!
@@ -344,6 +434,8 @@ Ferret.Abstractions.Search.JoinHop.ReferencedKeyColumn.get -> string!
 Ferret.Abstractions.Search.JoinHop.ReferencedKeyColumn.init -> void
 Ferret.Abstractions.Search.JoinHop.Schema.get -> string?
 Ferret.Abstractions.Search.JoinHop.Schema.init -> void
+Ferret.Abstractions.Search.JoinHop.Sync.get -> Ferret.Abstractions.Attributes.JoinSyncMode
+Ferret.Abstractions.Search.JoinHop.Sync.init -> void
 Ferret.Abstractions.Search.JoinHop.TableAlias.get -> string!
 Ferret.Abstractions.Search.JoinHop.TableAlias.init -> void
 Ferret.Abstractions.Search.JoinHop.TableName.get -> string!
@@ -371,6 +463,8 @@ Ferret.Abstractions.Search.SearchContext.HasCandidateIds.get -> bool
 Ferret.Abstractions.Search.SearchContext.HasCandidateIds.init -> void
 Ferret.Abstractions.Search.SearchContext.IdColumn.get -> string!
 Ferret.Abstractions.Search.SearchContext.IdColumn.init -> void
+Ferret.Abstractions.Search.SearchContext.IncludeTotalCount.get -> bool
+Ferret.Abstractions.Search.SearchContext.IncludeTotalCount.init -> void
 Ferret.Abstractions.Search.SearchContext.KeyColumns.get -> System.Collections.Generic.IReadOnlyList<string!>?
 Ferret.Abstractions.Search.SearchContext.KeyColumns.init -> void
 Ferret.Abstractions.Search.SearchContext.Limit.get -> int
@@ -397,6 +491,8 @@ Ferret.Abstractions.Search.SearchIndexDefinition.IndexSql.get -> string!
 Ferret.Abstractions.Search.SearchIndexDefinition.IndexSql.init -> void
 Ferret.Abstractions.Search.SearchIndexDefinition.RequiredExtensions.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Ferret.Abstractions.Search.SearchIndexDefinition.RequiredExtensions.init -> void
+Ferret.Abstractions.Search.SearchIndexDefinition.Schema.get -> string?
+Ferret.Abstractions.Search.SearchIndexDefinition.Schema.init -> void
 Ferret.Abstractions.Search.SearchIndexDefinition.SearchIndexDefinition() -> void
 Ferret.Abstractions.Search.SearchIndexDefinition.TableName.get -> string!
 Ferret.Abstractions.Search.SearchIndexDefinition.TableName.init -> void
@@ -460,6 +556,7 @@ Ferret.Abstractions.Search.VectorGroupProperty.PropertyName.get -> string!
 Ferret.Abstractions.Search.VectorGroupProperty.PropertyName.init -> void
 Ferret.Abstractions.Search.VectorGroupProperty.VectorGroupProperty() -> void
 Ferret.Abstractions.Session.IFerretSession
+Ferret.Abstractions.Session.IFerretSession.CurrentTransaction.get -> System.Data.Common.DbTransaction?
 Ferret.Abstractions.Session.IFerretSession.Dialect.get -> Ferret.Abstractions.Sql.ISqlDialect!
 Ferret.Abstractions.Session.IFerretSession.Hydrator.get -> Ferret.Abstractions.Hydration.IEntityHydrator!
 Ferret.Abstractions.Session.IFerretSession.OpenConnectionAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Data.Common.DbConnection!>!
@@ -472,12 +569,19 @@ override Ferret.Abstractions.Configuration.PaginationDefaults.GetHashCode() -> i
 override Ferret.Abstractions.Hydration.HydrationRequest.Equals(object? obj) -> bool
 override Ferret.Abstractions.Hydration.HydrationRequest.GetHashCode() -> int
 override Ferret.Abstractions.Hydration.HydrationRequest.ToString() -> string!
+override Ferret.Abstractions.Models.BaseFilter.Equals(object? obj) -> bool
+override Ferret.Abstractions.Models.BaseFilter.GetHashCode() -> int
+override Ferret.Abstractions.Models.BaseFilter.ToString() -> string!
 override Ferret.Abstractions.Models.CursorResult<T>.Equals(object? obj) -> bool
 override Ferret.Abstractions.Models.CursorResult<T>.GetHashCode() -> int
 override Ferret.Abstractions.Models.CursorResult<T>.ToString() -> string!
+override Ferret.Abstractions.Models.FerretFault.Equals(object? obj) -> bool
+override Ferret.Abstractions.Models.FerretFault.GetHashCode() -> int
+override Ferret.Abstractions.Models.FerretFault.ToString() -> string!
 override Ferret.Abstractions.Models.FilterClause.Equals(object? obj) -> bool
 override Ferret.Abstractions.Models.FilterClause.GetHashCode() -> int
 override Ferret.Abstractions.Models.FilterClause.ToString() -> string!
+override Ferret.Abstractions.Models.InvalidCursorException.Message.get -> string!
 override Ferret.Abstractions.Models.OffsetResult<T>.Equals(object? obj) -> bool
 override Ferret.Abstractions.Models.OffsetResult<T>.GetHashCode() -> int
 override Ferret.Abstractions.Models.OffsetResult<T>.ToString() -> string!
@@ -525,8 +629,12 @@ static Ferret.Abstractions.Configuration.PaginationDefaults.operator !=(Ferret.A
 static Ferret.Abstractions.Configuration.PaginationDefaults.operator ==(Ferret.Abstractions.Configuration.PaginationDefaults left, Ferret.Abstractions.Configuration.PaginationDefaults right) -> bool
 static Ferret.Abstractions.Hydration.HydrationRequest.operator !=(Ferret.Abstractions.Hydration.HydrationRequest? left, Ferret.Abstractions.Hydration.HydrationRequest? right) -> bool
 static Ferret.Abstractions.Hydration.HydrationRequest.operator ==(Ferret.Abstractions.Hydration.HydrationRequest? left, Ferret.Abstractions.Hydration.HydrationRequest? right) -> bool
+static Ferret.Abstractions.Models.BaseFilter.operator !=(Ferret.Abstractions.Models.BaseFilter? left, Ferret.Abstractions.Models.BaseFilter? right) -> bool
+static Ferret.Abstractions.Models.BaseFilter.operator ==(Ferret.Abstractions.Models.BaseFilter? left, Ferret.Abstractions.Models.BaseFilter? right) -> bool
 static Ferret.Abstractions.Models.CursorResult<T>.operator !=(Ferret.Abstractions.Models.CursorResult<T>? left, Ferret.Abstractions.Models.CursorResult<T>? right) -> bool
 static Ferret.Abstractions.Models.CursorResult<T>.operator ==(Ferret.Abstractions.Models.CursorResult<T>? left, Ferret.Abstractions.Models.CursorResult<T>? right) -> bool
+static Ferret.Abstractions.Models.FerretFault.operator !=(Ferret.Abstractions.Models.FerretFault? left, Ferret.Abstractions.Models.FerretFault? right) -> bool
+static Ferret.Abstractions.Models.FerretFault.operator ==(Ferret.Abstractions.Models.FerretFault? left, Ferret.Abstractions.Models.FerretFault? right) -> bool
 static Ferret.Abstractions.Models.FilterClause.operator !=(Ferret.Abstractions.Models.FilterClause? left, Ferret.Abstractions.Models.FilterClause? right) -> bool
 static Ferret.Abstractions.Models.FilterClause.operator ==(Ferret.Abstractions.Models.FilterClause? left, Ferret.Abstractions.Models.FilterClause? right) -> bool
 static Ferret.Abstractions.Models.Filters.Contains(string! field, string! value) -> Ferret.Abstractions.Models.FilterClause!
@@ -577,45 +685,3 @@ static Ferret.Abstractions.Search.VectorGroupProperty.operator ==(Ferret.Abstrac
 ~override Ferret.Abstractions.Search.SearchSqlFragment.ToString() -> string
 ~static Ferret.Abstractions.Models.PagedQuery<T, TKey>.operator !=(Ferret.Abstractions.Models.PagedQuery<T, TKey>? left, Ferret.Abstractions.Models.PagedQuery<T, TKey>? right) -> bool
 ~static Ferret.Abstractions.Models.PagedQuery<T, TKey>.operator ==(Ferret.Abstractions.Models.PagedQuery<T, TKey>? left, Ferret.Abstractions.Models.PagedQuery<T, TKey>? right) -> bool
-Ferret.Abstractions.Search.SearchIndexDefinition.Schema.get -> string?
-Ferret.Abstractions.Search.SearchIndexDefinition.Schema.init -> void
-Ferret.Abstractions.Attributes.BaseFilterAttribute.BaseFilterAttribute(string! name, string! property, Ferret.Abstractions.Models.FilterOperator op) -> void
-Ferret.Abstractions.Attributes.BaseFilterAttribute
-Ferret.Abstractions.Attributes.BaseFilterAttribute.Name.get -> string!
-Ferret.Abstractions.Attributes.BaseFilterAttribute.Property.get -> string!
-Ferret.Abstractions.Attributes.BaseFilterAttribute.Operator.get -> Ferret.Abstractions.Models.FilterOperator
-Ferret.Abstractions.Attributes.BaseFilterAttribute.Value.get -> string!
-Ferret.Abstractions.Attributes.BaseFilterAttribute.Value.init -> void
-Ferret.Abstractions.Models.BaseFilter.<Clone>$() -> Ferret.Abstractions.Models.BaseFilter!
-Ferret.Abstractions.Models.BaseFilter.BaseFilter(string! Name, System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.FilterClause!>! Clauses) -> void
-Ferret.Abstractions.Models.BaseFilter.Deconstruct(out string! Name, out System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.FilterClause!>! Clauses) -> void
-Ferret.Abstractions.Models.BaseFilter.Equals(Ferret.Abstractions.Models.BaseFilter? other) -> bool
-Ferret.Abstractions.Models.BaseFilter
-override Ferret.Abstractions.Models.BaseFilter.Equals(object? obj) -> bool
-override Ferret.Abstractions.Models.BaseFilter.GetHashCode() -> int
-override Ferret.Abstractions.Models.BaseFilter.ToString() -> string!
-static Ferret.Abstractions.Models.BaseFilter.operator !=(Ferret.Abstractions.Models.BaseFilter? left, Ferret.Abstractions.Models.BaseFilter? right) -> bool
-static Ferret.Abstractions.Models.BaseFilter.operator ==(Ferret.Abstractions.Models.BaseFilter? left, Ferret.Abstractions.Models.BaseFilter? right) -> bool
-Ferret.Abstractions.Models.BaseFilter.Name.get -> string!
-Ferret.Abstractions.Models.BaseFilter.Name.init -> void
-Ferret.Abstractions.Models.BaseFilter.Clauses.get -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.FilterClause!>!
-Ferret.Abstractions.Models.BaseFilter.Clauses.init -> void
-Ferret.Abstractions.Models.MultiSearchQuery.DisabledBaseFilters.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
-Ferret.Abstractions.Models.MultiSearchQuery.DisabledBaseFilters.init -> void
-Ferret.Abstractions.Models.PagedQuery<T, TKey>.DisabledBaseFilters.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
-Ferret.Abstractions.Models.PagedQuery<T, TKey>.DisabledBaseFilters.init -> void
-Ferret.Abstractions.Querying.IFerretBaseFilterProvider.GetBaseFilters(System.Type! entityType) -> System.Collections.Generic.IEnumerable<Ferret.Abstractions.Models.BaseFilter!>!
-Ferret.Abstractions.Querying.IFerretBaseFilterProvider
-Ferret.Abstractions.Hydration.HydrationRequest.IgnoredQueryFilters.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
-Ferret.Abstractions.Hydration.HydrationRequest.IgnoredQueryFilters.init -> void
-Ferret.Abstractions.Models.FerretQueryException
-Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(string? field, string! reason) -> void
-Ferret.Abstractions.Models.FerretQueryException.Field.get -> string?
-Ferret.Abstractions.Models.FerretQueryException.Reason.get -> string!
-override Ferret.Abstractions.Models.InvalidCursorException.Message.get -> string!
-Ferret.Abstractions.Configuration.PageNumbering
-Ferret.Abstractions.Configuration.PageNumbering.OneBased = 1 -> Ferret.Abstractions.Configuration.PageNumbering
-Ferret.Abstractions.Configuration.PageNumbering.ZeroBased = 0 -> Ferret.Abstractions.Configuration.PageNumbering
-Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
-Ferret.Abstractions.Configuration.PaginationOptions.PageNumbering.set -> void
-Ferret.Abstractions.Session.IFerretSession.CurrentTransaction.get -> System.Data.Common.DbTransaction?

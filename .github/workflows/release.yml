@@ -46,6 +46,11 @@ jobs:
           fetch-depth: 0          # MinVer needs full history + tags to derive the version
           persist-credentials: false
 
+      # The promotion has to be committed before release (see VERSIONING.md), so it can only be
+      # checked here, not done. Without this guard 0.4.0 shipped with its surface still Unshipped.
+      - name: Require public API promoted to Shipped
+        run: python3 scripts/ship-public-api.py --check
+
       - name: Record SHA and check tag is free
         id: sha
         run: |

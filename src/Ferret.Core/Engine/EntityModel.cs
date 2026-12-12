@@ -1,3 +1,4 @@
+using Ferret.Abstractions.Attributes;
 
 namespace Ferret.Core.Engine;
 
@@ -21,6 +22,9 @@ public sealed class EntityModel
     public HybridConfig? HybridConfig { get; init; }
     public required IReadOnlyDictionary<string, FilterableAttribute> Filterable { get; init; }
     public required IReadOnlySet<string> Sortable { get; init; }
+    /// <summary>Sortable, non-key properties that may hold NULL, mapped to their declared NULL placement.</summary>
+    public IReadOnlyDictionary<string, Nulls> NullableSortable { get; init; }
+        = new Dictionary<string, Nulls>(StringComparer.Ordinal);
 
     public string QuotedTable(ISqlDialect dialect) => string.IsNullOrEmpty(Schema)
         ? dialect.QuoteIdentifier(TableName)

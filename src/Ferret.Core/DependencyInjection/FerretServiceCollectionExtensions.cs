@@ -53,9 +53,17 @@ public static class FerretServiceCollectionExtensions
                     efNaming[type] = names;
             }
 
+            var efNullability = new Dictionary<Type, IReadOnlyDictionary<string, bool>>();
+            foreach (var source in sp.GetServices<IEntityNullabilitySource>())
+            {
+                foreach (var (type, nullable) in source.GetNullability(entityTypes))
+                    efNullability[type] = nullable;
+            }
+
             return EntityRegistry.Build(entityTypes, naming, ftDefaults,
                 overrides.Count > 0 ? overrides : null,
-                efNaming.Count > 0 ? efNaming : null);
+                efNaming.Count > 0 ? efNaming : null,
+                efNullability.Count > 0 ? efNullability : null);
         }
 
         services.AddSingleton(BuildRegistry);

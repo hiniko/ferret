@@ -2,8 +2,8 @@
 """
 Promote PublicAPI.Unshipped.txt -> PublicAPI.Shipped.txt for all packable projects.
 
-Run this immediately BEFORE tagging a release, then commit the result and tag
-that commit. Once a symbol is in Shipped.txt, the public-API analyzer treats
+Run this immediately BEFORE releasing, then commit the result and merge it to main;
+the release workflow tags that commit. Once a symbol is in Shipped.txt, the public-API analyzer treats
 removing or changing it as an RS0017 error — that is what turns the analyzer
 into breaking-change detection instead of a bookkeeping exercise.
 
@@ -102,7 +102,7 @@ def main():
     print(f"\nPromoted {total} entries. Next:")
     print("  dotnet build Ferret.slnx -c Release   # confirm the surface still matches")
     print("  git add src/*/PublicAPI.*.txt && git commit")
-    print("  git tag <version> && push, then run the release workflow")
+    print("  merge to main, then Actions -> release -> Run workflow (it tags main HEAD; never push the tag yourself)")
     return 0
 
 
