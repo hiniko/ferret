@@ -335,6 +335,9 @@ internal static class PagedSqlBuilder
 
         var keySelect = string.Join(", ", keys);
         var all = Enumerable.Range(0, n).ToArray();
+        // ponytail: a column outside NullableSortable is trusted NOT NULL. If the DB holds NULL there anyway, the
+        // row-value keyset excludes it (NULL never compares), so an ascending walk ends before the NULL rows and
+        // a NULL anchor is InvalidCursor. Consumer action: keep the column NOT NULL, or declare it nullable with Nulls.
         if (nullable < 0)
             return new SqlFragment(Query(keySelect, anchor is null ? null : Keyset(all, orEqual: false)), parameters);
 

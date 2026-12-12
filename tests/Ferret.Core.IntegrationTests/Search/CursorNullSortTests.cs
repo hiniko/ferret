@@ -135,6 +135,7 @@ public class CursorNullSortTests
         for (var guard = 0; ; guard++)
         {
             guard.Should().BeLessThan(40);
+            r.Items.Should().NotBeEmpty("a walk never requests a page past the last row");
             seen.AddRange(r.Items.Select(i => i.Id));
             if (!r.HasMore) break;
             r = await engine.SearchCursorAsync<LastRow, Guid>(session, Q(r.NextCursor));
@@ -183,16 +184,24 @@ public class CursorNullSortTests
 
     private sealed record PageResult(List<Guid> Ids, bool HasMore, bool HasPrev, string? NextCursor, string? PrevCursor);
 
+    // Every page a walk visits holds rows: a walk stops on HasMore/HasPrev false, so an empty page would mean
+    // the previous page claimed more rows than there were.
     private static async Task<PageResult> Page(
         IFerretEngine engine, DapperSession session, string entity, string sort, int limit, string? cursor, bool back)
     {
+        PageResult page;
         if (entity == "Last")
         {
             var r = await engine.SearchCursorAsync<LastRow, Guid>(session, Q<LastRow>(sort, limit, cursor, back));
-            return new([.. r.Items.Select(i => i.Id)], r.HasMore, r.HasPrev, r.NextCursor, r.PrevCursor);
+            page = new([.. r.Items.Select(i => i.Id)], r.HasMore, r.HasPrev, r.NextCursor, r.PrevCursor);
         }
-        var f = await engine.SearchCursorAsync<FirstRow, Guid>(session, Q<FirstRow>(sort, limit, cursor, back));
-        return new([.. f.Items.Select(i => i.Id)], f.HasMore, f.HasPrev, f.NextCursor, f.PrevCursor);
+        else
+        {
+            var f = await engine.SearchCursorAsync<FirstRow, Guid>(session, Q<FirstRow>(sort, limit, cursor, back));
+            page = new([.. f.Items.Select(i => i.Id)], f.HasMore, f.HasPrev, f.NextCursor, f.PrevCursor);
+        }
+        page.Ids.Should().NotBeEmpty("a walk never requests a page past the last row");
+        return page;
     }
 
     private static PagedQuery<T, Guid> Q<T>(string sort, int limit, string? cursor, bool back) where T : class => new()

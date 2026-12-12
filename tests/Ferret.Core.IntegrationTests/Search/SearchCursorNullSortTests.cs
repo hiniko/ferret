@@ -69,6 +69,7 @@ public class SearchCursorNullSortTests
         {
             while (true)
             {
+                r.Items.Should().NotBeEmpty("a walk never requests a page past the last row");
                 onPage([.. r.Items.Select(i => i.Id)], r.HasMore);
                 if (!r.HasMore) { r.NextCursor.Should().BeNull(); break; }
                 r = await engine.SearchCursorAsync<T, Guid>(session, Q(r.NextCursor));
@@ -79,12 +80,14 @@ public class SearchCursorNullSortTests
         {
             for (; r.HasMore; guard++)
             {
+                r.Items.Should().NotBeEmpty("a walk never requests a page past the last row");
                 r = await engine.SearchCursorAsync<T, Guid>(session, Q(r.NextCursor));
                 guard.Should().BeLessThan(40);
             }
             r.HasMore.Should().BeFalse();
             while (true)
             {
+                r.Items.Should().NotBeEmpty("a walk never requests a page past the last row");
                 onPage([.. r.Items.Select(i => i.Id)], r.HasMore);
                 if (!r.HasPrev) break;
                 r = await engine.SearchCursorAsync<T, Guid>(session, Q(r.PrevCursor, back: true));
