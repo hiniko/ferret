@@ -22,7 +22,7 @@ public sealed class FerretMvcOpenApiOperationTransformer : IOpenApiOperationTran
     private static readonly Type[] FerretQueryTypes =
         [typeof(OffsetApiQuery), typeof(CursorApiQuery), typeof(MultiSearchApiQuery)];
 
-    public Task TransformAsync(
+    public async Task TransformAsync(
         OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken)
     {
         var parameterTypes = (context.Description.ActionDescriptor as ControllerActionDescriptor)?
@@ -32,8 +32,12 @@ public sealed class FerretMvcOpenApiOperationTransformer : IOpenApiOperationTran
         var multi = parameterTypes.Contains(typeof(MultiSearchApiQuery));
         if (!cursor && !multi && !parameterTypes.Contains(typeof(OffsetApiQuery)))
         {
-            return Task.CompletedTask;
+            return;
         }
+
+        // An action that takes both query types, or declares both result types, serves either page shape.
+        var entity = EntityOf(context);
+        var dual = !multi && ((cursor && parameterTypes.Contains(typeof(OffsetApiQuery))) || DeclaresBothResults(context));
 
         // Drop what ApiExplorer made of the Ferret query parameter (names only, no descriptions);
         // a same-named parameter from anywhere else is left alone.
@@ -55,16 +59,54 @@ public sealed class FerretMvcOpenApiOperationTransformer : IOpenApiOperationTran
         if (multi)
         {
             MultiSearchEndpointRouteBuilderExtensions.DescribeParameters(operation);
-            return Task.CompletedTask;
+            return;
         }
 
         var services = context.ApplicationServices;
         FerretEndpointRouteBuilderExtensions.DescribeParameters(
-            operation, cursor, EntityOf(context),
+            operation, cursor, entity,
             services.GetService<IFerretFieldNameResolver>() ?? FerretFieldNames.Identity,
-            services.GetService<IOptions<PaginationOptions>>()?.Value.PageNumbering ?? PageNumbering.OneBased);
-        return Task.CompletedTask;
+            services.GetService<IOptions<PaginationOptions>>()?.Value.PageNumbering ?? PageNumbering.OneBased,
+            dual);
+
+        if (dual && entity is not null
+            && operation.Responses?.TryGetValue("200", out var ok) == true
+            && ok.Content?.ContainsKey("application/json") == true)
+        {
+            ok.Content["application/json"] = new OpenApiMediaType { Schema = new OpenApiSchema
+            {
+                OneOf =
+                [
+                    await ResultRef(context, typeof(OffsetResult<>), entity, cancellationToken),
+                    await ResultRef(context, typeof(CursorResult<>), entity, cancellationToken),
+                ],
+            } };
+        }
     }
+
+    // Registered under components/schemas (same "OffsetResultOfX" id the generator uses for a declared
+    // result type) so the oneOf holds $refs, not inlined copies.
+    private static async Task<IOpenApiSchema> ResultRef(
+        OpenApiOperationTransformerContext context, Type definition, Type entity, CancellationToken ct)
+    {
+        var type = definition.MakeGenericType(entity);
+        var schema = await context.GetOrCreateSchemaAsync(type, null, ct);
+        var name = $"{definition.Name[..^2]}Of{entity.Name}";
+        var document = context.Document!;
+        document.Components ??= new OpenApiComponents();
+        document.Components.Schemas ??= new Dictionary<string, IOpenApiSchema>();
+        document.Components.Schemas.TryAdd(name, schema);
+        return new OpenApiSchemaReference(name, document);
+    }
+
+    private static bool DeclaresBothResults(OpenApiOperationTransformerContext context)
+    {
+        var types = context.Description.SupportedResponseTypes.Select(r => r.Type).ToArray();
+        return types.Any(t => IsResult(t, typeof(OffsetResult<>))) && types.Any(t => IsResult(t, typeof(CursorResult<>)));
+    }
+
+    private static bool IsResult(Type? t, Type definition)
+        => t is { IsGenericType: true } && t.GetGenericTypeDefinition() == definition;
 
     private static Type? EntityOf(OpenApiOperationTransformerContext context)
         => context.Description.SupportedResponseTypes
