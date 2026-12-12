@@ -20,6 +20,14 @@ public sealed class EntityModelBuilderNullabilityTests
 #nullable restore
     }
 
+    public sealed class KeyedByOblivious
+    {
+#nullable disable
+        [Sortable(Nulls = Nulls.Last)] public string Id { get; init; }
+#nullable restore
+        [Sortable(Nulls = Nulls.Last)] public string? Name { get; init; }
+    }
+
     private static EntityModel Model() =>
         EntityRegistry.Build([typeof(Item)], new SnakeCaseNamingStrategy()).Get<Item>();
 
@@ -30,4 +38,11 @@ public sealed class EntityModelBuilderNullabilityTests
         });
     [Fact] public void Nulls_on_a_non_null_column_is_ignored() => Model().NullableSortable.Should().NotContainKey("Code");
     [Fact] public void Oblivious_reference_type_counts_as_nullable() => Model().NullableSortable.Should().ContainKey("Legacy");
+
+    [Fact] public void Key_parts_are_never_nullable_sortables()
+    {
+        var nullable = EntityRegistry.Build([typeof(KeyedByOblivious)], new SnakeCaseNamingStrategy())
+            .Get<KeyedByOblivious>().NullableSortable;
+        nullable.Should().NotContainKey("Id").And.ContainKey("Name");
+    }
 }
