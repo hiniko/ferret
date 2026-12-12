@@ -69,34 +69,60 @@ public sealed class FerretMvcOpenApiOperationTransformer : IOpenApiOperationTran
             services.GetService<IOptions<PaginationOptions>>()?.Value.PageNumbering ?? PageNumbering.OneBased,
             dual);
 
-        if (dual && entity is not null
+        if (dual
             && operation.Responses?.TryGetValue("200", out var ok) == true
-            && ok.Content?.ContainsKey("application/json") == true)
+            && ok.Content is { Count: > 0 } content
+            && (EntityOf(context, typeof(OffsetResult<>)) ?? entity) is { } offsetEntity
+            && (EntityOf(context, typeof(CursorResult<>)) ?? entity) is { } cursorEntity)
         {
-            ok.Content["application/json"] = new OpenApiMediaType { Schema = new OpenApiSchema
+            var offset = await ResultSchema(context, typeof(OffsetResult<>), offsetEntity, cancellationToken);
+            var cursorResult = await ResultSchema(context, typeof(CursorResult<>), cursorEntity, cancellationToken);
+
+            foreach (var media in content.Values.OfType<OpenApiMediaType>())
             {
-                OneOf =
-                [
-                    await ResultRef(context, typeof(OffsetResult<>), entity, cancellationToken),
-                    await ResultRef(context, typeof(CursorResult<>), entity, cancellationToken),
-                ],
-            } };
+                // Keep any other declared 200 types; the two result shapes are replaced by the oneOf pair.
+                var others = Entries(media.Schema)
+                    .Where(e => !SameSchema(e, offset) && !SameSchema(e, cursorResult));
+                media.Schema = new OpenApiSchema { OneOf = [offset, cursorResult, .. others] };
+            }
         }
     }
 
-    // Registered under components/schemas (same "OffsetResultOfX" id the generator uses for a declared
-    // result type) so the oneOf holds $refs, not inlined copies.
-    private static async Task<IOpenApiSchema> ResultRef(
+    private static IEnumerable<IOpenApiSchema> Entries(IOpenApiSchema? schema)
+        => schema switch
+        {
+            null => [],
+            { OneOf: { Count: > 0 } one } => one,
+            { AnyOf: { Count: > 0 } any } => any,
+            _ => [schema],
+        };
+
+    private static bool SameSchema(IOpenApiSchema a, IOpenApiSchema b)
+        => ReferenceEquals(a, b)
+            || (a is OpenApiSchemaReference ra && b is OpenApiSchemaReference rb
+                && string.Equals(ra.Reference.Id, rb.Reference.Id, StringComparison.Ordinal));
+
+    // A $ref to the result schema under the id the generator itself uses (OpenApiOptions.CreateSchemaReferenceId),
+    // reusing the generator's registration when present; inlined when the generator would not name it.
+    private static async Task<IOpenApiSchema> ResultSchema(
         OpenApiOperationTransformerContext context, Type definition, Type entity, CancellationToken ct)
     {
         var type = definition.MakeGenericType(entity);
         var schema = await context.GetOrCreateSchemaAsync(type, null, ct);
-        var name = $"{definition.Name[..^2]}Of{entity.Name}";
-        var document = context.Document!;
+        var services = context.ApplicationServices;
+        var typeInfo = services.GetRequiredService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()
+            .Value.SerializerOptions.GetTypeInfo(type);
+        var id = services.GetRequiredService<IOptionsMonitor<OpenApiOptions>>()
+            .Get(context.DocumentName).CreateSchemaReferenceId(typeInfo);
+        if (id is null || context.Document is not { } document)
+        {
+            return schema;
+        }
+
         document.Components ??= new OpenApiComponents();
         document.Components.Schemas ??= new Dictionary<string, IOpenApiSchema>();
-        document.Components.Schemas.TryAdd(name, schema);
-        return new OpenApiSchemaReference(name, document);
+        document.Components.Schemas.TryAdd(id, schema);
+        return new OpenApiSchemaReference(id, document);
     }
 
     private static bool DeclaresBothResults(OpenApiOperationTransformerContext context)
@@ -108,11 +134,12 @@ public sealed class FerretMvcOpenApiOperationTransformer : IOpenApiOperationTran
     private static bool IsResult(Type? t, Type definition)
         => t is { IsGenericType: true } && t.GetGenericTypeDefinition() == definition;
 
-    private static Type? EntityOf(OpenApiOperationTransformerContext context)
+    private static Type? EntityOf(OpenApiOperationTransformerContext context, Type? definition = null)
         => context.Description.SupportedResponseTypes
             .Select(r => r.Type)
             .FirstOrDefault(t => t is { IsGenericType: true }
-                && (t.GetGenericTypeDefinition() == typeof(OffsetResult<>)
-                    || t.GetGenericTypeDefinition() == typeof(CursorResult<>)))?
+                && (definition is null
+                    ? t.GetGenericTypeDefinition() == typeof(OffsetResult<>) || t.GetGenericTypeDefinition() == typeof(CursorResult<>)
+                    : t.GetGenericTypeDefinition() == definition))?
             .GetGenericArguments()[0];
 }
