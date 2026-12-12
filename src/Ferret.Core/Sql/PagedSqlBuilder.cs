@@ -141,7 +141,27 @@ internal static class PagedSqlBuilder
         var col = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sort.Field]);
         if (tableAlias is not null) col = $"{tableAlias}.{col}";
         var dir = sort.Direction == SortDirection.Descending ? "DESC" : "ASC";
-        return new SqlFragment($"{col} {dir}", []);
+        var nulls = meta.NullableSortable.TryGetValue(sort.Field, out var n)
+            ? n switch { Nulls.First => " NULLS FIRST", Nulls.Last => " NULLS LAST", _ => "" }
+            : "";
+        return new SqlFragment($"{col} {dir}{nulls}", []);
+    }
+
+    /// <summary>
+    /// A cursor sort must pass <see cref="CompileSort"/> and hold at most one nullable column, which
+    /// must declare its NULL placement.
+    /// </summary>
+    internal static void ValidateCursorSort(EntityMetadata meta, IReadOnlyList<SortClause> sort)
+    {
+        var seenNullable = false;
+        foreach (var clause in sort)
+        {
+            _ = CompileSort(clause, meta);
+            if (!meta.NullableSortable.TryGetValue(clause.Field, out var nulls)) continue;
+            if (nulls == Nulls.Unspecified || seenNullable)
+                throw new FerretQueryException(new FerretFault("sort", clause.Field, FerretFaultKind.NotCursorSortable, null, "cannot order a cursor page"));
+            seenNullable = true;
+        }
     }
 
     public static SqlFragment BuildSelectIds(

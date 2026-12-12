@@ -348,6 +348,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int limit, Activity? parent, CancellationToken ct)
         where T : class where TKey : notnull
     {
+        PagedSqlBuilder.ValidateCursorSort(meta, query.Sort);
         var fp = CursorFingerprint.Compute(meta.TableName, query.Sort, [.. query.Filter, .. baseClauses],
             [.. meta.Key.Select(k => k.ColumnName)], searchTerm: query.Search!.Trim());
 
@@ -399,7 +400,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         PagedQuery<T, TKey> query, IReadOnlyList<FilterClause> baseClauses, int limit, Activity? parent, CancellationToken ct)
         where T : class where TKey : notnull
     {
-        foreach (var sortClause in query.Sort) _ = PagedSqlBuilder.CompileSort(sortClause, meta);
+        PagedSqlBuilder.ValidateCursorSort(meta, query.Sort);
 
         var expectedFp = CursorFingerprint.Compute(meta.TableName, query.Sort, [.. query.Filter, .. baseClauses],
             [.. meta.Key.Select(k => k.ColumnName)]);

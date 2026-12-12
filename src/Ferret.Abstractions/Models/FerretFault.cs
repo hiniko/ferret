@@ -46,6 +46,8 @@ public enum FerretFaultKind
     ConflictingParameters,
     /// <summary>The cursor is malformed, stale for the current query, or past the allowed depth.</summary>
     InvalidCursor,
+    /// <summary>The field is sortable but cannot order a cursor page: it may hold NULL and declares no <c>Nulls</c>, or it is a second nullable column.</summary>
+    NotCursorSortable = 14,
 }
 
 /// <summary>

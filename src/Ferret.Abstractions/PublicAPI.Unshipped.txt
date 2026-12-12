@@ -64,3 +64,4 @@ Ferret.Abstractions.Attributes.Nulls.Last = 2 -> Ferret.Abstractions.Attributes.
 Ferret.Abstractions.Attributes.Nulls.Unspecified = 0 -> Ferret.Abstractions.Attributes.Nulls
 Ferret.Abstractions.Attributes.SortableAttribute.Nulls.get -> Ferret.Abstractions.Attributes.Nulls
 Ferret.Abstractions.Attributes.SortableAttribute.Nulls.init -> void
+Ferret.Abstractions.Models.FerretFaultKind.NotCursorSortable = 14 -> Ferret.Abstractions.Models.FerretFaultKind

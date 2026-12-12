@@ -472,4 +472,50 @@ public class PagedSqlBuilderTests
             new FilterClause { Field = "Perm", Operator = FilterOperator.Equals, Value = value }, Build(), 0);
         act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("Perm");
     }
+
+    private static EntityMetadata BuildNullable() => new()
+    {
+        TableName = "t",
+        Key = [new KeyPart { PropertyName = "Id", ColumnName = "id", ClrType = typeof(Guid) }],
+        QuotedTable = "\"t\"",
+        ColumnByPropertyName = new Dictionary<string, string>
+        {
+            ["Id"] = "id", ["Due"] = "due", ["Label"] = "label", ["Score"] = "score", ["Name"] = "name",
+        },
+        ClrTypeByPropertyName = new Dictionary<string, Type> { ["Id"] = typeof(Guid) },
+        Filterable = new Dictionary<string, FilterableAttribute>(),
+        Sortable = new HashSet<string> { "Due", "Label", "Score", "Name" },
+        NullableSortable = new Dictionary<string, Ferret.Abstractions.Attributes.Nulls>
+        {
+            ["Due"] = Ferret.Abstractions.Attributes.Nulls.Last,
+            ["Label"] = Ferret.Abstractions.Attributes.Nulls.First,
+            ["Score"] = Ferret.Abstractions.Attributes.Nulls.Unspecified,
+        },
+        Dialect = new PostgresDialect(),
+    };
+
+    private static SortClause Asc(string f) => new() { Field = f, Direction = SortDirection.Ascending };
+    private static SortClause Desc(string f) => new() { Field = f, Direction = SortDirection.Descending };
+
+    [Fact]
+    public void CompileSort_appends_declared_null_placement()
+    {
+        var meta = BuildNullable();
+        PagedSqlBuilder.CompileSort(Desc("Due"), meta).Sql.Should().Be("\"due\" DESC NULLS LAST");
+        PagedSqlBuilder.CompileSort(Asc("Label"), meta).Sql.Should().Be("\"label\" ASC NULLS FIRST");
+        PagedSqlBuilder.CompileSort(Asc("Score"), meta).Sql.Should().Be("\"score\" ASC");
+    }
+
+    [Fact]
+    public void ValidateCursorSort_refuses_undeclared_and_second_nullable_column()
+    {
+        var meta = BuildNullable();
+        var ex = FluentActions.Invoking(() => PagedSqlBuilder.ValidateCursorSort(meta, [Asc("Score")]))
+            .Should().Throw<FerretQueryException>().Which;
+        ex.Fault.Should().Be(new FerretFault("sort", "Score", FerretFaultKind.NotCursorSortable, null, "cannot order a cursor page"));
+        FluentActions.Invoking(() => PagedSqlBuilder.ValidateCursorSort(meta, [Asc("Due"), Asc("Label")]))
+            .Should().Throw<FerretQueryException>().Which.Fault.Field.Should().Be("Label");
+        FluentActions.Invoking(() => PagedSqlBuilder.ValidateCursorSort(meta, [Asc("Due"), Asc("Name")]))
+            .Should().NotThrow();
+    }
 }
