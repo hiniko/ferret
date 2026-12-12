@@ -173,6 +173,7 @@ caller sent, or the parameter for a fault about the parameter as a whole (`limit
 | `RepeatedParameter` | a scalar parameter given twice |
 | `ConflictingParameters` | `after` together with `before` |
 | `InvalidCursor` | a malformed, stale or too-deep cursor; `parameter` is `after` or `before` |
+| `NotCursorSortable` | a cursor `sort` on a column that may hold NULL and declares no `Nulls`, or a second such column; `parameter` is `sort` |
 | `Other` | an exception built with the `(field, reason)` constructor (application code) |
 
 An app that catches the exception itself reads the same detail from it: `Parameter`, `Kind`,

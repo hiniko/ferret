@@ -43,9 +43,34 @@ Cursor mode is `search.SearchCursorAsync<...>`, returning `CursorResult<T>`. Bot
 only query methods on `IFerretQueryService`, alongside `MultiSearchAsync` — see
 [multisearch.md](multisearch.md).
 
-Cursor and offset paging keep PostgreSQL's NULL ordering: NULL sorts after every value, so
-NULLs come last on an ascending sort and first on a descending one. Cursors over a nullable
-sort column visit every row, NULLs included, exactly once in both directions.
+### Cursor sorts and NULLs
+
+A cursor page is a range read, so a cursor sort column must be non-null or declare where its
+NULLs go:
+
+```csharp
+[Sortable(Nulls = Nulls.Last)] public DateTime? ShipBy { get; set; }
+```
+
+Placement is absolute: `Last` puts NULLs last in both directions, `First` first in both. It is
+not PostgreSQL's default (NULLs last ascending, first descending). A cursor sort on a nullable
+column with no declared `Nulls` is a 400 `NotCursorSortable` (`parameter: sort`, `field` the wire
+name, message `ship_by: cannot order a cursor page`). A cursor sort may include at most one
+nullable column; a second is the same fault. Search cursors (offset-wrapped) follow the same rule.
+
+Nullability comes from the EF model (`IsRequired`/`IsNullable`) first, then the C# declaration;
+an unannotated reference type counts as nullable. Declare it truthfully: a column declared
+non-null must be `NOT NULL` in the database. If it holds NULLs, an ascending cursor walk silently
+ends before the NULL rows, and a page anchored on a NULL row is a 400 `InvalidCursor`. Under
+Dapper, a non-null `string` property with a `= ""` initializer can turn a DB NULL into `""`,
+hiding the NULL anchor (an empty page rather than a 400); use `= null!` or make the column
+`NOT NULL`.
+
+Offset paging accepts any `[Sortable]` column and honours a declared `Nulls`.
+
+Each cursor page reads at most two index ranges. Index to match:
+`CREATE INDEX ... ON orders (ship_by, id)`, or `(category, ship_by, id)` when the nullable
+column is not the leading sort key.
 
 ## Naming strategy
 
