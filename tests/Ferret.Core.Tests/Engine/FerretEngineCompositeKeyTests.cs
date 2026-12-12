@@ -13,7 +13,7 @@ public sealed class FerretEngineCompositeKeyTests
         public Guid TenantId { get; init; }
         public long OrderId { get; init; }
         public string Name { get; init; } = "";
-        public int? Rank { get; init; }
+        [Sortable(Nulls = Nulls.Last)] public int? Rank { get; init; }
     }
 
     [SearchableEntity]
@@ -50,7 +50,7 @@ public sealed class FerretEngineCompositeKeyTests
     }
 
     [Fact]
-    public void EncodeAnchor_round_trips_through_BuildCursorPredicate_for_composite_key()
+    public void EncodeAnchor_round_trips_through_BuildCursorPage_for_composite_key()
     {
         var model = Model<CompositeKeyEntity>();
         var meta = Meta<CompositeKeyEntity>();
@@ -65,12 +65,11 @@ public sealed class FerretEngineCompositeKeyTests
         var payload = CursorToken.Decode(token);
 
         var sort = PagedSqlBuilder.EnsureTiebreaker(meta, []);
-        var predicate = PagedSqlBuilder.BuildCursorPredicate(
-            meta, sort, payload, CursorDirection.Forward, parameterIndex: 0);
+        var page = PagedSqlBuilder.BuildCursorPage(
+            meta, null, sort, payload, CursorDirection.Forward, fetch: 6);
 
-        predicate.Parameters.Should().HaveCount(2);
-        predicate.Parameters[0].Should().Be(tenant);
-        predicate.Parameters[1].Should().Be(7L);
+        page.Parameters.Should().Equal(tenant, 7L);
+        page.Sql.Should().Contain("(\"tenant_id\", \"order_id\") > (@p0, @p1)");
     }
 
     [Fact]
@@ -90,10 +89,11 @@ public sealed class FerretEngineCompositeKeyTests
 
         var sort = PagedSqlBuilder.EnsureTiebreaker(meta,
             [new SortClause { Field = nameof(CompositeKeyEntity.Rank), Direction = SortDirection.Ascending }]);
-        var predicate = PagedSqlBuilder.BuildCursorPredicate(meta, sort, payload, CursorDirection.Forward, 0);
+        var page = PagedSqlBuilder.BuildCursorPage(meta, null, sort, payload, CursorDirection.Forward, fetch: 6);
 
-        predicate.Sql.Should().Be("((\"rank\" IS NULL AND (\"tenant_id\", \"order_id\") > (@p0, @p1)))");
-        predicate.Parameters.Should().Equal(row.TenantId, 7L);
+        // Review Focus 4: the NULL range's suffix row-value covers every key part.
+        page.Sql.Should().Contain("\"rank\" IS NULL AND (\"tenant_id\", \"order_id\") > (@p0, @p1)");
+        page.Parameters.Should().Equal(row.TenantId, 7L);
     }
 
     [Fact]
