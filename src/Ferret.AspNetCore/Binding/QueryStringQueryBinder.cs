@@ -62,7 +62,8 @@ internal static class QueryStringQueryBinder
     private static string? Single(IQueryCollection query, string key)
     {
         if (!query.TryGetValue(key, out var raw)) return null;
-        if (raw.Count > 1) throw new FerretQueryException(key, "may be given only once");
+        if (raw.Count > 1)
+            throw new FerretQueryException(new FerretFault(key, null, FerretFaultKind.RepeatedParameter, null, "may be given only once"));
         return string.IsNullOrEmpty(raw[0]) ? null : raw[0];
     }
 
@@ -77,13 +78,15 @@ internal static class QueryStringQueryBinder
         => Single(query, key) is { } raw
             ? int.TryParse(raw, out var value)
                 ? value
-                : throw new FerretQueryException(key, $"must be an integer; got '{raw}'")
+                : throw new FerretQueryException(new FerretFault(key, null, FerretFaultKind.InvalidValue, raw,
+                    $"must be an integer; got '{raw}'"))
             : null;
 
     private static bool? Bool(IQueryCollection query, string key)
         => Single(query, key) is { } raw
             ? bool.TryParse(raw, out var value)
                 ? value
-                : throw new FerretQueryException(key, $"must be true or false; got '{raw}'")
+                : throw new FerretQueryException(new FerretFault(key, null, FerretFaultKind.InvalidValue, raw,
+                    $"must be true or false; got '{raw}'"))
             : null;
 }

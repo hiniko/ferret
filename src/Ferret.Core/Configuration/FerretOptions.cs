@@ -32,6 +32,9 @@ public sealed class FerretOptions
     /// <summary>Base-filter configuration: soft-delete convention and app-wide disables.</summary>
     public BaseFilterOptions BaseFilters { get; } = new();
 
+    /// <summary>Caller-input fault handling: register an <see cref="IFerretFaultHandler"/>.</summary>
+    public FerretFaultOptions Faults { get; } = new();
+
     public FerretOptions WithPaginationDefaults(int defaultLimit, int maxLimit)
     {
         if (defaultLimit <= 0) throw new ArgumentOutOfRangeException(nameof(defaultLimit));

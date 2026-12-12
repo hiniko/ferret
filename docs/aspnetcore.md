@@ -141,13 +141,69 @@ token returns `400 Problem`.
 
 A request fault (bad operator, unsortable field, unparseable value, ...) throws
 `FerretQueryException`. `MapFerret` and `AddFerretMvcBinding` (via `FerretProblemDetailsFilter`)
-turn it into a `400` ProblemDetails whose `field` extension is the wire name.
+turn it into a `400` ProblemDetails:
 
-An app that catches the exception itself sees the same spelling: `Field` is the name the caller
-sent (`display_title` under snake_case), and `PropertyName` is the CLR property
-(`DisplayTitle`), or `null` when the fault is not about an entity property. Parameter faults
-(`q`, `sort`, `limit`, ...) keep the parameter name in `Field`. Only queries built by
-`ToPagedQuery` carry the mapping; a `PagedQuery` you build yourself reports property names.
+```json
+{
+  "title": "Invalid query",
+  "status": 400,
+  "detail": "display_title: not filterable",
+  "field": "display_title",
+  "parameter": "filter",
+  "kind": "notFilterable"
+}
+```
+
+Messages speak wire terms only: no table, schema, CLR type or enum names. `field` is the name the
+caller sent, or the parameter for a fault about the parameter as a whole (`limit`, `q`, `after`).
+`parameter` is the query parameter at fault (`filter`, `sort`, `fields`, `q`, `limit`, `page`,
+`count`, `after`, `before`, `types`). `kind` is the `FerretFaultKind` in camelCase:
+
+| Kind | When |
+|---|---|
+| `UnknownField` | a filter or sort names a field the resource does not have |
+| `NotFilterable` / `NotSortable` | the field exists but is not `[Filterable]` / `[Sortable]` |
+| `NotSearchable` | `q` on a list with no searchable field, or a `fields` entry that is not searchable |
+| `UnknownOperator` | a filter operator Ferret does not know (`title:like:x`) |
+| `OperatorNotAllowed` | an operator the field's `[Filterable(Operators = ...)]` does not allow |
+| `InvalidValue` | a value that does not parse (`year:gt:abc`, `count=maybe`, `sort=title:sideways`, unknown `types`) |
+| `Malformed` | a clause not shaped `field:operator:value` |
+| `OutOfRange` | `limit` or `page` outside its bounds |
+| `Required` | a required parameter is missing or blank (multisearch `q`) |
+| `RepeatedParameter` | a scalar parameter given twice |
+| `ConflictingParameters` | `after` together with `before` |
+| `InvalidCursor` | a malformed, stale or too-deep cursor; `parameter` is `after` or `before` |
+| `Other` | an exception built with the `(field, reason)` constructor (application code) |
+
+An app that catches the exception itself reads the same detail from it: `Parameter`, `Kind`,
+`Field` and `Fault` (a `FerretFault(Parameter, Field, Kind, Value, Message)` record; `Value` is the
+raw value the caller sent, when there is one). `Field` is the name the caller sent
+(`display_title` under snake_case), and `PropertyName` is the CLR property (`DisplayTitle`), or
+`null` when the fault is not about an entity property; it never reaches the response. Only queries
+built by `ToPagedQuery` carry the mapping; a `PagedQuery` you build yourself reports property names.
+
+#### Your own error shape
+
+To map faults into the app's own errors without catching and parsing, register an
+`IFerretFaultHandler`:
+
+```csharp
+services.AddFerret(o => o.Faults.Use<MyFaultHandler>());
+
+public sealed class MyFaultHandler : IFerretFaultHandler
+{
+    public Exception? Handle(FerretFault fault) =>
+        new MyValidationException(fault.Parameter, fault.Field, fault.Message);
+}
+```
+
+It is called once per fault (a singleton from DI), where the engine's search methods let a
+`FerretQueryException` out and where `MapFerret` / `FerretProblemDetailsFilter` would write the
+ProblemDetails. A returned exception is thrown instead of Ferret's, and over HTTP it propagates
+to the app's own exception handling rather than becoming Ferret's `400`. Returning a
+`FerretQueryException` rewords the fault instead (e.g. `new FerretQueryException(fault with
+{ Message = ... })`): it is still a `400` ProblemDetails, built from the returned fault. Returning
+`null` keeps the default behaviour.
 
 ### Sibling routes & OpenAPI
 

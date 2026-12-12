@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.Serialization;
 using System.Text;
 
 namespace Ferret.Core.Sql;
@@ -37,12 +38,12 @@ internal static class PagedSqlBuilder
         }
         else if (!meta.Filterable.TryGetValue(filter.Field, out var rule))
         {
-            throw Fault(fromWire, filter.Field,
-                $"not filterable on table '{meta.TableName}'");
+            throw Fault(fromWire, FerretFaultKind.NotFilterable, filter.Field, null, "not filterable");
         }
         else if (rule.Operators.Length > 0 && Array.IndexOf(rule.Operators, filter.Operator) < 0)
         {
-            throw Fault(fromWire, filter.Field, $"operator {filter.Operator} not allowed");
+            var op = WireOperator(filter.Operator);
+            throw Fault(fromWire, FerretFaultKind.OperatorNotAllowed, filter.Field, op, $"operator '{op}' not allowed");
         }
 
         var quoted = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[filter.Field]);
@@ -60,7 +61,7 @@ internal static class PagedSqlBuilder
         {
             var raws = filter.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (raws.Length == 0)
-                throw Fault(fromWire, filter.Field, "operator 'in' requires at least one value");
+                throw Fault(fromWire, FerretFaultKind.InvalidValue, filter.Field, filter.Value, "operator 'in' requires at least one value");
             var u = Nullable.GetUnderlyingType(clr) ?? clr;
             if (u == typeof(DateTime) || u.IsEnum)
             {
@@ -134,7 +135,7 @@ internal static class PagedSqlBuilder
 
         if (!meta.Sortable.Contains(sort.Field))
         {
-            throw new FerretQueryException(sort.Field, $"not sortable on table '{meta.TableName}'");
+            throw new FerretQueryException(new FerretFault("sort", sort.Field, FerretFaultKind.NotSortable, null, "not sortable"));
         }
 
         var col = meta.Dialect.QuoteIdentifier(meta.ColumnByPropertyName[sort.Field]);
@@ -220,7 +221,7 @@ internal static class PagedSqlBuilder
         // SortKeys cover the leading (user-sort) columns; trailing columns are appended key parts,
         // looked up by property name so a key already in the user sort is not paired twice.
         if (cursor.SortKeys.Count > totalValues || cursor.PrimaryKeys.Count != meta.Key.Count)
-            throw new InvalidCursorException(Invalid);
+            throw new InvalidCursorException(Invalid, CursorParameter(direction));
 
         var parameters = new List<object?>();
         var cols = new string[totalValues];
@@ -258,7 +259,7 @@ internal static class PagedSqlBuilder
                 var keyIndex = -1;
                 for (var k = 0; k < meta.Key.Count; k++)
                     if (meta.Key[k].PropertyName == field) { keyIndex = k; break; }
-                if (keyIndex < 0) throw new InvalidCursorException(Invalid);
+                if (keyIndex < 0) throw new InvalidCursorException(Invalid, CursorParameter(direction));
                 raw = cursor.PrimaryKeys[keyIndex];
                 clr = meta.Key[keyIndex].ClrType;
                 notNull[i] = true;
@@ -268,14 +269,14 @@ internal static class PagedSqlBuilder
                 // Forged on a key or a non-nullable value type: reject. On a reference type declared
                 // non-null the DB holds NULL anyway, so take the null-aware form rather than 400 every time.
                 if (isKey || i >= cursor.SortKeys.Count || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null))
-                    throw new InvalidCursorException(Invalid);
+                    throw new InvalidCursorException(Invalid, CursorParameter(direction));
                 notNull[i] = false;
                 continue;
             }
             try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true, lenientEnum: true)); }
             catch (FerretQueryException)
             {
-                throw new InvalidCursorException(Invalid);
+                throw new InvalidCursorException(Invalid, CursorParameter(direction));
             }
             ps[i] = $"@p{parameterIndex + parameters.Count - 1}";
         }
@@ -316,10 +317,26 @@ internal static class PagedSqlBuilder
         return new SqlFragment(sql, parameters, parameterIndex);
     }
 
-    private static Exception Fault(bool fromWire, string field, string reason) =>
+    /// <summary>The wire parameter a cursor arrived in: <c>before</c> walks backward, anything else is <c>after</c>.</summary>
+    public static string CursorParameter(CursorDirection direction) =>
+        direction == CursorDirection.Backward ? "before" : "after";
+
+    private static Exception Fault(bool fromWire, FerretFaultKind kind, string field, string? value, string reason) =>
         fromWire
-            ? new FerretQueryException(field, reason)
+            ? new FerretQueryException(new FerretFault("filter", field, kind, value, reason))
             : new InvalidOperationException($"Server filter on '{field}': {reason}.");
+
+    private static string WireOperator(FilterOperator op) =>
+        typeof(FilterOperator).GetField(op.ToString())?.GetCustomAttribute<EnumMemberAttribute>()?.Value ?? op.ToString();
+
+    // Caller-facing type words: CLR type and enum names stay out of messages.
+    private static string WireType(Type u) =>
+        u == typeof(int) || u == typeof(long) ? "integer"
+        : u == typeof(decimal) || u == typeof(double) ? "number"
+        : u == typeof(bool) ? "boolean"
+        : u == typeof(Guid) ? "uuid"
+        : u == typeof(DateTime) || u == typeof(DateTimeOffset) ? "date-time"
+        : "value";
 
     private static object ConvertFilterValue(string raw, Type clrType, string field, bool fromWire, bool lenientEnum = false)
     {
@@ -363,7 +380,7 @@ internal static class PagedSqlBuilder
         }
         catch (Exception e) when (e is FormatException or OverflowException or InvalidCastException or ArgumentException)
         {
-            throw Fault(fromWire, field, $"'{raw}' is not a valid {u.Name}");
+            throw Fault(fromWire, FerretFaultKind.InvalidValue, field, raw, $"'{raw}' is not a valid {WireType(u)}");
         }
     }
 }

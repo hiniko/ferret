@@ -18,7 +18,8 @@ public static class ClauseParsing
             if (string.IsNullOrWhiteSpace(raw)) continue;
             var parts = raw.Split(':', 3);
             if (parts.Length < 2)
-                throw new FerretQueryException("filter", $"'{raw}' must be field:operator:value");
+                throw new FerretQueryException(new FerretFault("filter", null, FerretFaultKind.Malformed, raw,
+                    $"'{raw}' must be field:operator:value"));
 
             var op = parts[1].ToLowerInvariant() switch
             {
@@ -35,12 +36,14 @@ public static class ClauseParsing
                 _ => (FilterOperator?)null,
             };
             if (op is null)
-                throw new FerretWireFieldException(parts[0], $"unknown filter operator '{parts[1]}'");
+                throw new FerretWireFieldException(new FerretFault("filter", parts[0], FerretFaultKind.UnknownOperator, parts[1],
+                    $"unknown filter operator '{parts[1]}'"));
 
             // Value-less operators accept "field:isnull" (2 parts) or "field:isnull:" (3 parts, ignored value).
             var valueless = op is FilterOperator.IsNull or FilterOperator.NotNull;
             if (parts.Length != 3 && !valueless)
-                throw new FerretWireFieldException(parts[0], $"operator '{parts[1]}' requires a value (field:operator:value)");
+                throw new FerretWireFieldException(new FerretFault("filter", parts[0], FerretFaultKind.Malformed, raw,
+                    $"operator '{parts[1]}' requires a value (field:operator:value)"));
 
             clauses.Add(new FilterClause { Field = parts[0], Operator = op.Value, Value = valueless ? "" : parts[2] });
         }
@@ -62,7 +65,8 @@ public static class ClauseParsing
                 ? SortDirection.Ascending
                 : parts[1].Equals("desc", StringComparison.OrdinalIgnoreCase)
                     ? SortDirection.Descending
-                    : throw new FerretWireFieldException(field, $"unknown sort direction '{parts[1]}' (use asc or desc)");
+                    : throw new FerretWireFieldException(new FerretFault("sort", field, FerretFaultKind.InvalidValue, parts[1],
+                        $"unknown sort direction '{parts[1]}' (use asc or desc)"));
             clauses.Add(new SortClause { Field = field, Direction = dir });
         }
 

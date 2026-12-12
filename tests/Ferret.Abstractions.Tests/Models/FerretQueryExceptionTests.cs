@@ -20,6 +20,19 @@ public class FerretQueryExceptionTests
     }
 
     [Fact]
+    public void Shipped_four_argument_constructor_still_works()
+    {
+        var inner = new InvalidOperationException();
+#pragma warning disable CS0618 // the 0.4.0 shape, kept for binary compatibility
+        var ex = new FerretQueryException("display_title", "not filterable", "DisplayTitle", inner);
+#pragma warning restore CS0618
+
+        (ex.Field, ex.PropertyName, ex.Kind, ex.Message).Should()
+            .Be(("display_title", "DisplayTitle", FerretFaultKind.Other, "display_title: not filterable"));
+        ex.InnerException.Should().BeSameAs(inner);
+    }
+
+    [Fact]
     public void InvalidCursorException_is_a_FerretQueryException_with_bare_message()
     {
         var ex = new InvalidCursorException("x");

@@ -14,4 +14,9 @@
     <AdditionalFiles Include="PublicAPI.Shipped.txt" />
     <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- FerretQueryException.Handled: the engine and the ProblemDetails mapping share it. -->
+    <InternalsVisibleTo Include="Ferret.Core" />
+    <InternalsVisibleTo Include="Ferret.AspNetCore" />
+  </ItemGroup>
 </Project>

@@ -24,7 +24,13 @@ public sealed class FerretProblemDetailsFilterTests
         configure?.Invoke(builder.Services);
 
         var app = builder.Build();
-        app.UseExceptionHandler(e => e.Run(c => { c.Response.StatusCode = 500; return Task.CompletedTask; }));
+        app.UseExceptionHandler(e => e.Run(c =>
+        {
+            var error = c.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()!.Error;
+            c.Response.StatusCode = 500;
+            c.Response.Headers["x-error"] = $"{error.GetType().Name}: {error.Message}";
+            return Task.CompletedTask;
+        }));
         app.MapControllers();
         await app.StartAsync();
         return app;
@@ -43,6 +49,40 @@ public sealed class FerretProblemDetailsFilterTests
         problem.GetProperty("title").GetString().Should().Be("Invalid query");
         problem.GetProperty("field").GetString().Should().Be("nope");
         problem.GetProperty("detail").GetString().Should().StartWith("nope:");
+        problem.GetProperty("parameter").GetString().Should().Be("filter");
+        problem.GetProperty("kind").GetString().Should().Be("unknownField");
+    }
+
+    private sealed class Replacing : IFerretFaultHandler
+    {
+        public Exception? Handle(FerretFault fault) => new TimeoutException($"{fault.Parameter}/{fault.Kind}/{fault.Field}");
+    }
+
+    private sealed class Declining : IFerretFaultHandler
+    {
+        public Exception? Handle(FerretFault fault) => null;
+    }
+
+    [Fact]
+    public async Task Fault_handler_replacement_propagates_past_the_filter()
+    {
+        await using var app = await StartAsync(s => s.AddSingleton<IFerretFaultHandler, Replacing>());
+
+        var response = await app.GetTestClient().GetAsync("/problem-probe/bind?filter=nope:eq:x");
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        response.Headers.GetValues("x-error").Should().Equal("TimeoutException: filter/UnknownField/nope");
+    }
+
+    [Fact]
+    public async Task Fault_handler_returning_null_keeps_problem_details()
+    {
+        await using var app = await StartAsync(s => s.AddSingleton<IFerretFaultHandler, Declining>());
+
+        var response = await app.GetTestClient().GetAsync("/problem-probe/bind?filter=nope:eq:x");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("kind").GetString().Should().Be("unknownField");
     }
 
     [Fact]
@@ -56,6 +96,9 @@ public sealed class FerretProblemDetailsFilterTests
         var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
         problem.GetProperty("field").GetString().Should().Be("campaign_type");
         problem.GetProperty("detail").GetString().Should().Be("campaign_type: not filterable");
+        // Built with the legacy constructor: no parameter, unclassified.
+        problem.GetProperty("parameter").ValueKind.Should().Be(JsonValueKind.Null);
+        problem.GetProperty("kind").GetString().Should().Be("other");
     }
 
     [Fact]

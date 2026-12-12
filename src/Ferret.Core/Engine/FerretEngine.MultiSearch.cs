@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Ferret.Core.Backends.FullText;
 using Ferret.Core.Backends.Hybrid;
 using Ferret.Core.Diagnostics;
@@ -15,10 +16,28 @@ internal sealed partial class FerretEngine
         MultiSearchQuery query,
         CancellationToken ct = default)
     {
+        try
+        {
+            return await MultiSearchCoreAsync(session, query, ct);
+        }
+        catch (FerretQueryException ex)
+        {
+            var surfaced = Surface(ex, null, null);
+            if (surfaced == ex) throw;
+            throw surfaced;
+        }
+    }
+
+    private async Task<MultiSearchResult> MultiSearchCoreAsync(
+        IFerretSession session,
+        MultiSearchQuery query,
+        CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(query);
         if (string.IsNullOrWhiteSpace(query.Search))
         {
-            throw new FerretQueryException("q", "a non-blank search term is required; there is no browse mode");
+            throw new FerretQueryException(new FerretFault("q", null, FerretFaultKind.Required, query.Search,
+                "a non-blank search term is required; there is no browse mode"));
         }
         if (query.Entities.Count == 0)
         {
@@ -26,7 +45,8 @@ internal sealed partial class FerretEngine
         }
         if (query.PerEntityLimit < 1)
         {
-            throw new FerretQueryException("limit", $"must be at least 1; got {query.PerEntityLimit}");
+            throw new FerretQueryException(new FerretFault("limit", null, FerretFaultKind.OutOfRange,
+                query.PerEntityLimit.ToString(CultureInfo.InvariantCulture), $"must be at least 1; got {query.PerEntityLimit}"));
         }
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.multi", ActivityKind.Client);
@@ -67,8 +87,9 @@ internal sealed partial class FerretEngine
             var unknown = query.Types.Where(t => !known.Contains(t)).ToList();
             if (unknown.Count > 0)
             {
-                throw new FerretQueryException("types",
-                    $"unknown type(s): {string.Join(", ", unknown)}. Valid types: {string.Join(", ", known)}");
+                // Only the caller's own values: listing the valid ones would name every table.
+                throw new FerretQueryException(new FerretFault("types", null, FerretFaultKind.InvalidValue,
+                    string.Join(",", unknown), $"unknown type(s): {string.Join(", ", unknown)}"));
             }
         }
 
