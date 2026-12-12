@@ -346,9 +346,9 @@ internal static class PagedSqlBuilder
                 return DateTimeOffset.Parse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).ToUniversalTime();
             if (u.IsEnum)
             {
-                return Enum.TryParse(u, raw, ignoreCase: true, out var v)
-                    ? v
-                    : throw new FormatException();
+                // Member names only: Enum.TryParse also takes "2", undefined numbers and "A,B".
+                var name = Enum.GetNames(u).FirstOrDefault(n => string.Equals(n, raw, StringComparison.OrdinalIgnoreCase));
+                return name is not null ? Enum.Parse(u, name) : throw new FormatException();
             }
             return Convert.ChangeType(raw, u, CultureInfo.InvariantCulture)
                    ?? throw new FormatException();

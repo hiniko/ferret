@@ -89,6 +89,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var meta = EntityMetadata.From(model, session.Dialect);
         ValidateAuthoritativeFilters(query, meta);
         query = ApplyAuthoritativeFilters(query);
+        ValidateSearchFields(model, query.SearchFields);
         var limit = query.Limit;
         var first = (int)_options.PageNumbering;
         var page = query.Page ?? first;
@@ -176,6 +177,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         var meta = EntityMetadata.From(model, session.Dialect);
         ValidateAuthoritativeFilters(query, meta);
         query = ApplyAuthoritativeFilters(query);
+        ValidateSearchFields(model, query.SearchFields);
         var limit = query.Limit;
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
         if (hasSearch && model.SearchableProperties.Count == 0)
@@ -646,26 +648,39 @@ internal sealed partial class FerretEngine : IFerretEngine
     /// <summary>
     /// Restricts searchable properties to the requested fields. A field matches a property by
     /// column name or CLR property name (case-insensitive) at any join depth, or by the
-    /// qualified <c>table.column</c> form for joined properties. Unknown names match nothing;
-    /// an all-unknown list therefore yields an empty result (legacy-compatible semantics).
+    /// qualified <c>table.column</c> form for joined properties. Names are checked up front by
+    /// <see cref="ValidateSearchFields"/>, so every name here matches something.
     /// </summary>
     private static IReadOnlyList<SearchablePropertyInfo> FilterBySearchFields(
         IReadOnlyList<SearchablePropertyInfo> properties, IReadOnlyList<string> searchFields)
     {
         if (searchFields.Count == 0) return properties;
 
-        return properties.Where(p => searchFields.Any(f =>
+        return properties.Where(p => searchFields.Any(f => MatchesSearchField(p, f))).ToList();
+    }
+
+    private static bool MatchesSearchField(SearchablePropertyInfo p, string f)
+    {
+        var dot = f.IndexOf('.');
+        if (dot > 0)
         {
-            var dot = f.IndexOf('.');
-            if (dot > 0)
-            {
-                return !p.JoinPath.IsDirect
-                    && string.Equals(p.OwnerTableName, f[..dot], StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(p.ColumnName, f[(dot + 1)..], StringComparison.OrdinalIgnoreCase);
-            }
-            return string.Equals(p.ColumnName, f, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(p.Property.Name, f, StringComparison.OrdinalIgnoreCase);
-        })).ToList();
+            return !p.JoinPath.IsDirect
+                && string.Equals(p.OwnerTableName, f[..dot], StringComparison.OrdinalIgnoreCase)
+                && string.Equals(p.ColumnName, f[(dot + 1)..], StringComparison.OrdinalIgnoreCase);
+        }
+        return string.Equals(p.ColumnName, f, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(p.Property.Name, f, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A search field that names no searchable property is a caller fault (400), whichever backend
+    /// serves the search: a typo must not silently narrow the search to nothing.
+    /// </summary>
+    private static void ValidateSearchFields(EntityModel model, IReadOnlyList<string> searchFields)
+    {
+        foreach (var f in searchFields)
+            if (!model.SearchableProperties.Any(p => MatchesSearchField(p, f)))
+                throw new FerretQueryException("fields", $"'{f}' is not a searchable field");
     }
 
     private static SearchSqlFragment BuildSearchFragment(

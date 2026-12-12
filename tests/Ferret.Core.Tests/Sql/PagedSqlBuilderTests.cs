@@ -7,6 +7,8 @@ namespace Ferret.Core.Tests.Sql;
 
 public class PagedSqlBuilderTests
 {
+    private enum Colour { Red = 1, Green = 2 }
+
     [SearchableEntity]
     private sealed class Widget : ISearchableEntity<Guid>
     {
@@ -17,6 +19,7 @@ public class PagedSqlBuilderTests
         [Filterable] public Guid Ref { get; init; }
         [Filterable] public int Count { get; init; }
         [Filterable] public bool Flag { get; init; }
+        [Filterable] public Colour Colour { get; init; }
         [Filterable] public DateTimeOffset? Seen { get; init; }
         [Filterable] public DateTime Stamp { get; init; }
         [Filterable(Operators = [FilterOperator.Equals])] public string Tag { get; init; } = "";
@@ -397,5 +400,26 @@ public class PagedSqlBuilderTests
 
         var alreadyTrailing = new[] { new SortClause { Field = "Id", Direction = SortDirection.Ascending } };
         PagedSqlBuilder.EnsureTiebreaker(meta, alreadyTrailing).Should().BeSameAs(alreadyTrailing);
+    }
+
+    [Fact]
+    public void Enum_filter_accepts_member_names_case_insensitively()
+    {
+        var f = PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Colour", Operator = FilterOperator.Equals, Value = "green" }, Build(), 0);
+        f.Parameters.Should().ContainSingle().Which.Should().Be(Colour.Green);
+    }
+
+    [Theory]
+    [InlineData(FilterOperator.Equals, "2")]
+    [InlineData(FilterOperator.Equals, "99")]
+    [InlineData(FilterOperator.Equals, "-1")]
+    [InlineData(FilterOperator.Equals, "Red,Green")]
+    [InlineData(FilterOperator.In, "Red,2")]
+    public void Enum_filter_rejects_anything_but_a_member_name(FilterOperator op, string value)
+    {
+        var act = () => PagedSqlBuilder.CompileFilter(
+            new FilterClause { Field = "Colour", Operator = op, Value = value }, Build(), 0);
+        act.Should().Throw<FerretQueryException>().Which.Field.Should().Be("Colour");
     }
 }
