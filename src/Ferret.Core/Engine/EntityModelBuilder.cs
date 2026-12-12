@@ -1,3 +1,4 @@
+using Ferret.Abstractions.Attributes;
 using System.Reflection;
 
 namespace Ferret.Core.Engine;
@@ -37,6 +38,7 @@ internal static class EntityModelBuilder
         var clrTypes = new Dictionary<string, Type>(StringComparer.Ordinal);
         var filterable = new Dictionary<string, FilterableAttribute>(StringComparer.Ordinal);
         var sortable = new HashSet<string>(StringComparer.Ordinal);
+        var nullableSortable = new Dictionary<string, Nulls>(StringComparer.Ordinal);
 
         foreach (var prop in clrType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
@@ -49,7 +51,12 @@ internal static class EntityModelBuilder
 
             var f = prop.GetCustomAttribute<FilterableAttribute>();
             if (f is not null) filterable[prop.Name] = f;
-            if (prop.GetCustomAttribute<SortableAttribute>() is not null) sortable.Add(prop.Name);
+            if (prop.GetCustomAttribute<SortableAttribute>() is { } sort)
+            {
+                sortable.Add(prop.Name);
+                if (!key.Any(k => k.PropertyName == prop.Name) && IsNullable(prop))
+                    nullableSortable[prop.Name] = sort.Nulls;
+            }
         }
 
         var (table, schema) = ctx.TableAndSchemaOf(clrType);
@@ -77,8 +84,14 @@ internal static class EntityModelBuilder
             HybridConfig = hybridConfig,
             Filterable = filterable,
             Sortable = sortable,
+            NullableSortable = nullableSortable,
         };
     }
+
+    private static bool IsNullable(PropertyInfo prop) =>
+        prop.PropertyType.IsValueType
+            ? Nullable.GetUnderlyingType(prop.PropertyType) is not null
+            : new NullabilityInfoContext().Create(prop).ReadState != NullabilityState.NotNull;
 
     private static IReadOnlyList<KeyPart> ResolveKey(
         Type clrType,

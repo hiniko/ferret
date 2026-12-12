@@ -14,6 +14,8 @@ internal sealed class EntityMetadata
     public required IReadOnlyDictionary<string, Type> ClrTypeByPropertyName { get; init; }
     public required IReadOnlyDictionary<string, FilterableAttribute> Filterable { get; init; }
     public required IReadOnlySet<string> Sortable { get; init; }
+    public IReadOnlyDictionary<string, Nulls> NullableSortable { get; init; }
+        = new Dictionary<string, Nulls>(StringComparer.Ordinal);
     public required ISqlDialect Dialect { get; init; }
     /// <summary>The entity CLR type, for nullability annotations; null (hand-built metadata) treats every reference type as nullable.</summary>
     public Type? EntityType { get; init; }
@@ -28,6 +30,7 @@ internal sealed class EntityMetadata
         ClrTypeByPropertyName = model.ClrTypeByPropertyName,
         Filterable = model.Filterable,
         Sortable = model.Sortable,
+        NullableSortable = model.NullableSortable,
         Dialect = dialect,
         EntityType = model.ClrType,
     };

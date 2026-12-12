@@ -58,3 +58,9 @@ override Ferret.Abstractions.Models.FerretFault.GetHashCode() -> int
 override Ferret.Abstractions.Models.FerretFault.ToString() -> string!
 static Ferret.Abstractions.Models.FerretFault.operator !=(Ferret.Abstractions.Models.FerretFault? left, Ferret.Abstractions.Models.FerretFault? right) -> bool
 static Ferret.Abstractions.Models.FerretFault.operator ==(Ferret.Abstractions.Models.FerretFault? left, Ferret.Abstractions.Models.FerretFault? right) -> bool
+Ferret.Abstractions.Attributes.Nulls
+Ferret.Abstractions.Attributes.Nulls.First = 1 -> Ferret.Abstractions.Attributes.Nulls
+Ferret.Abstractions.Attributes.Nulls.Last = 2 -> Ferret.Abstractions.Attributes.Nulls
+Ferret.Abstractions.Attributes.Nulls.Unspecified = 0 -> Ferret.Abstractions.Attributes.Nulls
+Ferret.Abstractions.Attributes.SortableAttribute.Nulls.get -> Ferret.Abstractions.Attributes.Nulls
+Ferret.Abstractions.Attributes.SortableAttribute.Nulls.init -> void

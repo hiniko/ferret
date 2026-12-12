@@ -9,3 +9,5 @@ Ferret.Core.Configuration.FerretFaultOptions
 Ferret.Core.Configuration.FerretFaultOptions.FerretFaultOptions() -> void
 Ferret.Core.Configuration.FerretFaultOptions.Use<T>() -> Ferret.Core.Configuration.FerretFaultOptions!
 Ferret.Core.Configuration.FerretOptions.Faults.get -> Ferret.Core.Configuration.FerretFaultOptions!
+Ferret.Core.Engine.EntityModel.NullableSortable.get -> System.Collections.Generic.IReadOnlyDictionary<string!, Ferret.Abstractions.Attributes.Nulls>!
+Ferret.Core.Engine.EntityModel.NullableSortable.init -> void
