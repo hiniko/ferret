@@ -349,8 +349,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         where T : class where TKey : notnull
     {
         PagedSqlBuilder.ValidateCursorSort(meta, query.Sort);
-        var fp = CursorFingerprint.Compute(meta.TableName, query.Sort, [.. query.Filter, .. baseClauses],
-            [.. meta.Key.Select(k => k.ColumnName)], searchTerm: query.Search!.Trim());
+        var fp = CursorFingerprint.For(meta, query.Sort, [.. query.Filter, .. baseClauses], query.Search!.Trim());
 
         var offset = 0;
         if (!string.IsNullOrEmpty(query.Cursor))
@@ -402,8 +401,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     {
         PagedSqlBuilder.ValidateCursorSort(meta, query.Sort);
 
-        var expectedFp = CursorFingerprint.Compute(meta.TableName, query.Sort, [.. query.Filter, .. baseClauses],
-            [.. meta.Key.Select(k => k.ColumnName)]);
+        var expectedFp = CursorFingerprint.For(meta, query.Sort, [.. query.Filter, .. baseClauses], null);
 
         CursorPayload? decoded = null;
         var direction = query.CursorDirection;

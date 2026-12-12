@@ -145,6 +145,18 @@ public class CursorNullSortTests
     }
 
     [Fact]
+    public async Task Cursor_issued_under_another_Nulls_placement_is_InvalidCursor()
+    {
+        var (engine, session) = await Setup(_fx.ConnectionString);
+        await using var _ = session;
+
+        var last = await Page(engine, session, "Last", "Due+", 3, null, back: false);
+        var act = () => Page(engine, session, "First", "Due+", 3, last.NextCursor, back: false);
+        var ex = (await act.Should().ThrowAsync<InvalidCursorException>()).Which;
+        ex.Fault.Kind.Should().Be(FerretFaultKind.InvalidCursor);
+    }
+
+    [Fact]
     public async Task Null_anchor_on_a_non_null_declared_column_is_InvalidCursor()
     {
         await using (var conn = new NpgsqlConnection(_fx.ConnectionString))

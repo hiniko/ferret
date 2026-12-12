@@ -1,4 +1,6 @@
 using Ferret.Abstractions;
+using Ferret.Abstractions.Attributes;
+using Ferret.Core.Sql;
 using FluentAssertions;
 using Xunit;
 
@@ -78,5 +80,42 @@ public class CursorFingerprintTests
         var b = CursorFingerprint.Compute("orders", sort: [], filter: [],
             keyColumns: ["OrderId", "LineId"]);
         a.Should().Be(b);
+    }
+
+    private sealed class Row
+    {
+        public int Id { get; init; }
+        [Sortable] public int Rank { get; init; }
+        [Sortable(Nulls = Nulls.Last)] public int? Due { get; init; }
+    }
+
+    private sealed class RowFirst
+    {
+        public int Id { get; init; }
+        [Sortable] public int Rank { get; init; }
+        [Sortable(Nulls = Nulls.First)] public int? Due { get; init; }
+    }
+
+    private static EntityMetadata Meta<T>() where T : class =>
+        EntityMetadata.From(EntityRegistry.Build([typeof(T)], new SnakeCaseNamingStrategy()).Get<T>(), new PostgresDialect());
+
+    private static IReadOnlyList<SortClause> By(string field) => [new SortClause { Field = field, Direction = SortDirection.Ascending }];
+
+    [Fact]
+    public void Non_null_sort_keeps_the_0_4_0_fingerprint()
+    {
+        var meta = Meta<Row>();
+        CursorFingerprint.For(meta, By("Rank"), [], null).Should().Be(
+            CursorFingerprint.Compute(meta.TableName, By("Rank"), [], [.. meta.Key.Select(k => k.ColumnName)]));
+        CursorFingerprint.For(meta, By("Rank"), [], "q").Should().Be(
+            CursorFingerprint.Compute(meta.TableName, By("Rank"), [], [.. meta.Key.Select(k => k.ColumnName)], "q"));
+    }
+
+    [Fact]
+    public void Nullable_sort_fingerprint_depends_on_declared_placement()
+    {
+        var last = CursorFingerprint.For(Meta<Row>(), By("Due"), [], null);
+        last.Should().NotBe(CursorFingerprint.For(Meta<RowFirst>(), By("Due"), [], null));
+        last.Should().NotBe(CursorFingerprint.Compute("row", By("Due"), [], ["id"]));
     }
 }
