@@ -44,6 +44,7 @@ public class TrigramSearchEndToEndTests
             Search = "blue widge",
             Limit = 10,
             Page = null,
+            RequestTotalCount = true,
         });
 
         result.Items.Should().NotBeEmpty();

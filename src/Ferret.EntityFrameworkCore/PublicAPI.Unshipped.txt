@@ -1,18 +1,1 @@
 #nullable enable
-Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions
-Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions.FerretEntityFrameworkOptions() -> void
-Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions.UseEfModelNaming() -> Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions!
-static Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkExtensions.AddFerretEntityFrameworkCore<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkExtensions.AddFerretEntityFrameworkQueryService<TContext>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-Ferret.EntityFrameworkCore.DependencyInjection.FerretEntityFrameworkOptions.Hydration.get -> Ferret.EntityFrameworkCore.EfHydrationOptions!
-Ferret.EntityFrameworkCore.EfHydrationOptions
-Ferret.EntityFrameworkCore.EfHydrationOptions.EfHydrationOptions() -> void
-Ferret.EntityFrameworkCore.EfHydrationOptions.QueryFilters.get -> Ferret.EntityFrameworkCore.QueryFilterMode
-Ferret.EntityFrameworkCore.EfHydrationOptions.QueryFilters.set -> void
-Ferret.EntityFrameworkCore.EntityFrameworkHydrator.EntityFrameworkHydrator(Microsoft.EntityFrameworkCore.DbContext! context, Ferret.EntityFrameworkCore.EfHydrationOptions? options = null) -> void
-Ferret.EntityFrameworkCore.EntityFrameworkSession.EntityFrameworkSession(Microsoft.EntityFrameworkCore.DbContext! context, Ferret.Abstractions.Sql.ISqlDialect! dialect, Ferret.EntityFrameworkCore.EfHydrationOptions? hydration = null) -> void
-Ferret.EntityFrameworkCore.QueryFilterMode
-Ferret.EntityFrameworkCore.QueryFilterMode.Ignore = 1 -> Ferret.EntityFrameworkCore.QueryFilterMode
-Ferret.EntityFrameworkCore.QueryFilterMode.Respect = 0 -> Ferret.EntityFrameworkCore.QueryFilterMode
-Ferret.EntityFrameworkCore.Querying.EntityFrameworkQueryService<TContext>.EntityFrameworkQueryService(TContext! context, Ferret.Core.Engine.IFerretEngine! engine, Ferret.Abstractions.Sql.ISqlDialect! dialect, Ferret.EntityFrameworkCore.EfHydrationOptions! hydration, Ferret.Core.Engine.BaseFilterResolver! baseFilters, Microsoft.Extensions.Logging.ILogger<Ferret.EntityFrameworkCore.Querying.EntityFrameworkQueryService<TContext!>!>? logger = null) -> void
-Ferret.EntityFrameworkCore.EntityFrameworkSession.CurrentTransaction.get -> System.Data.Common.DbTransaction?

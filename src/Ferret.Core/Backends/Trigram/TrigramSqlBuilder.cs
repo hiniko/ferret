@@ -30,7 +30,7 @@ internal sealed class TrigramSqlBuilder
         if (props.Count == 0)
         {
             return new SearchSqlFragment(
-                $"SELECT {keyProjection}, 0.0 AS distance, 0 AS total_count " +
+                $"SELECT {keyProjection}{(ctx.IncludeTotalCount ? ", 0 AS total_count" : "")} " +
                 $"FROM {ctx.QuotedTable} WHERE 1 = 0",
                 []);
         }
@@ -65,7 +65,7 @@ internal sealed class TrigramSqlBuilder
         sql.AppendLine("),");
         sql.AppendLine("search_results AS (");
         sql.AppendLine($"  SELECT {keyProjection}, MIN(distance) AS distance FROM field_matches GROUP BY {keyProjection})");
-        sql.AppendLine($"SELECT {srKeyProjection}, COUNT(*) OVER() AS total_count FROM search_results sr");
+        sql.AppendLine($"SELECT {srKeyProjection}{(ctx.IncludeTotalCount ? ", COUNT(*) OVER() AS total_count" : "")} FROM search_results sr");
         // An explicit sort reads its columns from the source row; LEFT JOIN so it never changes
         // which rows match.
         if (sortSql is not null)

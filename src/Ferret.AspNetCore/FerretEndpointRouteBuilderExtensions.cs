@@ -103,7 +103,7 @@ public static class FerretEndpointRouteBuilderExtensions
         else
         {
             AddQueryParameter(operation, "page", numbering == PageNumbering.ZeroBased ? "0-based page number." : "1-based page number.", JsonSchemaType.Integer);
-            AddQueryParameter(operation, "count", "Set to false to skip computing the total count.", JsonSchemaType.Boolean);
+            AddQueryParameter(operation, "count", "Set to true to compute the total count. Off by default; vector and hybrid search never count (the total is null).", JsonSchemaType.Boolean);
         }
 
         return operation;

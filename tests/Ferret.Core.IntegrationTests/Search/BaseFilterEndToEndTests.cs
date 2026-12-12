@@ -117,6 +117,31 @@ public class BaseFilterEndToEndTests
     }
 
     [Fact]
+    public async Task Search_cursor_hides_soft_deleted()
+    {
+        await SeedAsync();
+        var (engine, session) = Engine();
+
+        var seen = new List<BfFtDoc>();
+        string? cursor = null;
+        do
+        {
+            var page = await engine.SearchCursorAsync<BfFtDoc, Guid>(session, new PagedQuery<BfFtDoc, Guid>
+            {
+                Mode = PaginationMode.Cursor,
+                Search = "alpha",
+                Limit = 1,
+                Cursor = cursor,
+            });
+            seen.AddRange(page.Items);
+            cursor = page.NextCursor;
+        } while (cursor is not null);
+
+        seen.Should().HaveCount(4).And.OnlyContain(d => d.DeletedAt == null);
+        seen.Select(d => d.Id).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
     public async Task MultiSearch_hides_soft_deleted()
     {
         await SeedAsync();

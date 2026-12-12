@@ -53,6 +53,29 @@ public class TrigramSqlBuilderTests
         fragment.Sql.Should().NotContain("ARRAY[");
     }
 
+    private static SearchContext RankCtx(bool count) => new()
+    {
+        Properties = Model().SearchableProperties,
+        SearchTerm = "blue",
+        IdColumn = Model().KeyColumnName,
+        QuotedTable = Model().QuotedTable(new PostgresDialect()),
+        IncludeTotalCount = count,
+    };
+
+    [Fact]
+    public void Ranking_omits_count_unless_requested()
+    {
+        var b = new TrigramSqlBuilder(new PostgresDialect(), new TrigramOptions());
+        b.BuildRanking(RankCtx(false), limit: 25, offset: 0).Sql.Should().NotContain("total_count");
+    }
+
+    [Fact]
+    public void Ranking_with_IncludeTotalCount_keeps_window()
+    {
+        var b = new TrigramSqlBuilder(new PostgresDialect(), new TrigramOptions());
+        b.BuildRanking(RankCtx(true), limit: 25, offset: 0).Sql.Should().Contain("COUNT(*) OVER() AS total_count");
+    }
+
     [Fact]
     public void MinimumSimilarity_option_drives_distance_threshold()
     {

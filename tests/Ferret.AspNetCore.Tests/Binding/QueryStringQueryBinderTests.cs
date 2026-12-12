@@ -75,8 +75,8 @@ public class QueryStringQueryBinderTests
     }
 
     [Fact]
-    public void BindOffset_empty_count_keeps_default_true()
-        => QueryStringQueryBinder.BindOffset(Q("count", ""), Names).Count.Should().BeTrue();
+    public void BindOffset_empty_count_keeps_default_false()
+        => QueryStringQueryBinder.BindOffset(Q("count", ""), Names).Count.Should().BeFalse();
 
     [Fact]
     public void Repeated_by_design_params_are_still_accepted()
@@ -152,6 +152,17 @@ public class QueryStringQueryBinderTests
     }
 
     [Fact]
+    public void Count_defaults_to_false()
+    {
+        var none = new FakeQueryCollection(new Dictionary<string, StringValues>());
+        var on = new FakeQueryCollection(new Dictionary<string, StringValues> { ["count"] = "true" });
+        var names = Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity;
+
+        QueryStringQueryBinder.BindOffset(none, names).Count.Should().BeFalse();
+        QueryStringQueryBinder.BindOffset(on, names).Count.Should().BeTrue();
+    }
+
+    [Fact]
     public void BindOffset_uses_defaults_for_absent_params()
     {
         var query = new FakeQueryCollection(new Dictionary<string, StringValues>());
@@ -162,7 +173,7 @@ public class QueryStringQueryBinderTests
         result.Fields.Should().BeEmpty();
         result.Limit.Should().BeNull();
         result.Page.Should().BeNull();
-        result.Count.Should().BeTrue();
+        result.Count.Should().BeFalse();
         result.Filter.Should().BeEmpty();
         result.Sort.Should().BeEmpty();
     }
@@ -225,6 +236,14 @@ public class QueryStringQueryBinderTests
         var paged = QueryStringQueryBinder.BindOffset(query, Ferret.AspNetCore.FieldNames.FerretFieldNames.Identity).ToPagedQuery<Doc, Guid>(new PaginationDefaults(25, 100));
 
         paged.DisabledBaseFilters.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Multi_search_empty_limit_is_absent()
+    {
+        var query = new QueryCollection(new Dictionary<string, StringValues> { ["q"] = "a", ["limit"] = "" });
+
+        QueryStringQueryBinder.BindMultiSearch(query).Limit.Should().BeNull();
     }
 
     private sealed class Doc;

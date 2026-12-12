@@ -10,7 +10,7 @@ public sealed record OffsetApiQuery : PaginationParameters
     public int? Page { get; init; }
 
     [ModelBinder(Name = "count")]
-    public bool Count { get; init; } = true;
+    public bool Count { get; init; }
 
     public PagedQuery<T, TKey> ToPagedQuery<T, TKey>(PaginationDefaults defaults)
         where T : class where TKey : notnull

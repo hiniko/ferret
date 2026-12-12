@@ -29,6 +29,9 @@ internal sealed record FullTextSqlContext
     /// </summary>
     public string? CandidatePredicateSql { get; init; }
 
+    /// <summary>Emit <c>COUNT(*) OVER() AS total_count</c>; off by default, the count is opt-in.</summary>
+    public bool IncludeTotalCount { get; init; }
+
     /// <summary>
     /// Compiled caller sort against the source table aliased <c>e</c>, or <c>null</c> for rank
     /// order. When set, every match is ordered by it, then rank, then key (issue #31).
@@ -53,8 +56,9 @@ internal sealed class FullTextSqlBuilder
         {
             var emptyKeyCols = ctx.KeyColumns is { Count: > 1 } ? ctx.KeyColumns : new[] { ctx.IdColumn };
             var emptyProjection = string.Join(", ", emptyKeyCols.Select(c => _dialect.QuoteIdentifier(c)));
+            var emptyCount = ctx.IncludeTotalCount ? ", 0 AS total_count" : "";
             return new SearchSqlFragment(
-                $"SELECT {emptyProjection}, 0 AS total_count FROM {ctx.QuotedSourceTable} WHERE 1 = 0",
+                $"SELECT {emptyProjection}{emptyCount} FROM {ctx.QuotedSourceTable} WHERE 1 = 0",
                 []);
         }
 
@@ -138,6 +142,7 @@ internal sealed class FullTextSqlBuilder
         sb.AppendLine();
         sb.AppendLine(")");
 
+        var countSql = ctx.IncludeTotalCount ? ", COUNT(*) OVER() AS total_count" : "";
         if (ctx.SortSql is { } sortSql)
         {
             // Sort columns live on the source row; LEFT JOIN so the sort never changes which rows match.
@@ -147,13 +152,14 @@ internal sealed class FullTextSqlBuilder
             var join = composite
                 ? string.Join(" AND ", keyCols.Select(c => $"e.{_dialect.QuoteIdentifier(c)} = cand.{_dialect.QuoteIdentifier(c)}"))
                 : $"e.{idQuoted} = cand.id";
-            sb.Append("SELECT ").Append(candProjection).Append(", COUNT(*) OVER() AS total_count FROM candidates cand LEFT JOIN ")
+            sb.Append("SELECT ").Append(candProjection).Append(countSql).Append(" FROM candidates cand LEFT JOIN ")
               .Append(ctx.QuotedSourceTable).Append(" e ON ").Append(join)
               .Append(" ORDER BY ").Append(sortSql).Append(", cand.rank DESC, ").Append(candProjection).Append(' ');
         }
         else
         {
-            sb.Append("SELECT ").Append(outerProjection).Append(", COUNT(*) OVER() AS total_count FROM candidates ORDER BY rank DESC, ").Append(outerProjection).Append(' ');
+            sb.Append("SELECT ").Append(outerProjection).Append(countSql)
+              .Append(" FROM candidates ORDER BY rank DESC, ").Append(outerProjection).Append(' ');
         }
         sb.Append(_dialect.PagingClause(ctx.Limit, ctx.Offset));
 

@@ -59,7 +59,7 @@ public sealed class TicketRepository(AppDbContext db, IFerretQueryService search
         // then restore rank order — "WHERE id IN (...)" comes back in database order.
         var ids = ranked.Items.Select(t => t.Id).ToList();
         if (ids.Count == 0)
-            return new ApiPage<Ticket>([], ranked.TotalCount, page, perPage);
+            return new ApiPage<Ticket>([], ranked.TotalCount ?? 0, page, perPage);
 
         var hydrated = await db.Tickets
             .Include(t => t.Organisation)
@@ -69,6 +69,6 @@ public sealed class TicketRepository(AppDbContext db, IFerretQueryService search
         var byId = hydrated.ToDictionary(t => t.Id);
         var ordered = ids.Where(byId.ContainsKey).Select(id => byId[id]).ToList();
 
-        return new ApiPage<Ticket>(ordered, ranked.TotalCount, page, perPage);
+        return new ApiPage<Ticket>(ordered, ranked.TotalCount ?? 0, page, perPage);
     }
 }

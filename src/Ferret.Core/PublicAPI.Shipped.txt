@@ -198,8 +198,6 @@ Ferret.Core.Engine.Cursor.CursorPayload.Offset.get -> int?
 Ferret.Core.Engine.Cursor.CursorPayload.Offset.init -> void
 Ferret.Core.Engine.Cursor.CursorPayload.PrimaryKeys.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Ferret.Core.Engine.Cursor.CursorPayload.PrimaryKeys.init -> void
-Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.get -> System.Collections.Generic.IReadOnlyList<string!>!
-Ferret.Core.Engine.Cursor.CursorPayload.SortKeys.init -> void
 Ferret.Core.Engine.Cursor.CursorPayload.Version.get -> int
 Ferret.Core.Engine.Cursor.CursorPayload.Version.init -> void
 Ferret.Core.Engine.Cursor.CursorPrimaryKey
@@ -357,3 +355,57 @@ static Ferret.Core.Engine.FerretEngineMultiSearchExtensions.MultiSearchAsync(thi
 static Ferret.Core.Engine.KeyPart.operator !=(Ferret.Core.Engine.KeyPart? left, Ferret.Core.Engine.KeyPart? right) -> bool
 static Ferret.Core.Engine.KeyPart.operator ==(Ferret.Core.Engine.KeyPart? left, Ferret.Core.Engine.KeyPart? right) -> bool
 static readonly Ferret.Core.Diagnostics.FerretDiagnostics.ActivitySource -> System.Diagnostics.ActivitySource!
+Ferret.Core.Configuration.FerretOptions.UseFerretSchema(string! schema) -> Ferret.Core.Configuration.FerretOptions!
+Ferret.Core.Configuration.FerretRuntimeOptions.FerretSchema.get -> string!
+Ferret.Core.Configuration.FerretRuntimeOptions.FerretSchema.init -> void
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.CreateChangeTrackingFunctionAndTrigger(string! joinedTable, string? joinedSchema, string! ownerTable, string? ownerSchema, System.Collections.Generic.IReadOnlyList<string!>! ownerKeyColumns, Ferret.Abstractions.Search.JoinPath! joinPath, string! functionName, string! triggerName, string! entityName, string! groupName, string? functionSchema, string! ferretSchema) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropChangeTrackingFunctionAndTrigger(string! joinedTable, string? joinedSchema, string? functionSchema, string! functionName, string! triggerName) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropGroupIndex(string? sidecarSchema, string! indexName) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.DropSyncFunctionAndTrigger(string! sourceTable, string? sourceSchema, string? functionSchema, string! functionName, string! triggerName) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.EnqueueReindexJob(string! ferretSchema, string! entity, string! group, int batchSize) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.EnsureReindexJobsTable(string! ferretSchema) -> string!
+static Ferret.Core.Backends.FullText.FullTextDdlBuilder.ReindexJobsTableName(string! ferretSchema) -> string!
+static Ferret.Core.Backends.Vector.VectorDdlBuilder.CreateVersionRegistry(string! schema) -> string!
+static Ferret.Core.Backends.Vector.VectorDdlBuilder.VersionRegistryTableName(string! schema) -> string!
+static Ferret.Core.Backends.Vector.VectorVersionRegistry.GetActiveAsync(Npgsql.NpgsqlConnection! connection, string! ferretSchema, string! entity, string! group, System.Data.Common.DbTransaction? transaction, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Ferret.Core.Backends.Vector.VectorVersionRow?>!
+static Ferret.Core.Backends.Vector.VectorVersionRegistry.UpsertActiveAsync(Npgsql.NpgsqlConnection! connection, string! ferretSchema, string! entity, string! group, string! model, int dimensions, string! columnName, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Ferret.Core.Engine.EntityNaming
+Ferret.Core.Engine.EntityNaming.ColumnByProperty.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+Ferret.Core.Engine.EntityNaming.ColumnByProperty.init -> void
+Ferret.Core.Engine.EntityNaming.EntityNaming() -> void
+Ferret.Core.Engine.EntityNaming.Schema.get -> string?
+Ferret.Core.Engine.EntityNaming.Schema.init -> void
+Ferret.Core.Engine.EntityNaming.Table.get -> string!
+Ferret.Core.Engine.EntityNaming.Table.init -> void
+Ferret.Core.Engine.IEntityNamingSource
+Ferret.Core.Engine.IEntityNamingSource.GetNaming(System.Collections.Generic.IEnumerable<System.Type!>! entityTypes) -> System.Collections.Generic.IReadOnlyDictionary<System.Type!, Ferret.Core.Engine.EntityNaming!>!
+Ferret.Core.Engine.EntityNaming.<Clone>$() -> Ferret.Core.Engine.EntityNaming!
+Ferret.Core.Engine.EntityNaming.Equals(Ferret.Core.Engine.EntityNaming? other) -> bool
+override Ferret.Core.Engine.EntityNaming.Equals(object? obj) -> bool
+override Ferret.Core.Engine.EntityNaming.GetHashCode() -> int
+override Ferret.Core.Engine.EntityNaming.ToString() -> string!
+static Ferret.Core.Engine.EntityNaming.operator !=(Ferret.Core.Engine.EntityNaming? left, Ferret.Core.Engine.EntityNaming? right) -> bool
+static Ferret.Core.Engine.EntityNaming.operator ==(Ferret.Core.Engine.EntityNaming? left, Ferret.Core.Engine.EntityNaming? right) -> bool
+Ferret.Core.Engine.EntityNaming.ForeignKeyColumnByNavigation.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
+Ferret.Core.Engine.EntityNaming.ForeignKeyColumnByNavigation.init -> void
+Ferret.Core.Configuration.FerretOptions.UseSourceScoping(Ferret.Core.Configuration.SourceScoping mode) -> Ferret.Core.Configuration.FerretOptions!
+Ferret.Core.Configuration.FerretRuntimeOptions.SourceScoping.get -> Ferret.Core.Configuration.SourceScoping
+Ferret.Core.Configuration.FerretRuntimeOptions.SourceScoping.init -> void
+Ferret.Core.Configuration.SourceScoping
+Ferret.Core.Configuration.SourceScoping.Always = 0 -> Ferret.Core.Configuration.SourceScoping
+Ferret.Core.Configuration.SourceScoping.WhenFiltered = 1 -> Ferret.Core.Configuration.SourceScoping
+Ferret.Core.Configuration.BaseFilterOptions.Disabled.get -> System.Collections.Generic.IReadOnlySet<string!>!
+Ferret.Core.Configuration.BaseFilterOptions.SoftDelete(string! property, Ferret.Core.Configuration.SoftDeleteKind kind, string! name = "SoftDelete") -> Ferret.Core.Configuration.BaseFilterOptions!
+Ferret.Core.Configuration.BaseFilterOptions.Disable(string! name) -> Ferret.Core.Configuration.BaseFilterOptions!
+Ferret.Core.Configuration.BaseFilterOptions.BaseFilterOptions() -> void
+Ferret.Core.Configuration.BaseFilterOptions
+Ferret.Core.Configuration.FerretOptions.BaseFilters.get -> Ferret.Core.Configuration.BaseFilterOptions!
+Ferret.Core.Configuration.SoftDeleteKind.FalseFlag = 1 -> Ferret.Core.Configuration.SoftDeleteKind
+Ferret.Core.Configuration.SoftDeleteKind
+Ferret.Core.Configuration.SoftDeleteKind.NullTimestamp = 0 -> Ferret.Core.Configuration.SoftDeleteKind
+Ferret.Core.Engine.BaseFilterResolver.BaseFilterResolver(System.Collections.Generic.IEnumerable<Ferret.Abstractions.Querying.IFerretBaseFilterProvider!>! providers, Ferret.Core.Configuration.BaseFilterOptions! options) -> void
+Ferret.Core.Engine.BaseFilterResolver
+Ferret.Core.Engine.BaseFilterResolver.Resolve(System.Type! entityType, System.Collections.Generic.IReadOnlyCollection<string!>? disabledForQuery = null) -> System.Collections.Generic.IReadOnlyList<Ferret.Abstractions.Models.BaseFilter!>!
+Ferret.Core.Configuration.FerretOptions.UsePageNumbering(Ferret.Abstractions.Configuration.PageNumbering numbering) -> Ferret.Core.Configuration.FerretOptions!
+Ferret.Core.Configuration.FerretRuntimeOptions.PageNumbering.get -> Ferret.Abstractions.Configuration.PageNumbering
+Ferret.Core.Configuration.FerretRuntimeOptions.PageNumbering.init -> void

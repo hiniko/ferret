@@ -28,6 +28,27 @@ public class SearchCursorWrappedOffsetTests
     }
 
     [Fact]
+    public async Task Search_cursor_never_counts_even_when_asked()
+    {
+        await SeedAsync(12);
+
+        await using var sp = BuildServices();
+        var (engine, session) = Open(sp);
+        await using var _ = session;
+
+        using var capture = new NpgsqlCommandCapture();
+        await engine.SearchCursorAsync<RDoc, Guid>(session, new PagedQuery<RDoc, Guid>
+        {
+            Mode = PaginationMode.Cursor,
+            Search = "report",
+            Limit = 5,
+            RequestTotalCount = true,
+        });
+
+        capture.Texts.Should().NotContain(t => t.Contains("count(*) over", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task Cursor_pages_advance_disjointly_until_exhausted()
     {
         await SeedAsync(12);
@@ -79,6 +100,37 @@ public class SearchCursorWrappedOffsetTests
         var allIds = page1.Items.Concat(page2.Items).Concat(page3.Items).Select(d => d.Id).ToList();
         allIds.Should().OnlyHaveUniqueItems();
         allIds.Should().HaveCount(12);
+    }
+
+    [Fact]
+    public async Task Cursor_exact_last_page_has_no_next_cursor()
+    {
+        await SeedAsync(10);
+
+        await using var sp = BuildServices();
+        var (engine, session) = Open(sp);
+        await using var _ = session;
+
+        var page1 = await engine.SearchCursorAsync<RDoc, Guid>(session, new PagedQuery<RDoc, Guid>
+        {
+            Mode = PaginationMode.Cursor,
+            Search = "report",
+            Limit = 5,
+        });
+        page1.HasMore.Should().BeTrue();
+
+        var page2 = await engine.SearchCursorAsync<RDoc, Guid>(session, new PagedQuery<RDoc, Guid>
+        {
+            Mode = PaginationMode.Cursor,
+            Search = "report",
+            Limit = 5,
+            Cursor = page1.NextCursor,
+            CursorDirection = CursorDirection.Forward,
+        });
+
+        page2.Items.Should().HaveCount(5);
+        page2.HasMore.Should().BeFalse();
+        page2.NextCursor.Should().BeNull();
     }
 
     [Fact]

@@ -59,8 +59,7 @@ internal sealed class HybridSqlBuilder
 
         sb.Append("fused AS (\n");
         sb.Append("  SELECT ").Append(keyCols).Append(",\n");
-        sb.Append("         SUM(r.w * 1.0 / (").Append(ctx.RrfK).Append(" + r.rnk)) AS rrf,\n");
-        sb.Append("         COUNT(*) OVER() AS total_count\n");
+        sb.Append("         SUM(r.w * 1.0 / (").Append(ctx.RrfK).Append(" + r.rnk)) AS rrf\n");
         sb.Append("  FROM (\n");
         for (var i = 0; i < ctx.Backends.Count; i++)
         {
@@ -80,8 +79,8 @@ internal sealed class HybridSqlBuilder
         if (ctx.SortSql is { } sortSql)
         {
             // A fixed window of the best fused rows (independent of the page, so pages stay
-            // disjoint), sorted then paged; total_count is the window size. LEFT JOIN: the sort
-            // reads values from the source row, never filters.
+            // disjoint), sorted then paged. Hybrid never counts. LEFT JOIN: the sort reads values
+            // from the source row, never filters.
             var wKeys = string.Join(", ", ctx.KeyColumns.Select(c => $"w.{_dialect.QuoteIdentifier(c)}"));
             var join = string.Join(" AND ", ctx.KeyColumns.Select(c =>
             {
@@ -90,13 +89,13 @@ internal sealed class HybridSqlBuilder
             }));
             sb.Append(", win AS (SELECT ").Append(keyCols).Append(", rrf FROM fused ORDER BY rrf DESC, ").Append(keyCols)
               .Append(" LIMIT ").Append(ctx.SortWindow).Append(")\n");
-            sb.Append("SELECT ").Append(wKeys).Append(", COUNT(*) OVER() AS total_count\n");
+            sb.Append("SELECT ").Append(wKeys).Append('\n');
             sb.Append("FROM win w LEFT JOIN ").Append(ctx.QuotedSourceTable).Append(" e ON ").Append(join).Append('\n');
             sb.Append("ORDER BY ").Append(sortSql).Append(", w.rrf DESC, ").Append(wKeys).Append('\n');
         }
         else
         {
-            sb.Append("SELECT ").Append(keyCols).Append(", total_count");
+            sb.Append("SELECT ").Append(keyCols);
             if (ctx.EmitRank)
                 sb.Append(", ROW_NUMBER() OVER (ORDER BY rrf DESC, ").Append(keyCols).Append(") AS rnk");
             sb.Append('\n');

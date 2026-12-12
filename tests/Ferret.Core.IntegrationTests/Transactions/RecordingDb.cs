@@ -6,7 +6,9 @@ namespace Ferret.Core.IntegrationTests.Transactions.Recording;
 
 // Recording decorators: capture DbCommand/DbBatch.Transaction at execution time. The connection
 // wrapper is deliberately named NpgsqlConnection: Dapper keys its native-array parameter support
-// on that type name, and without it expands the ANY(@p) list the hydrator sends.
+// on that type name, and without it expands the ANY(@p) list the hydrator sends. The namespace is
+// `…Transactions.Recording` so no file sees it next to `Npgsql.NpgsqlConnection` (CS0104); import
+// members by alias.
 
 internal sealed class RecordingSession(IFerretSession inner) : IFerretSession
 {

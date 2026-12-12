@@ -8,7 +8,7 @@ namespace Ferret.Abstractions.Querying;
 /// </summary>
 public interface IFerretQueryService
 {
-    /// <summary>Runs <paramref name="query"/> in offset-paging mode and returns a page with a total count.</summary>
+    /// <summary>Runs <paramref name="query"/> in offset-paging mode and returns a page; `TotalCount` is set only when counted, and never on vector or hybrid.</summary>
     Task<OffsetResult<T>> SearchOffsetAsync<T, TKey>(
         PagedQuery<T, TKey> query,
         CancellationToken ct = default)

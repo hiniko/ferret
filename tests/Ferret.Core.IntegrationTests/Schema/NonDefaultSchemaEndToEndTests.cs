@@ -128,7 +128,8 @@ public class NonDefaultSchemaEndToEndTests
 
         r.Items.Should().NotBeEmpty();
         r.Items[0].Id.Should().Be(A);
-        r.TotalCount.Should().Be(2);
+        r.TotalCount.Should().BeNull();
+        r.Items.Should().HaveCount(2);
     }
 
     [SkippableFact]
@@ -140,7 +141,7 @@ public class NonDefaultSchemaEndToEndTests
         var r = await engine.SearchOffsetAsync<NsHybrid, Guid>(session, Query<NsHybrid>("alpha"));
 
         r.Items.Select(i => i.Id).Should().Equal(A);
-        r.TotalCount.Should().Be(1);
+        r.TotalCount.Should().BeNull("hybrid never counts");
     }
 
     [SkippableFact]
@@ -160,7 +161,7 @@ public class NonDefaultSchemaEndToEndTests
     }
 
     private static PagedQuery<T, Guid> Query<T>(string term) where T : class =>
-        new() { Mode = PaginationMode.Offset, Search = term, Limit = 10 };
+        new() { Mode = PaginationMode.Offset, Search = term, Limit = 10, RequestTotalCount = true };
 
     [SkippableFact]
     public async Task Vector_search_falls_back_to_bare_registry_row()

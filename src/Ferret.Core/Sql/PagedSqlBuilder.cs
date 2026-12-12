@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 
 namespace Ferret.Core.Sql;
@@ -141,13 +143,14 @@ internal static class PagedSqlBuilder
         return new SqlFragment($"{col} {dir}", []);
     }
 
-    public static SqlFragment BuildSelectIdsAndCount(
+    public static SqlFragment BuildSelectIds(
         EntityMetadata meta,
         IReadOnlyList<SqlFragment> filterFragments,
         IReadOnlyList<SqlFragment> sortFragments,
-        int page,
-        int pageSize,
-        object[]? candidateIds)
+        int offset,
+        int fetch,
+        object[]? candidateIds,
+        bool includeCount)
     {
         ArgumentNullException.ThrowIfNull(meta);
         var sql = new StringBuilder();
@@ -155,7 +158,8 @@ internal static class PagedSqlBuilder
 
         var idCol = meta.Dialect.QuoteIdentifier(meta.IdColumnName);
         sql.Append("SELECT ").Append(idCol);
-        sql.Append(", ").Append(meta.Dialect.CountOverWindow()).AppendLine(" AS total_count");
+        if (includeCount) sql.Append(", ").Append(meta.Dialect.CountOverWindow()).Append(" AS total_count");
+        sql.AppendLine();
         sql.Append("FROM ").AppendLine(meta.QuotedTable);
 
         var where = new List<string>();
@@ -169,7 +173,7 @@ internal static class PagedSqlBuilder
 
         var order = sortFragments.Select(s => s.Sql).Append($"{idCol} ASC").ToList();
         sql.Append("ORDER BY ").AppendLine(string.Join(", ", order));
-        sql.Append(meta.Dialect.PagingClause(pageSize, page * pageSize));
+        sql.Append(meta.Dialect.PagingClause(fetch, offset));
         return new SqlFragment(sql.ToString(), parameters);
     }
 
@@ -188,6 +192,11 @@ internal static class PagedSqlBuilder
         }
         return result.Count == sort.Count ? sort : result;
     }
+
+    private static readonly ConcurrentDictionary<PropertyInfo, bool> NullableProps = new();
+
+    private static bool AllowsNull(PropertyInfo prop) =>
+        NullableProps.GetOrAdd(prop, static p => new NullabilityInfoContext().Create(p).ReadState != NullabilityState.NotNull);
 
     public static SqlFragment BuildCursorPredicate(
         EntityMetadata meta,
@@ -216,9 +225,10 @@ internal static class PagedSqlBuilder
         var parameters = new List<object?>();
         var cols = new string[totalValues];
         var ops = new char[totalValues];
-        // Placeholder per column; null when the anchor's value is NULL (no parameter is bound).
+        // Placeholder per column; null when the anchor row's value was SQL NULL (binds nothing).
         var ps = new string?[totalValues];
-        // A key part or a non-nullable value type cannot hold NULL; anything else might.
+        // A key part, a non-nullable value type, or a reference type declared non-null cannot hold
+        // NULL; anything else might.
         var notNull = new bool[totalValues];
         for (int i = 0; i < totalValues; i++)
         {
@@ -227,12 +237,21 @@ internal static class PagedSqlBuilder
             // Forward past a descending column means "smaller"; Backward is the mirror.
             var desc = sortWithTiebreaker[i].Direction == SortDirection.Descending;
             ops[i] = (direction == CursorDirection.Forward) != desc ? '>' : '<';
+            var isKey = meta.Key.Any(k => k.PropertyName == field);
             string? raw;
             Type clr;
             if (i < cursor.SortKeys.Count)
             {
                 raw = cursor.SortKeys[i];
                 clr = meta.ClrTypeByPropertyName[field];
+                // ponytail: a property declared non-null in C# is treated as non-null (row-value form, can seek
+                // a btree). If the DB holds NULL there, paging still works but takes the null-aware form
+                // once a NULL anchor appears, losing the index seek; ASC from a non-null anchor ends early at
+                // the NULLs. Consumer action: annotate nullable sort columns as nullable (`string?`).
+                // Unknown (oblivious) counts as nullable.
+                notNull[i] = isKey
+                    || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null)
+                    || (!clr.IsValueType && meta.EntityType?.GetProperty(field) is { } prop && !AllowsNull(prop));
             }
             else
             {
@@ -242,10 +261,17 @@ internal static class PagedSqlBuilder
                 if (keyIndex < 0) throw new InvalidCursorException(Invalid);
                 raw = cursor.PrimaryKeys[keyIndex];
                 clr = meta.Key[keyIndex].ClrType;
+                notNull[i] = true;
             }
-            notNull[i] = meta.Key.Any(k => k.PropertyName == field)
-                         || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null);
-            if (raw is null) continue;
+            if (raw is null)
+            {
+                // Forged on a key or a non-nullable value type: reject. On a reference type declared
+                // non-null the DB holds NULL anyway, so take the null-aware form rather than 400 every time.
+                if (isKey || i >= cursor.SortKeys.Count || (clr.IsValueType && Nullable.GetUnderlyingType(clr) is null))
+                    throw new InvalidCursorException(Invalid);
+                notNull[i] = false;
+                continue;
+            }
             try { parameters.Add(ConvertFilterValue(raw, clr, "cursor", fromWire: true)); }
             catch (FerretQueryException)
             {

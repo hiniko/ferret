@@ -32,6 +32,13 @@ internal sealed record VectorSqlContext
     public string? QuotedBaseTable { get; init; }
 
     /// <summary>
+    /// Orders the KNN window by distance then key, so tied distances page deterministically.
+    /// Only for the exact scan (index disabled): HNSW cannot serve the key tiebreak, so the
+    /// index path orders by distance alone.
+    /// </summary>
+    public bool KeyTiebreak { get; init; }
+
+    /// <summary>
     /// Compiled caller sort against the base table aliased <c>e</c>, or <c>null</c> for
     /// distance order. Vector search has no match threshold, so a sort orders the
     /// <see cref="SortWindow"/> nearest rows, then pages them (issue #31).
@@ -68,10 +75,8 @@ internal sealed class VectorSqlBuilder
         if (ctx.CandidatePredicateSql == PagedSqlBuilder.UnfilteredScope && ctx.CandidateIdsParameterName is null)
         {
             // Unfiltered source scope (SourceScoping.Always): a correlated EXISTS, not the CTE
-            // below. That CTE is referenced twice (KNN and total_count), so Postgres
-            // materialises it and hash-joins the whole sidecar, losing the HNSW index; EXISTS
-            // keeps the KNN an index-ordered scan with key lookups on the base table, whose
-            // RLS policies still apply.
+            // below: EXISTS keeps the KNN an index-ordered scan with key lookups on the base
+            // table, whose RLS policies still apply.
             var keyMatch = string.Join(" AND ", keyColumns.Select(k =>
             {
                 var q = _dialect.QuoteIdentifier(k);
@@ -106,49 +111,50 @@ internal sealed class VectorSqlBuilder
 
         var innerKeyList = string.Join(", ", keyColumns.Select(k => $"s.{_dialect.QuoteIdentifier(k)}"));
         var outerKeyList = string.Join(", ", keyColumns.Select(k => $"knn.{_dialect.QuoteIdentifier(k)}"));
+        var distance = $"s.{col} <=> ({ctx.QueryVectorParameterName})::vector";
 
-        // The ORDER BY ... <=> ... LIMIT must stay in its own inner subquery so Postgres uses
-        // the HNSW index scan (and so hnsw.ef_search keeps bounding the candidate list) —
-        // wrapping COUNT(*) OVER() directly around the distance ORDER BY forces a WindowAgg
-        // over a full Seq Scan + Sort, bypassing the index entirely. COUNT(*) OVER() on the
-        // already-LIMIT-bounded KNN result can never exceed the page size though, so total_count
-        // is a separate scalar subquery counting the full (unbounded, post-filter) candidate
-        // set — one query, same WHERE clause, no LIMIT — matching the true totals the sibling
-        // builders (TrigramSqlBuilder, FullTextSqlBuilder, HybridSqlBuilder) produce.
+        // The inner ORDER BY distance ... LIMIT is what HNSW serves (hnsw.ef_search bounds its
+        // candidate list), so the index path orders by distance alone: tied distances at the
+        // window edge are approximate, like the rest of ANN offset paging. The exact scan adds the
+        // key (KeyTiebreak) so ties never drop or repeat across pages. The outer ORDER BY restates
+        // the order, with the key for a stable order within the page, because a subquery's order is
+        // not otherwise guaranteed. The candidates CTE is referenced once, so Postgres inlines it.
+        var innerOrder = ctx.KeyTiebreak ? $"{distance}, {innerKeyList}" : distance;
         if (ctx.SortSql is { } sortSql)
         {
             // A fixed window of nearest rows (independent of the page, so pages stay disjoint),
             // still an index-eligible ORDER BY <=> LIMIT; the outer query sorts and pages it.
-            // total_count is the window size. LEFT JOIN: the sort reads values, never filters.
+            // Vector search never counts. LEFT JOIN: the sort reads values, never filters.
             var keyJoin = string.Join(" AND ", keyColumns.Select(k =>
             {
                 var q = _dialect.QuoteIdentifier(k);
                 return $"e.{q} = knn.{q}";
             }));
             return new SearchSqlFragment($"""
-                {preSql}SELECT {outerKeyList}, COUNT(*) OVER() AS total_count
+                {preSql}SELECT {outerKeyList}
                 FROM (
-                    SELECT {innerKeyList}, s.{col} <=> ({ctx.QueryVectorParameterName})::vector AS distance
+                    SELECT {innerKeyList}, {distance} AS ferret_distance
                     FROM {sidecar} s
                     WHERE {where}
-                    ORDER BY s.{col} <=> ({ctx.QueryVectorParameterName})::vector
+                    ORDER BY {innerOrder}
                     LIMIT {ctx.SortWindow}
                 ) knn
                 LEFT JOIN {ctx.QuotedBaseTable!} e ON {keyJoin}
-                ORDER BY {sortSql}, knn.distance, {outerKeyList}
+                ORDER BY {sortSql}, knn.ferret_distance, {outerKeyList}
                 LIMIT {ctx.Limit} OFFSET {ctx.Offset}
                 """, Array.Empty<KeyValuePair<string, object?>>());
         }
 
         var sql = $"""
-            {preSql}SELECT {outerKeyList}, (SELECT COUNT(*) FROM {sidecar} s WHERE {where}) AS total_count
+            {preSql}SELECT {outerKeyList}
             FROM (
-                SELECT {innerKeyList}
+                SELECT {innerKeyList}, {distance} AS ferret_distance
                 FROM {sidecar} s
                 WHERE {where}
-                ORDER BY s.{col} <=> ({ctx.QueryVectorParameterName})::vector
+                ORDER BY {innerOrder}
                 LIMIT {ctx.Limit} OFFSET {ctx.Offset}
             ) knn
+            ORDER BY knn.ferret_distance, {outerKeyList}
             """;
 
         return new SearchSqlFragment(sql, Array.Empty<KeyValuePair<string, object?>>());
@@ -213,9 +219,9 @@ internal sealed class VectorSqlBuilder
 
         // Inner ORDER BY <=> LIMIT is required so Postgres uses the HNSW index scan.
         var sql = $"""
-            SELECT {outerKeyList}, row_number() OVER (ORDER BY v.distance, {outerKeyList}) AS rnk
+            SELECT {outerKeyList}, row_number() OVER (ORDER BY v.ferret_distance, {outerKeyList}) AS rnk
             FROM (
-                SELECT {innerKeyList}, {distanceExpr} AS distance
+                SELECT {innerKeyList}, {distanceExpr} AS ferret_distance
                 FROM {sidecar} s
                 WHERE {where}
                 ORDER BY {distanceExpr}

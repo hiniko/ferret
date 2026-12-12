@@ -163,7 +163,7 @@ public class SourceScopingBenchmark
 
             INSERT INTO bench_scope_vec (id, body) SELECT g, 'document number ' || g FROM generate_series(1, {RowCount}) g;
             INSERT INTO "{vSide}" (id, "{vCol}")
-            SELECT g, (SELECT array_agg(random())::vector({Dimensions}) FROM generate_series(1, {Dimensions}))
+            SELECT g, (SELECT array_agg(random())::vector({Dimensions}) FROM generate_series(1, {Dimensions}) WHERE g > 0)
             FROM generate_series(1, {RowCount}) g;
             """, commandTimeout: 300);
 

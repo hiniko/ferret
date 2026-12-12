@@ -77,7 +77,7 @@ public class SortWithSearchEndToEndTests
         await SeedAsync();
         await using var sp = BuildServices();
 
-        var names = await WalkOffsetAsync<SDocTrgm>(sp, "widget", [NameAsc], limit: 4, pages: 3, d => d.Name, expectedTotal: 10);
+        var names = await WalkOffsetAsync<SDocTrgm>(sp, "widget", [NameAsc], limit: 4, pages: 3, d => d.Name, expectedRows: 10, counted: true);
 
         names.Should().Equal(MatchNames);
     }
@@ -88,7 +88,7 @@ public class SortWithSearchEndToEndTests
         await SeedAsync();
         await using var sp = BuildServices();
 
-        var names = await WalkOffsetAsync<SDocFt>(sp, "reindexing", [NameAsc], limit: 4, pages: 3, d => d.Name, expectedTotal: 10);
+        var names = await WalkOffsetAsync<SDocFt>(sp, "reindexing", [NameAsc], limit: 4, pages: 3, d => d.Name, expectedRows: 10, counted: true);
 
         names.Should().Equal(MatchNames);
     }
@@ -148,9 +148,9 @@ public class SortWithSearchEndToEndTests
 
         // The window is the Window nearest rows, exactly as unsorted search ranks them.
         var nearest = await SearchAsync<SDocVec>(sp, "reindexing", [], limit: Window);
-        nearest.TotalCount.Should().BeGreaterThan(Window);
+        nearest.HasMore.Should().BeTrue(); // more rows than the window
 
-        var names = await WalkOffsetAsync<SDocVec>(sp, "reindexing", [NameAsc], limit: 2, pages: 3, d => d.Name, expectedTotal: Window);
+        var names = await WalkOffsetAsync<SDocVec>(sp, "reindexing", [NameAsc], limit: 2, pages: 3, d => d.Name, expectedRows: Window, counted: false);
 
         names.Should().Equal(nearest.Items.Select(d => d.Name).Order(StringComparer.Ordinal));
         (await SearchAsync<SDocVec>(sp, "reindexing", [NameAsc], limit: 2, page: 4)).Items.Should().BeEmpty();
@@ -163,27 +163,47 @@ public class SortWithSearchEndToEndTests
         await using var sp = BuildServices();
 
         var top = await SearchAsync<SDocHybrid>(sp, "reindexing", [], limit: Window);
-        top.TotalCount.Should().BeGreaterThan(Window);
+        top.HasMore.Should().BeTrue(); // more rows than the window
 
-        var names = await WalkOffsetAsync<SDocHybrid>(sp, "reindexing", [NameDesc], limit: 2, pages: 3, d => d.Name, expectedTotal: Window);
+        var names = await WalkOffsetAsync<SDocHybrid>(sp, "reindexing", [NameDesc], limit: 2, pages: 3, d => d.Name, expectedRows: Window, counted: false);
 
         names.Should().Equal(top.Items.Select(d => d.Name).OrderDescending(StringComparer.Ordinal));
         (await SearchAsync<SDocHybrid>(sp, "reindexing", [NameDesc], limit: 2, page: 4)).Items.Should().BeEmpty();
     }
 
+    // A sorted page reads the same Window nearest rows whatever the page, so hnsw.ef_search is
+    // sized by the window: sized by the page it grows page by page and, with iterative scan off,
+    // moves the window. Window 6, ef 1: page 3 of 2 is 6 (window), never 7 (offset 4 + fetch 3).
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sorted_deep_page_sizes_ef_search_by_the_window_not_the_page(bool hybrid)
+    {
+        await SeedAsync();
+        await using var sp = BuildServices(efSearch: 1);
+        using var capture = new NpgsqlCommandCapture();
+
+        if (hybrid) await SearchAsync<SDocHybrid>(sp, "reindexing", [NameDesc], limit: 2, page: 3);
+        else await SearchAsync<SDocVec>(sp, "reindexing", [NameAsc], limit: 2, page: 3);
+
+        capture.Texts.Should().Contain(t => t.Contains($"SET LOCAL hnsw.ef_search = {Window};"))
+            .And.NotContain(t => t.Contains("SET LOCAL hnsw.ef_search = 7;"));
+    }
+
     private async Task<List<string>> WalkOffsetAsync<T>(
         ServiceProvider sp, string term, IReadOnlyList<SortClause> sort, int limit, int pages,
-        Func<T, string> name, int expectedTotal)
+        Func<T, string> name, int expectedRows, bool counted)
         where T : class
     {
         var names = new List<string>();
         for (var p = 1; p <= pages; p++)
         {
             var page = await SearchAsync<T>(sp, term, sort, limit, p);
-            page.TotalCount.Should().Be(expectedTotal);
+            // Vector and hybrid never count; trigram and full-text count every match on request.
+            page.TotalCount.Should().Be(counted ? expectedRows : null);
             names.AddRange(page.Items.Select(name));
         }
-        names.Should().OnlyHaveUniqueItems().And.HaveCount(Math.Min(expectedTotal, limit * pages));
+        names.Should().OnlyHaveUniqueItems().And.HaveCount(Math.Min(expectedRows, limit * pages));
         return names;
     }
 
@@ -194,14 +214,14 @@ public class SortWithSearchEndToEndTests
         var engine = sp.GetRequiredService<IFerretEngine>();
         await using var session = Session(sp);
         return await engine.SearchOffsetAsync<T, Guid>(session,
-            new PagedQuery<T, Guid> { Mode = PaginationMode.Offset, Search = term, Sort = sort, Limit = limit, Page = page });
+            new PagedQuery<T, Guid> { Mode = PaginationMode.Offset, Search = term, Sort = sort, Limit = limit, Page = page, RequestTotalCount = true });
     }
 
     private DapperSession Session(ServiceProvider sp) => new(
         _ => Task.FromResult<DbConnection>(new NpgsqlConnection(_fx.ConnectionString)),
         sp.GetRequiredService<ISqlDialect>());
 
-    private static ServiceProvider BuildServices()
+    private static ServiceProvider BuildServices(int? efSearch = null)
     {
         var sc = new ServiceCollection();
         sc.AddLogging();
@@ -209,7 +229,16 @@ public class SortWithSearchEndToEndTests
             .WithSortedSearchCandidateLimit(Window)
             .UseTrigramSearch()
             .UseFullTextSearch(ft => ft.DefaultConfig = "english")
-            .UseVectorSearch(v => v.UseEmbeddingProvider(_ => Provider))
+            .UseVectorSearch(v =>
+            {
+                v.UseEmbeddingProvider(_ => Provider);
+                if (efSearch is { } ef)
+                {
+                    v.EfSearch = ef;
+                    // The index path is the one that sets ef_search; Auto would exact-scan this tiny table.
+                    v.FilterStrategy = VectorFilterStrategy.AlwaysIndex;
+                }
+            })
             .UseHybridSearch(_ => { }));
         return sc.BuildServiceProvider();
     }

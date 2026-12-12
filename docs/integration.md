@@ -143,6 +143,7 @@ public sealed class UsersController(IFerretQueryService search) : ControllerBase
 ```
 
 `OffsetResult<T>` carries `Items`, `TotalCount`, `Page`, `Limit`, `HasMore`, `HasPrev`.
+`TotalCount` is null unless `RequestTotalCount` is set; vector and hybrid search never count, and `HasMore` comes from one extra row.
 Project it into whatever envelope your API already returns.
 
 ## 5. Keep your existing filtering rules

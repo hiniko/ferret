@@ -32,11 +32,16 @@ The order you wrote is not the order it runs.
 
 ### Measured
 
-50,000 rows, 1% matching the filter, `LIMIT 25`, `ef_search = 40`, pgvector 0.8.2:
+> **Pending re-measurement (step 2).** The figures below were taken on a fixture that gave every
+> row the same vector, so they do not describe real data. Treat the table as illustrating the
+> shape of the problem, not as numbers to rely on. The repro below is corrected; the table has not
+> been re-run.
+
+50,000 rows, 1% matching the filter, `LIMIT 25`, `ef_search = 40`, pgvector 0.8.2 (pending re-measurement):
 
 | Approach | Rows returned |
 |---|---|
-| Filter applied via `EXISTS` against the base table | **4–6** |
+| Filter applied via `EXISTS` against the base table | **short of 25** (was 4–6; pending re-measurement) |
 | Plus `hnsw.iterative_scan = relaxed_order` | 6 |
 | Plus `iterative_scan` and `max_scan_tuples = 200000` | 6 |
 | Exact scan, index disabled | **25** |
@@ -52,8 +57,8 @@ INSERT INTO docs
     SELECT g, CASE WHEN g % 100 = 0 THEN 'emea' ELSE 'apac' END
     FROM generate_series(1, 50000) g;
 INSERT INTO docs_vec
-    SELECT g, (SELECT array_agg(random())::vector(8) FROM generate_series(1, 8))
-    FROM generate_series(1, 50000) g;
+    SELECT g, ARRAY(SELECT random() + g * 0 FROM generate_series(1, 8))::vector(8)
+    FROM generate_series(1, 50000) g;  -- g * 0 makes the subquery correlated: one random vector per row
 CREATE INDEX ON docs_vec USING hnsw (emb vector_cosine_ops);
 ANALYZE;
 
@@ -65,12 +70,11 @@ SELECT count(*) FROM (
       AND EXISTS (SELECT 1 FROM candidates_ids c WHERE c.id = s.id)
     ORDER BY s.emb <=> (SELECT emb FROM docs_vec WHERE id = 1)
     LIMIT 25
-) knn;   -- returns a handful, not 25
+) knn;   -- expected: fewer than 25 (not yet re-measured)
 ```
 
-The exact count varies between runs — the vectors are random, so how many of the tenant's rows
-happen to fall near the query vector is chance. What does not vary is that it is far short of
-25.
+The exact count varies between runs: the vectors are random, so how many of the tenant's rows
+happen to fall near the query vector is chance. The expectation is a page short of 25.
 
 `EXPLAIN` shows the mechanism — an `Index Scan` on the HNSW index feeding a `Nested Loop` that
 discards most of what the index produced.
@@ -149,10 +153,10 @@ estimation entirely, so results never depend on how fresh your table statistics 
 
 **Known limitation: base filters.** A base filter (the `SoftDelete` convention, `[BaseFilter]`, or an
 `IFerretBaseFilterProvider`) counts as a filter, so on such an entity *every* single-backend vector
-search is a filtered one. It goes through the `candidates_ids` CTE shown above, which Postgres
-materialises and joins to the sidecar, so the HNSW index is not used even for "unfiltered" calls,
-under either `SourceScoping` mode. Cost grows with table size. The hybrid vector arm is not affected.
-A fix is planned: an index-friendly filtered-vector shape using pgvector's iterative scan.
+search takes the filtered path: it goes through the `candidates_ids` CTE shown above, joined to the
+sidecar, under either `SourceScoping` mode. The extra cost of that shape over an unfiltered search
+is pending re-measurement (step 2). The hybrid vector arm is not affected. A fix is planned: an
+index-friendly filtered-vector shape using pgvector's iterative scan.
 
 Two things were already correct and are worth stating:
 
@@ -161,20 +165,22 @@ Two things were already correct and are worth stating:
 - Trigram and full-text search are **unaffected**. GiST and GIN are exact indexes: filtering
   changes which rows match, never how many the index can find.
 
-Known gap: **filter + hybrid search** throws `NotSupportedException` (a v1 limitation predating
-this work), so the routing does not apply there. Use a per-query `Backend` override to search a
-single backend with filters.
+### Offset paging never counts
 
-### Offset paging computes a true total
+Offset-paged vector search never computes a total: `TotalCount` is always null and
+`RequestTotalCount` is ignored. `HasMore` comes from fetching one row past the page, so a page costs
+the same whatever the size of the filtered set. Ferret raises `hnsw.ef_search` to cover
+`offset + limit + 1`, capped at pgvector's maximum of 1000. On the exact-scan path, rows with tied
+distances are ordered by key, so walking the pages returns every row exactly once. Offset paging on
+the HNSW index path is approximate, like the index itself: each page is a separate index walk, so a
+row near a page boundary can repeat or be skipped, and pages past the 1000-row `ef_search` cap can
+come back short. Under `AlwaysIndex` without iterative scan, a selective filter can also return a
+short page. Rows with identical embeddings (boilerplate bodies) can also short-page the index
+path; to be measured in step 2. The vector short-page warning log no longer exists.
 
-Offset-paged vector search (`TotalCount`/`HasMore`) always evaluates the full (post-filter)
-candidate set, the same as trigram and full-text search — not just the current page. This is
-necessary for `TotalCount` to be correct rather than capped at the page size, but it means an
-offset-paged vector query cannot rely on the HNSW index's early-exit: Postgres must rank (and,
-under `Auto`/`AlwaysExact` routing, exact-scan) every filter-matching row to produce the count, so
-the cost is the same order as an exact scan regardless of `FilterStrategy`. **Cursor paging avoids
-this cost** — it never computes a total and keeps the HNSW index scan eligible — and is the
-recommended pagination mode for vector search.
+The same window applies to a hybrid query's vector leg on the HNSW path: it returns at most
+`hnsw.ef_search` candidates, so a leg deeper than that (offset + limit × `CandidateDepth`) gets
+fewer. That predates 0.4.
 
 ## Tuning
 
@@ -188,11 +194,9 @@ dimensionality, row width and your latency budget. For reference, on 384-dimensi
 exact scan over 40,000 rows measured ~30 ms, and over 200,000 rows ~38 ms; it scales far better
 than linearly, because the work is a bounded top-k heap over a sequential scan.
 
-**If you have already tuned around the old behaviour**, `AlwaysIndex` keeps the HNSW index
-eligible for cursor-paged filtered search. On offset-paged filtered search it no longer reproduces
-the pre-routing short-page behaviour: computing a true `TotalCount` (above) forces the full
-candidate set to be evaluated regardless of `FilterStrategy`, so `AlwaysIndex` and `AlwaysExact`
-converge on offset paging. Use cursor paging to keep `AlwaysIndex` on its HNSW-only path.
+**If you have already tuned around the old behaviour**, `AlwaysIndex` keeps filtered search on the
+HNSW index, and the page is filled by iterative scan (`IterativeScan`, `MaxScanTuples`), not by an
+exact scan.
 
 **Keep statistics fresh.** Under `Auto`, routing uses the planner's estimate, and a bulk insert
 without an `ANALYZE` can leave it wildly wrong — measured 144× low. The result stays correct

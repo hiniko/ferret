@@ -27,6 +27,31 @@ public class BaseFilterResolverTests
         new([new AttributeBaseFilterProvider(), new SoftDeleteConventionProvider(o), .. extra], o);
 
     [Fact]
+    public void Identical_clause_from_attribute_and_convention_is_kept_once() =>
+        Resolver(new BaseFilterOptions().SoftDelete("DeletedAt", SoftDeleteKind.NullTimestamp))
+            .Resolve(typeof(Attributed)).Should().ContainSingle()
+            .Which.Clauses.Should().ContainSingle();
+
+    [Fact]
+    public void Different_clauses_under_one_name_are_both_kept() =>
+        Resolver(new BaseFilterOptions(), new SameNameProvider()).Resolve(typeof(Attributed))
+            .Should().ContainSingle().Which.Clauses
+            .Select(c => c.Field).Should().BeEquivalentTo("DeletedAt", "Other");
+
+    private sealed class SameNameProvider : IFerretBaseFilterProvider
+    {
+        public IEnumerable<BaseFilter> GetBaseFilters(Type entityType) =>
+            [new BaseFilter("SoftDelete", [Filters.Eq("Other", 1)])];
+    }
+
+    [Fact]
+    public void Attribute_provider_caches_per_type()
+    {
+        var p = new AttributeBaseFilterProvider();
+        ((object)p.GetBaseFilters(typeof(Attributed))).Should().BeSameAs(p.GetBaseFilters(typeof(Attributed)));
+    }
+
+    [Fact]
     public void Nothing_declared_resolves_nothing() =>
         Resolver(new BaseFilterOptions()).Resolve(typeof(Plain)).Should().BeEmpty();
 
@@ -71,11 +96,4 @@ public class BaseFilterResolverTests
     public void Custom_provider_is_merged() =>
         Resolver(new BaseFilterOptions(), new Custom()).Resolve(typeof(Attributed))
             .Select(f => f.Name).Should().BeEquivalentTo("SoftDelete", "Tenant");
-
-    [Fact]
-    public void Same_named_filters_from_providers_concatenate_clauses()
-    {
-        var o = new BaseFilterOptions().SoftDelete("DeletedAt", SoftDeleteKind.NullTimestamp);
-        Resolver(o).Resolve(typeof(Attributed)).Should().ContainSingle().Which.Clauses.Should().HaveCount(2);
-    }
 }

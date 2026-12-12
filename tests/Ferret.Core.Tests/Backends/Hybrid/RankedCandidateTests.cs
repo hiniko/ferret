@@ -218,9 +218,9 @@ public class RankedCandidateTests
         // Captured from the pre-scoping builders: no scope must change nothing.
         new VectorSqlBuilder(new PostgresDialect(), new VectorOptions())
             .BuildRankedCandidate(VectorRequest(), "vdocs_vec", "content_embedding").Sql.Should().Be("""
-                SELECT v."id", row_number() OVER (ORDER BY v.distance, v."id") AS rnk
+                SELECT v."id", row_number() OVER (ORDER BY v.ferret_distance, v."id") AS rnk
                 FROM (
-                    SELECT s."id", s."content_embedding" <=> (@qvec)::vector AS distance
+                    SELECT s."id", s."content_embedding" <=> (@qvec)::vector AS ferret_distance
                     FROM "vdocs_vec" s
                     WHERE s."content_embedding" IS NOT NULL AND s."content_embedding" <=> (@qvec)::vector <= 0.3
                     ORDER BY s."content_embedding" <=> (@qvec)::vector

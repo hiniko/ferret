@@ -14,3 +14,7 @@ static Ferret.Migrations.Annotations.FerretMigrationsModelBuilderExtensions.UseF
 static Ferret.Migrations.Annotations.FerretMigrationsModelBuilderExtensions.UseFerretSearchableAnnotations(this Microsoft.EntityFrameworkCore.ModelBuilder! modelBuilder, System.IServiceProvider! services, System.Reflection.Assembly! entityAssembly) -> Microsoft.EntityFrameworkCore.ModelBuilder!
 static Ferret.Migrations.Annotations.FerretMigrationsModelBuilderExtensions.UseFerretSearchableAnnotations(this Microsoft.EntityFrameworkCore.ModelBuilder! modelBuilder, System.Reflection.Assembly! entityAssembly, Ferret.Abstractions.Naming.INamingStrategy? naming = null) -> Microsoft.EntityFrameworkCore.ModelBuilder!
 static Ferret.Migrations.DependencyInjection.FerretMigrationsServiceCollectionExtensions.AddFerretMigrations(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Ferret.Migrations.DependencyInjection.FerretDesignTimeServices
+Ferret.Migrations.DependencyInjection.FerretDesignTimeServices.ConfigureDesignTimeServices(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> void
+Ferret.Migrations.DependencyInjection.FerretDesignTimeServices.FerretDesignTimeServices() -> void
+const Ferret.Migrations.Annotations.SearchableAnnotationKeys.FerretSchemaV1 = "Ferret:FerretSchema:v1" -> string!

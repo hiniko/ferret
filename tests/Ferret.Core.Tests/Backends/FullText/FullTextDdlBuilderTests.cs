@@ -408,6 +408,13 @@ public class FullTextDdlBuilderTests
     }
 
     [Fact]
+    public void EnsureReindexJobsTable_creates_schema_unless_exactly_public()
+    {
+        FullTextDdlBuilder.EnsureReindexJobsTable("public").Should().NotContain("CREATE SCHEMA");
+        FullTextDdlBuilder.EnsureReindexJobsTable("Public").Should().Contain("CREATE SCHEMA IF NOT EXISTS \"Public\"");
+    }
+
+    [Fact]
     public void EnsureReindexJobsTable_is_idempotent()
     {
         var sql = FullTextDdlBuilder.EnsureReindexJobsTable("public");

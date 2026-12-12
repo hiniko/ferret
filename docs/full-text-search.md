@@ -136,7 +136,7 @@ backfill only; ongoing freshness of joined columns is `[SearchJoin(Sync = ...)]`
 
 Without `sort`, search results come back in rank order. An explicit `sort` (`PagedQuery.Sort`,
 `?sort=Name:asc`) wins: trigram and full-text search order **every** match by the sort, then
-rank, then key, and page that. `TotalCount` is still the number of matches, and page 2 of an
+rank, then key, and page that. `TotalCount`, when requested, is still the number of matches, and page 2 of an
 alphabetical list is the next rows alphabetically. Sort fields must be `[Sortable]`, as in
 browse; anything else is a 400.
 

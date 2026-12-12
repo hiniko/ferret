@@ -13,13 +13,11 @@ using Xunit;
 namespace Ferret.Core.IntegrationTests.Vector;
 
 /// <summary>
-/// Regression gate for vector offset paging: <see cref="VectorSqlBuilder.BuildRanking"/> used to
-/// wrap <c>COUNT(*) OVER()</c> around the already-LIMIT-bounded KNN subquery, so
-/// <c>TotalCount</c> could never exceed the page size and <c>HasMore</c> was always false on
-/// page 0. Fix computes a true count over the unbounded (post-filter) candidate set, matching
-/// the sibling builders (Trigram/FullText/Hybrid). Covers both the plain ranking route and the
-/// filtered/candidates-CTE route, and both <see cref="VectorFilterStrategy.AlwaysExact"/> and
-/// <see cref="VectorFilterStrategy.AlwaysIndex"/>.
+/// Vector offset paging never counts: <c>TotalCount</c> is always null and <c>HasMore</c> comes
+/// from fetching <c>limit + 1</c>. Walks every page, stopping exactly when <c>HasMore</c> goes
+/// false, over both the plain ranking route and the filtered/candidates-CTE route, under both
+/// <see cref="VectorFilterStrategy.AlwaysExact"/> and <see cref="VectorFilterStrategy.AlwaysIndex"/>.
+/// Row counts are exact multiples of the page size, so the exact last page is covered too.
 /// </summary>
 [Collection("pgvector")]
 public class VectorOffsetPagingTests
@@ -43,74 +41,10 @@ public class VectorOffsetPagingTests
         public string Region { get; init; } = "";
     }
 
-    [SkippableFact]
-    public async Task Unfiltered_offset_search_reports_true_total_and_walks_all_pages()
-    {
-        // No Filter clause here, so VectorFilterStrategy is never consulted (FerretEngine only
-        // routes through ExecuteVectorFilteredRankingAsync when a candidate predicate exists) —
-        // this always takes the plain HNSW-index ranking route. Page-walking coverage isn't
-        // asserted for exact-id-set equality: separately-planned LIMIT/OFFSET invocations of an
-        // HNSW ORDER BY <=> scan are not guaranteed to partition a stable total order (confirmed
-        // via raw SQL against pgvector directly — pre-existing, not a regression from this fix;
-        // see the plan's "ORDER BY key tiebreaker" note in Global Constraints for why a
-        // tiebreaker isn't added here). What IS asserted, and IS this fix's contract: TotalCount
-        // is the true total on every page, HasMore is correct, and the union of all pages is a
-        // superset that never exceeds RowCount and reaches the great majority of it.
-        var provider = new FakeEmbeddingProvider(Dimensions);
-
-        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
-        await conn.OpenAsync();
-        await SeedAsync(conn, provider);
-
-        await using var sp = BuildServices(provider, VectorFilterStrategy.Auto);
-        var engine = sp.GetRequiredService<IFerretEngine>();
-        var dialect = sp.GetRequiredService<ISqlDialect>();
-        await using var session = OpenSessionFor(dialect);
-
-        const int limit = 10;
-        var seenIds = new HashSet<int>();
-        var page = 1;
-        while (true)
-        {
-            var result = await engine.SearchOffsetAsync<PagedDoc, int>(session,
-                new PagedQuery<PagedDoc, int>
-                {
-                    Mode = PaginationMode.Offset,
-                    Search = "seed document for nearest neighbour search",
-                    Limit = limit,
-                    Page = page,
-                    RequestTotalCount = true,
-                });
-
-            result.TotalCount.Should().Be(RowCount, "the total must reflect the full candidate set, not just this page");
-            result.Items.Count.Should().BeLessThanOrEqualTo(limit);
-
-            if (page == 1)
-                result.HasMore.Should().BeTrue("100 rows over a 10-row page must have more pages");
-
-            foreach (var item in result.Items) seenIds.Add(item.Id);
-
-            if (!result.HasMore)
-            {
-                result.Items.Should().NotBeEmpty();
-                break;
-            }
-
-            page++;
-            page.Should().BeLessThanOrEqualTo(RowCount, "guard against an infinite loop if HasMore never goes false");
-        }
-
-        seenIds.Should().HaveCountGreaterThanOrEqualTo(
-            (int)(RowCount * 0.9),
-            "walking every page must reach nearly every seeded id (HNSW graph-traversal ordering across " +
-            "separately-planned page queries is not perfectly stable at the boundary — a pre-existing, " +
-            "accepted limitation, not what this fix targets)");
-    }
-
     [SkippableTheory]
-    [InlineData(VectorFilterStrategy.AlwaysExact)]
+    [InlineData(VectorFilterStrategy.Auto)]
     [InlineData(VectorFilterStrategy.AlwaysIndex)]
-    public async Task Filtered_offset_search_reports_true_total_and_walks_all_matching_pages(VectorFilterStrategy strategy)
+    public async Task Unfiltered_offset_search_walks_all_pages_with_has_more(VectorFilterStrategy strategy)
     {
         var provider = new FakeEmbeddingProvider(Dimensions);
 
@@ -135,25 +69,65 @@ public class VectorOffsetPagingTests
                     Search = "seed document for nearest neighbour search",
                     Limit = limit,
                     Page = page,
-                    RequestTotalCount = true,
+                });
+
+            result.TotalCount.Should().BeNull();
+            result.Items.Should().HaveCount(limit, "100 rows are an exact multiple of the page size");
+            foreach (var item in result.Items) seenIds.Add(item.Id).Should().BeTrue($"id {item.Id} repeated");
+
+            if (!result.HasMore) break;
+
+            page++;
+            page.Should().BeLessThanOrEqualTo(RowCount, "guard against an infinite loop if HasMore never goes false");
+        }
+
+        page.Should().Be(RowCount / limit, "HasMore must go false exactly on the last page");
+        seenIds.Should().HaveCount(RowCount);
+    }
+
+    [SkippableTheory]
+    [InlineData(VectorFilterStrategy.AlwaysExact)]
+    [InlineData(VectorFilterStrategy.AlwaysIndex)]
+    public async Task Filtered_offset_search_walks_all_pages_with_has_more(VectorFilterStrategy strategy)
+    {
+        var provider = new FakeEmbeddingProvider(Dimensions);
+
+        await using var conn = new NpgsqlConnection(_fx.ConnectionString);
+        await conn.OpenAsync();
+        await SeedAsync(conn, provider);
+
+        await using var sp = BuildServices(provider, strategy);
+        var engine = sp.GetRequiredService<IFerretEngine>();
+        var dialect = sp.GetRequiredService<ISqlDialect>();
+        await using var session = OpenSessionFor(dialect);
+
+        const int limit = 10;
+        var seenIds = new HashSet<int>();
+        var page = 1;
+        while (true)
+        {
+            var result = await engine.SearchOffsetAsync<PagedDoc, int>(session,
+                new PagedQuery<PagedDoc, int>
+                {
+                    Mode = PaginationMode.Offset,
+                    Search = "seed document for nearest neighbour search",
+                    Limit = limit,
+                    Page = page,
                     Filter = [new FilterClause { Field = "Region", Operator = FilterOperator.Equals, Value = "emea" }],
                 });
 
-            result.TotalCount.Should().Be(FilteredRowCount, "the total must reflect the filtered candidate set only");
+            result.TotalCount.Should().BeNull();
+            result.Items.Should().HaveCount(limit, "30 filtered rows are an exact multiple of the page size");
             result.Items.Should().OnlyContain(d => d.Region == "emea");
+            foreach (var item in result.Items) seenIds.Add(item.Id).Should().BeTrue($"id {item.Id} repeated");
 
-            foreach (var item in result.Items) seenIds.Add(item.Id);
-
-            if (!result.HasMore)
-            {
-                result.Items.Should().NotBeEmpty();
-                break;
-            }
+            if (!result.HasMore) break;
 
             page++;
             page.Should().BeLessThanOrEqualTo(FilteredRowCount, "guard against an infinite loop if HasMore never goes false");
         }
 
+        page.Should().Be(FilteredRowCount / limit, "HasMore must go false exactly on the last page");
         seenIds.Should().HaveCount(FilteredRowCount, "walking every page must reach every matching id exactly once");
     }
 
@@ -171,8 +145,8 @@ public class VectorOffsetPagingTests
             .UseVectorSearch(v =>
             {
                 v.UseEmbeddingProvider(_ => provider);
-                // Exhaustive ef_search: these tests assert paging correctness (TotalCount/
-                // HasMore/full coverage), not HNSW recall — a bounded ef_search caps the total
+                // Exhaustive ef_search: these tests assert paging correctness (HasMore/
+                // full coverage), not HNSW recall — a bounded ef_search caps the total
                 // candidate pool the index considers below RowCount regardless of OFFSET, which
                 // would make page-walking coverage a function of recall, not the fix under test.
                 v.EfSearch = RowCount;
@@ -207,14 +181,16 @@ public class VectorOffsetPagingTests
             "VALUES (@entity, @group, @model, @dims, @col, 'active')",
             new { entity = "vdocs_offset_paging", group = "content", model = "fake", dims = provider.Dimensions, col });
 
-        // g % 10 < 3 -> exactly 30 of 100 rows are "emea", the rest "apac".
+        // g % 10 < 3 -> exactly 30 of 100 rows are "emea", the rest "apac". "WHERE g > 0"
+        // correlates the vector subquery, so every row gets its own random vector (uncorrelated,
+        // it runs once and every row ties): the index-path walks need distinct distances.
         await conn.ExecuteAsync($"""
             INSERT INTO vdocs_offset_paging (id, body, region)
             SELECT g, 'document number ' || g, CASE WHEN g % 10 < 3 THEN 'emea' ELSE 'apac' END
             FROM generate_series(1, {RowCount}) g;
 
             INSERT INTO "{sidecar}" (id, "{col}")
-            SELECT g, (SELECT array_agg(random())::vector({Dimensions}) FROM generate_series(1, {Dimensions}))
+            SELECT g, (SELECT array_agg(random())::vector({Dimensions}) FROM generate_series(1, {Dimensions}) WHERE g > 0)
             FROM generate_series(1, {RowCount}) g;
             """);
 

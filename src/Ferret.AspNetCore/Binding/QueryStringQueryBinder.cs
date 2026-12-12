@@ -19,7 +19,7 @@ internal static class QueryStringQueryBinder
             Sort = ClauseParsing.ParseSorts(Values(query, "sort")),
             Filter = ClauseParsing.ParseFilters(Values(query, "filter")),
             Page = Int(query, "page"),
-            Count = Bool(query, "count") ?? true,
+            Count = Bool(query, "count") ?? false,
         };
     }
 

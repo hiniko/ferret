@@ -69,6 +69,28 @@ public class PageNumberingTests
         (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("page");
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MaxValue)]
+    public async Task Offset_limit_below_one_is_rejected(int limit)
+    {
+        var act = () => Run(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Offset, Limit = limit });
+
+        (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("limit");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MaxValue)]
+    public async Task Cursor_limit_below_one_is_rejected(int limit)
+    {
+        var act = () => RunCursor(new PagedQuery<PagedWidget, Guid> { Mode = PaginationMode.Cursor, Limit = limit });
+
+        (await act.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("limit");
+    }
+
     [Fact]
     public async Task Page_below_first_is_rejected()
     {
@@ -114,6 +136,25 @@ public class PageNumberingTests
     }
 
     [Fact]
+    public async Task Zero_based_search_path_page_zero_is_first()
+    {
+        PagedQuery<PagedWidget, Guid> Q(int page) => new()
+        {
+            Mode = PaginationMode.Offset, Limit = 2, Page = page, Search = "a",
+        };
+
+        var p0 = await Run(Q(0), PageNumbering.ZeroBased);
+        var p1 = await Run(Q(1), PageNumbering.ZeroBased);
+
+        p0.Page.Should().Be(0);
+        p0.HasPrev.Should().BeFalse();
+        p0.Items.Should().HaveCount(2);
+        p1.Page.Should().Be(1);
+        p1.Items.Should().HaveCount(2);
+        p0.Items.Select(i => i.Id).Should().NotIntersectWith(p1.Items.Select(i => i.Id), "page 1 is the second slice");
+    }
+
+    [Fact]
     public async Task Search_page_past_the_end_keeps_total()
     {
         var r = await Run(new PagedQuery<PagedWidget, Guid>
@@ -126,7 +167,13 @@ public class PageNumberingTests
         r.Page.Should().Be(9);
     }
 
-    private async Task<OffsetResult<PagedWidget>> Run(PagedQuery<PagedWidget, Guid> query, PageNumbering? numbering = null)
+    private Task<OffsetResult<PagedWidget>> Run(PagedQuery<PagedWidget, Guid> query, PageNumbering? numbering = null)
+        => WithEngine((e, s) => e.SearchOffsetAsync<PagedWidget, Guid>(s, query), numbering);
+
+    private Task<CursorResult<PagedWidget>> RunCursor(PagedQuery<PagedWidget, Guid> query)
+        => WithEngine((e, s) => e.SearchCursorAsync<PagedWidget, Guid>(s, query), null);
+
+    private async Task<TResult> WithEngine<TResult>(Func<IFerretEngine, DapperSession, Task<TResult>> call, PageNumbering? numbering)
     {
         await using (var conn = new NpgsqlConnection(_fx.ConnectionString))
         {
@@ -149,6 +196,6 @@ public class PageNumberingTests
         await using var session = new DapperSession(
             ct => Task.FromResult<DbConnection>(new NpgsqlConnection(_fx.ConnectionString)),
             sp.GetRequiredService<ISqlDialect>());
-        return await sp.GetRequiredService<IFerretEngine>().SearchOffsetAsync<PagedWidget, Guid>(session, query);
+        return await call(sp.GetRequiredService<IFerretEngine>(), session);
     }
 }

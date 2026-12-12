@@ -70,8 +70,8 @@ public sealed record PagedQuery<T, TKey>
     public int? Page { get; init; }
 
     /// <summary>
-    /// If true, the engine populates <c>TotalCount</c> on the offset result. Default false
-    /// (callers requesting offset mode typically set this to true via the API binder).
+    /// If true, listing, full-text and trigram queries fill <c>TotalCount</c>. Default false.
+    /// Ignored by vector and hybrid search.
     /// </summary>
     public bool RequestTotalCount { get; init; }
 

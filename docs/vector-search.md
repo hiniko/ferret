@@ -82,7 +82,7 @@ window of the most relevant rows, the same rows an unsorted search with that pag
 return, orders that window by the sort (then relevance, then key) and pages it:
 
 - the window is `WithSortedSearchCandidateLimit(n)` rows, default 1000, at most 100,000;
-- `TotalCount` is the window size (at most `n`), and pages past it are empty;
+- `TotalCount` stays null (vector and hybrid never count); pages past the window are empty;
 - the window does not move with the page, so pages are disjoint and in sort order.
 
 ```csharp

@@ -104,7 +104,7 @@ public sealed class QueryFilterHydrationTests
         scope.ServiceProvider.GetRequiredService<IFerretQueryService>().SearchOffsetAsync<QfDoc, Guid>(
             new PagedQuery<QfDoc, Guid>
             {
-                Mode = PaginationMode.Offset, Search = "ferret", Limit = 25, DisabledBaseFilters = disabled,
+                Mode = PaginationMode.Offset, Search = "ferret", Limit = 25, DisabledBaseFilters = disabled, RequestTotalCount = true,
             });
 
     [Fact]

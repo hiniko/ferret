@@ -80,6 +80,19 @@ public class MapFerretMultiSearchTests : IClassFixture<MapFerretMultiSearchTests
     }
 
     [Fact]
+    public async Task Empty_limit_uses_default()
+    {
+        _factory.Service.Reset();
+        var client = _factory.CreateClient();
+
+        var response = await client.GetAsync("/api/search?q=a&limit=");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _factory.Service.LastQuery!.PerEntityLimit.Should().Be(Factory.DefaultPerEntityLimit);
+        (await client.GetAsync("/api/search?q=a&limit=abc")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Missing_q_returns_400()
     {
         var client = _factory.CreateClient();
@@ -246,6 +259,8 @@ public class MapFerretMultiSearchTests : IClassFixture<MapFerretMultiSearchTests
 
         public FakeMultiSearchService Service { get; } = new();
 
+        public const int DefaultPerEntityLimit = 5;
+
         public async Task InitializeAsync()
         {
             var builder = WebApplication.CreateBuilder();
@@ -256,7 +271,7 @@ public class MapFerretMultiSearchTests : IClassFixture<MapFerretMultiSearchTests
             _app = builder.Build();
             _app.UseExceptionHandler(e => e.Run(c => { c.Response.StatusCode = 500; return Task.CompletedTask; }));
             _app.MapFerretMultiSearch("/api/search", o => o
-                .WithLimits(defaultPerEntityLimit: 5, maxPerEntityLimit: 10)
+                .WithLimits(defaultPerEntityLimit: DefaultPerEntityLimit, maxPerEntityLimit: 10)
                 .Entity<Author>(a => new Author { Name = a.Name, Email = a.Email })
                 .Entity<Book>(b => new Book { Title = b.Title }));
             await _app.StartAsync();

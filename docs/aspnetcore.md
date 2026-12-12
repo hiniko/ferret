@@ -118,7 +118,7 @@ would add an `IFerretQueryService` that builds a `DapperSession` per call, mirro
 | `sort`       | both       | `Field` or `Field:asc` / `Field:desc`, repeatable. Wins over rank when `q` is set |
 | `limit`      | both       | Page size; `400` if above the configured max |
 | `page`       | offset     | 1-based page number |
-| `count`      | offset     | `false` to skip the total-count query; anything other than `true`/`false` is `400` |
+| `count`      | offset     | `true` to compute `totalCount` (off by default; vector and hybrid never count); anything other than `true`/`false` is `400` |
 | `after`      | cursor     | Token to page forward from |
 | `before`     | cursor     | Token to page backward from |
 
@@ -127,7 +127,8 @@ Scalar parameters (`q`, `limit`, `page`, `count`, `after`, `before`) may be give
 
 ### Responses
 
-Offset → `OffsetResult<T>` (`items`, `limit`, `page`, `totalCount`, `hasMore`, `hasPrev`).
+Offset → `OffsetResult<T>` (`items`, `limit`, `page`, `totalCount`, `hasMore`, `hasPrev`);
+`totalCount` is `null` unless `count=true`.
 Cursor → `CursorResult<T>` (`items`, `limit`, `nextCursor`, `prevCursor`, `hasMore`,
 `hasPrev`). Feed `nextCursor` back as `after`, `prevCursor` as `before`. An invalid or tampered
 token returns `400 Problem`.
@@ -179,12 +180,12 @@ var result = await search.SearchOffsetAsync<Product, Guid>(query, ct);
 return new ProductListResponse
 {
     Products = result.Items.Select(ProductDto.FromEntity).ToList(),
-    Total = result.TotalCount,
+    Total = result.TotalCount, // null unless count=true
     HasMore = result.HasMore,
 };
 ```
 
-`OffsetResult<T>` exposes `Items`, `Limit`, `Page`, `TotalCount`, `HasMore`, and `HasPrev`;
+`OffsetResult<T>` exposes `Items`, `Limit`, `Page`, `TotalCount` (null unless counted), `HasMore`, and `HasPrev`;
 `CursorResult<T>` swaps `Page`/`TotalCount` for `NextCursor`/`PrevCursor`. Neither
 `MapFerret` nor the query types are required for this — `OffsetApiQuery`/`CursorApiQuery` still
 save you writing the query-string parsing in `### Query-string grammar` above, even if the
