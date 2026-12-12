@@ -230,6 +230,13 @@ type comes from the action's response type, so declare it:
 on an `IActionResult` action. Without one, the parameters are still documented but the
 field lists are omitted. The response schema itself comes from that declaration.
 
+An action that serves both page shapes — it takes both `OffsetApiQuery` and `CursorApiQuery`, or
+declares both `OffsetResult<T>` and `CursorResult<T>` via `[ProducesResponseType]` — is
+documented with both parameter sets (`page`/`count` marked offset-only, `after`/`before`
+cursor-only) and a `oneOf` 200 response of the two result schemas. There is no `mode` query
+parameter on the wire: the mode follows the query type your action binds, so the transformer
+has nothing to document for it. Single-mode actions are unchanged.
+
 ## Mapping into an existing response DTO
 
 If your API contract is fixed and can't return `OffsetResult<T>` / `CursorResult<T>` directly,

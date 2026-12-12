@@ -85,7 +85,8 @@ public static class FerretEndpointRouteBuilderExtensions
 
     // Shared with the MVC transformer. entity is null when the action's result type is unknown.
     internal static OpenApiOperation DescribeParameters(
-        OpenApiOperation operation, bool cursor, Type? entity, IFerretFieldNameResolver names, PageNumbering numbering)
+        OpenApiOperation operation, bool cursor, Type? entity, IFerretFieldNameResolver names, PageNumbering numbering,
+        bool both = false)
     {
         operation.Parameters ??= new List<IOpenApiParameter>();
 
@@ -95,15 +96,19 @@ public static class FerretEndpointRouteBuilderExtensions
         AddQueryParameter(operation, "sort", "Sort clause in field:direction form. Repeatable." + Fields(entity, names, typeof(SortableAttribute)), JsonSchemaType.Array);
         AddQueryParameter(operation, "limit", "Maximum number of items to return.", JsonSchemaType.Integer);
 
-        if (cursor)
+        // both: one action serves either shape; say which parameters select which.
+        var offsetNote = both ? " Offset paging only." : "";
+        var cursorNote = both ? " Cursor paging only." : "";
+
+        if (cursor || both)
         {
-            AddQueryParameter(operation, "after", "Cursor token to page forward from.", JsonSchemaType.String);
-            AddQueryParameter(operation, "before", "Cursor token to page backward from.", JsonSchemaType.String);
+            AddQueryParameter(operation, "after", "Cursor token to page forward from." + cursorNote, JsonSchemaType.String);
+            AddQueryParameter(operation, "before", "Cursor token to page backward from." + cursorNote, JsonSchemaType.String);
         }
-        else
+        if (!cursor || both)
         {
-            AddQueryParameter(operation, "page", numbering == PageNumbering.ZeroBased ? "0-based page number." : "1-based page number.", JsonSchemaType.Integer);
-            AddQueryParameter(operation, "count", "Set to true to compute the total count. Off by default; vector and hybrid search never count (the total is null).", JsonSchemaType.Boolean);
+            AddQueryParameter(operation, "page", (numbering == PageNumbering.ZeroBased ? "0-based page number." : "1-based page number.") + offsetNote, JsonSchemaType.Integer);
+            AddQueryParameter(operation, "count", "Set to true to compute the total count. Off by default; vector and hybrid search never count (the total is null)." + offsetNote, JsonSchemaType.Boolean);
         }
 
         return operation;

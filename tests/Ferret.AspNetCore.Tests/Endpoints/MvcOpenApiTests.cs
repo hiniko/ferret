@@ -97,6 +97,90 @@ public class MvcOpenApiTests
         p["types"].Should().Contain("entity type names");
     }
 
+    [Fact]
+    public async Task Dual_mode_action_documents_both_parameter_sets_and_a_oneOf_response()
+    {
+        using var doc = await Document(_ => { });
+
+        foreach (var path in new[] { "/mvc/dual-params", "/mvc/dual-responses" })
+        {
+            var op = Operation(doc, path);
+            var p = Parameters(op);
+            p.Keys.Should().Contain(new[] { "q", "filter", "sort", "limit", "page", "count", "after", "before" }, path);
+            p["page"].Should().Contain("Offset");
+            p["count"].Should().Contain("Offset");
+            p["after"].Should().Contain("Cursor");
+            p["before"].Should().Contain("Cursor");
+            op.GetProperty("parameters").EnumerateArray().Select(x => x.GetProperty("name").GetString())
+                .Should().OnlyHaveUniqueItems(path);
+
+            var refs = op.GetProperty("responses").GetProperty("200").GetProperty("content")
+                .GetProperty("application/json").GetProperty("schema").GetProperty("oneOf")
+                .EnumerateArray().Select(x => x.GetProperty("$ref").GetString()).ToArray();
+            refs.Should().HaveCount(2, path);
+            refs.Should().Contain(r => r!.Contains("OffsetResult")).And.Contain(r => r!.Contains("CursorResult"));
+            foreach (var r in refs)
+            {
+                doc.RootElement.GetProperty("components").GetProperty("schemas")
+                    .TryGetProperty(r!["#/components/schemas/".Length..], out _).Should().BeTrue(r);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Dual_mode_rewrites_every_media_type_of_the_200_response()
+    {
+        using var doc = await Document(_ => { });
+
+        var content = Operation(doc, "/mvc/dual-responses").GetProperty("responses").GetProperty("200").GetProperty("content");
+        content.EnumerateObject().Select(c => c.Name).Should().Contain(new[] { "application/json", "text/json", "text/plain" });
+        foreach (var media in content.EnumerateObject())
+        {
+            var schema = media.Value.GetProperty("schema");
+            schema.TryGetProperty("anyOf", out _).Should().BeFalse(media.Name);
+            schema.GetProperty("oneOf").GetArrayLength().Should().Be(2, media.Name);
+        }
+    }
+
+    [Fact]
+    public async Task Dual_mode_resolves_the_entity_per_shape_and_keeps_other_declared_types()
+    {
+        using var doc = await Document(_ => { });
+
+        var refs = OneOfRefs(Operation(doc, "/mvc/dual-mixed"));
+        refs.Should().HaveCount(3);
+        refs.Should().Contain(r => r.EndsWith("OffsetResultOfMvcOpenApiProduct"))
+            .And.Contain(r => r.EndsWith("CursorResultOfMvcOpenApiCampaign"))
+            .And.Contain(r => r.EndsWith("MvcOpenApiCampaign") && !r.Contains("Result"));
+        refs.Should().NotContain(r => r.EndsWith("CursorResultOfMvcOpenApiProduct"));
+    }
+
+    [Fact]
+    public async Task Dual_mode_action_without_a_declared_result_documents_both_parameter_sets_only()
+    {
+        using var doc = await Document(_ => { });
+
+        var op = Operation(doc, "/mvc/dual-untyped");
+        Parameters(op).Keys.Should().Contain(new[] { "q", "limit", "page", "count", "after", "before" });
+        op.GetProperty("responses").GetProperty("200").TryGetProperty("content", out _).Should().BeFalse();
+    }
+
+    private static string[] OneOfRefs(JsonElement op)
+        => op.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json")
+            .GetProperty("schema").GetProperty("oneOf").EnumerateArray()
+            .Select(x => x.GetProperty("$ref").GetString()!).ToArray();
+
+    [Fact]
+    public async Task Single_mode_action_keeps_a_plain_response_and_only_its_own_parameters()
+    {
+        using var doc = await Document(_ => { });
+
+        var op = Operation(doc, "/mvc/offset");
+        op.GetProperty("responses").GetProperty("200").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema").TryGetProperty("oneOf", out _).Should().BeFalse();
+        Parameters(op).Keys.Should().NotContain(new[] { "after", "before" });
+    }
+
     private static JsonElement Operation(JsonDocument doc, string path)
         => doc.RootElement.GetProperty("paths").GetProperty(path).GetProperty("get");
 
@@ -167,6 +251,25 @@ public sealed class MvcOpenApiController : ControllerBase
     [HttpGet("/mvc/untyped")]
     [ProducesResponseType<OffsetResult<MvcOpenApiCampaign>>(200)]
     public IActionResult Untyped([FromQuery] OffsetApiQuery query) => throw new NotSupportedException();
+
+    [HttpGet("/mvc/dual-params")]
+    public ActionResult<OffsetResult<MvcOpenApiProduct>> DualParams(
+        [FromQuery] OffsetApiQuery offset, [FromQuery] CursorApiQuery cursor) => throw new NotSupportedException();
+
+    [HttpGet("/mvc/dual-responses")]
+    [ProducesResponseType<OffsetResult<MvcOpenApiProduct>>(200)]
+    [ProducesResponseType<CursorResult<MvcOpenApiProduct>>(200)]
+    public IActionResult DualResponses([FromQuery] OffsetApiQuery query) => throw new NotSupportedException();
+
+    [HttpGet("/mvc/dual-mixed")]
+    [ProducesResponseType<OffsetResult<MvcOpenApiProduct>>(200)]
+    [ProducesResponseType<CursorResult<MvcOpenApiCampaign>>(200)]
+    [ProducesResponseType<MvcOpenApiCampaign>(200)]
+    public IActionResult DualMixed([FromQuery] OffsetApiQuery query) => throw new NotSupportedException();
+
+    [HttpGet("/mvc/dual-untyped")]
+    public IActionResult DualUntyped(
+        [FromQuery] OffsetApiQuery offset, [FromQuery] CursorApiQuery cursor) => throw new NotSupportedException();
 
     [HttpGet("/mvc/foreign-types")]
     public ActionResult<OffsetResult<MvcOpenApiProduct>> ForeignTypes(
