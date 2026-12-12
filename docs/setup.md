@@ -52,8 +52,8 @@ NULLs go:
 [Sortable(Nulls = Nulls.Last)] public DateTime? ShipBy { get; set; }
 ```
 
-Placement is absolute: `Last` puts NULLs last in both directions, `First` first in both. It is
-not PostgreSQL's default (NULLs last ascending, first descending). A cursor sort on a nullable
+Placement is absolute: `Last` puts NULLs last in both directions, `First` first in both. PostgreSQL
+puts NULLs last ascending and first descending, so each setting matches it in one direction only. A cursor sort on a nullable
 column with no declared `Nulls` is a 400 `NotCursorSortable` (`parameter: sort`, `field` the wire
 name, message `ship_by: cannot order a cursor page`). A cursor sort may include at most one
 nullable column; a second is the same fault. Search cursors (offset-wrapped) follow the same rule.
@@ -68,9 +68,18 @@ hiding the NULL anchor (an empty page rather than a 400); use `= null!` or make 
 
 Offset paging accepts any `[Sortable]` column and honours a declared `Nulls`.
 
-Each cursor page reads at most two index ranges. Index to match:
-`CREATE INDEX ... ON orders (ship_by, id)`, or `(category, ship_by, id)` when the nullable
-column is not the leading sort key.
+A cursor token records the declared `Nulls` of a nullable sort column, so a cursor issued under a
+different placement (or by 0.4.0, before `Nulls` existed) is a 400 `InvalidCursor`. Cursors over
+non-null sorts are unaffected.
+
+Each cursor page reads at most two index ranges when all sort columns share a direction (mixed
+directions keep the OR expansion). Index to match:
+- Nullable column leads the sort: `CREATE INDEX ... ON orders (ship_by, id)`.
+- Not leading (e.g. sort `category, ship_by, id`): two partial indexes,
+  `(category, ship_by, id) WHERE ship_by IS NULL` and `(category, ship_by, id) WHERE ship_by IS NOT NULL`.
+  A plain `(category, ship_by, id)` works but walks past rows of the other kind (1534 vs 23 buffers per
+  page measured on 200k rows).
+- A filter or tenancy column goes first (`(tenant_id, ship_by, id)`), so an equality filter keeps both ranges contiguous.
 
 ## Naming strategy
 
