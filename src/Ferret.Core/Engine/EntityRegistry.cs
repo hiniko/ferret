@@ -20,14 +20,17 @@ public sealed class EntityRegistry
         INamingStrategy naming,
         FullTextResolverDefaults? fullTextDefaults,
         IReadOnlyDictionary<Type, IReadOnlyList<string>>? keyOverrides,
-        IReadOnlyDictionary<Type, EntityNaming>? efNaming = null)
+        IReadOnlyDictionary<Type, EntityNaming>? efNaming = null,
+        IReadOnlyDictionary<Type, IReadOnlyDictionary<string, bool>>? nullability = null)
     {
         var dict = new Dictionary<Type, EntityModel>();
         foreach (var t in entityTypes)
         {
             IReadOnlyList<string>? keyOverride = null;
             keyOverrides?.TryGetValue(t, out keyOverride);
-            dict[t] = EntityModelBuilder.Build(t, naming, fullTextDefaults, keyOverride, efNaming);
+            IReadOnlyDictionary<string, bool>? efNullability = null;
+            nullability?.TryGetValue(t, out efNullability);
+            dict[t] = EntityModelBuilder.Build(t, naming, fullTextDefaults, keyOverride, efNaming, efNullability);
         }
         return new EntityRegistry(dict);
     }

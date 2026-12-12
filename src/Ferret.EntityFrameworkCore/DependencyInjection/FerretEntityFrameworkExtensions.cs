@@ -52,6 +52,8 @@ public static class FerretEntityFrameworkExtensions
         // AddFerretEntityFrameworkCore<TContext> also runs.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IEntityKeyOverrideSource, EntityFrameworkKeyOverrideSource<TContext>>());
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IEntityNullabilitySource, EntityFrameworkNullabilitySource<TContext>>());
         var options = new FerretEntityFrameworkOptions();
         configure?.Invoke(options);
         if (options.EfModelNamingEnabled)

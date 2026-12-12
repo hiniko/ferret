@@ -25,7 +25,8 @@ internal static class EntityModelBuilder
         INamingStrategy naming,
         FullTextResolverDefaults? fullTextDefaults,
         IReadOnlyList<string>? keyPropertyOverride,
-        IReadOnlyDictionary<Type, EntityNaming>? efNaming = null)
+        IReadOnlyDictionary<Type, EntityNaming>? efNaming = null,
+        IReadOnlyDictionary<string, bool>? efNullability = null)
     {
         var ctx = new NamingContext(naming, efNaming);
         var entityAttr = clrType.GetCustomAttribute<SearchableEntityAttribute>();
@@ -54,7 +55,7 @@ internal static class EntityModelBuilder
             if (prop.GetCustomAttribute<SortableAttribute>() is { } sort)
             {
                 sortable.Add(prop.Name);
-                if (!key.Any(k => k.PropertyName == prop.Name) && IsNullable(prop))
+                if (!key.Any(k => k.PropertyName == prop.Name) && IsNullable(prop, efNullability))
                     nullableSortable[prop.Name] = sort.Nulls;
             }
         }
@@ -88,8 +89,9 @@ internal static class EntityModelBuilder
         };
     }
 
-    private static bool IsNullable(PropertyInfo prop) =>
-        prop.PropertyType.IsValueType
+    private static bool IsNullable(PropertyInfo prop, IReadOnlyDictionary<string, bool>? efNullability) =>
+        efNullability is not null && efNullability.TryGetValue(prop.Name, out var ef) ? ef
+        : prop.PropertyType.IsValueType
             ? Nullable.GetUnderlyingType(prop.PropertyType) is not null
             : new NullabilityInfoContext().Create(prop).ReadState != NullabilityState.NotNull;
 
