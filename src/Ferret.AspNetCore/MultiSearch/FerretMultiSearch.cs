@@ -1,3 +1,4 @@
+using System.Globalization;
 using Ferret.Abstractions.Querying;
 using Ferret.AspNetCore.FieldNames;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,17 +24,19 @@ public sealed class FerretMultiSearch(IFerretQueryService queries, IServiceProvi
 
         if (string.IsNullOrWhiteSpace(request.Q))
         {
-            throw new FerretQueryException("q", "is required");
+            throw new FerretQueryException(new FerretFault("q", null, FerretFaultKind.Required, request.Q, "is required"));
         }
 
         var limit = request.Limit ?? options.DefaultPerEntityLimit;
         if (limit < 1)
         {
-            throw new FerretQueryException("limit", $"must be a positive integer; got '{limit}'");
+            throw new FerretQueryException(new FerretFault("limit", null, FerretFaultKind.OutOfRange,
+                limit.ToString(CultureInfo.InvariantCulture), $"must be a positive integer; got '{limit}'"));
         }
         if (limit > options.MaxPerEntityLimit)
         {
-            throw new FerretQueryException("limit", $"exceeds maximum ({options.MaxPerEntityLimit})");
+            throw new FerretQueryException(new FerretFault("limit", null, FerretFaultKind.OutOfRange,
+                limit.ToString(CultureInfo.InvariantCulture), $"exceeds maximum ({options.MaxPerEntityLimit})"));
         }
 
         var entities = options.Definitions;

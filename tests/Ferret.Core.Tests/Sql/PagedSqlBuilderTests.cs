@@ -213,6 +213,30 @@ public class PagedSqlBuilderTests
     }
 
     [Fact]
+    public void Caller_faults_speak_wire_terms_and_carry_parameter_and_kind()
+    {
+        var meta = Build();
+        (Action Act, string Parameter, FerretFaultKind Kind, string? Value)[] faults =
+        [
+            (() => PagedSqlBuilder.CompileFilter(Filters.Eq("Hidden", "x"), meta, 0), "filter", FerretFaultKind.NotFilterable, null),
+            (() => PagedSqlBuilder.CompileSort(new SortClause { Field = "Count" }, meta), "sort", FerretFaultKind.NotSortable, null),
+            (() => PagedSqlBuilder.CompileFilter(Filters.Eq("Count", "abc"), meta, 0), "filter", FerretFaultKind.InvalidValue, "abc"),
+            (() => PagedSqlBuilder.CompileFilter(Filters.Eq("Colour", "Blue"), meta, 0), "filter", FerretFaultKind.InvalidValue, "Blue"),
+            (() => PagedSqlBuilder.CompileFilter(
+                new FilterClause { Field = "Tag", Operator = FilterOperator.GreaterThan, Value = "x" }, meta, 0),
+                "filter", FerretFaultKind.OperatorNotAllowed, "gt"),
+        ];
+        foreach (var (act, parameter, kind, value) in faults)
+        {
+            var ex = act.Should().Throw<FerretQueryException>().Which;
+            (ex.Parameter, ex.Kind, ex.Fault.Value).Should().Be((parameter, kind, value));
+            // #56: no table name, and no CLR type or enum member names.
+            ex.Message.Should().NotContain(meta.TableName);
+            ex.Message.Should().NotContainAny("Int32", "GreaterThan");
+        }
+    }
+
+    [Fact]
     public void Trusted_clause_skips_filterable_check()
     {
         var fragment = PagedSqlBuilder.CompileFilters(
@@ -244,7 +268,7 @@ public class PagedSqlBuilderTests
             new FilterClause { Field = "Tag", Operator = FilterOperator.GreaterThan, Value = "x" }, Build(), 0);
         var ex = act.Should().Throw<FerretQueryException>().Which;
         ex.Field.Should().Be("Tag");
-        ex.Reason.Should().Contain("GreaterThan");
+        ex.Reason.Should().Be("operator 'gt' not allowed");
     }
 
     [Fact]

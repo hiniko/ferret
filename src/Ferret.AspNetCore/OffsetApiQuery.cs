@@ -1,3 +1,4 @@
+using System.Globalization;
 using Ferret.Abstractions;
 using Ferret.AspNetCore.FieldNames;
 using Microsoft.AspNetCore.Mvc;
@@ -26,9 +27,11 @@ public sealed record OffsetApiQuery : PaginationParameters
     {
         var limit = Limit ?? defaults.DefaultLimit;
         if (limit < 1)
-            throw new FerretQueryException("limit", "must be at least 1");
+            throw new FerretQueryException(new FerretFault("limit", null, FerretFaultKind.OutOfRange,
+                limit.ToString(CultureInfo.InvariantCulture), "must be at least 1"));
         if (limit > defaults.MaxLimit)
-            throw new FerretQueryException("limit", $"exceeds maximum ({defaults.MaxLimit})");
+            throw new FerretQueryException(new FerretFault("limit", null, FerretFaultKind.OutOfRange,
+                limit.ToString(CultureInfo.InvariantCulture), $"exceeds maximum ({defaults.MaxLimit})"));
         return new PagedQuery<T, TKey>
         {
             Mode = PaginationMode.Offset,

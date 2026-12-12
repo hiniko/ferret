@@ -6,7 +6,6 @@ Ferret.Abstractions.Search.SearchContext.IncludeTotalCount.init -> void
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.WireFieldName.get -> System.Func<string!, string!>?
 Ferret.Abstractions.Models.PagedQuery<T, TKey>.WireFieldName.init -> void
 Ferret.Abstractions.Models.FerretQueryException.PropertyName.get -> string?
-Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(string? field, string! reason, string? propertyName, System.Exception? innerException = null) -> void
 Ferret.Abstractions.Attributes.JoinSyncMode
 Ferret.Abstractions.Attributes.JoinSyncMode.Inline = 1 -> Ferret.Abstractions.Attributes.JoinSyncMode
 Ferret.Abstractions.Attributes.JoinSyncMode.Queued = 0 -> Ferret.Abstractions.Attributes.JoinSyncMode
@@ -14,3 +13,47 @@ Ferret.Abstractions.Attributes.SearchJoinAttribute.Sync.get -> Ferret.Abstractio
 Ferret.Abstractions.Attributes.SearchJoinAttribute.Sync.init -> void
 Ferret.Abstractions.Search.JoinHop.Sync.get -> Ferret.Abstractions.Attributes.JoinSyncMode
 Ferret.Abstractions.Search.JoinHop.Sync.init -> void
+Ferret.Abstractions.Models.FerretFault
+Ferret.Abstractions.Models.FerretFault.<Clone>$() -> Ferret.Abstractions.Models.FerretFault!
+Ferret.Abstractions.Models.FerretFault.Deconstruct(out string! Parameter, out string? Field, out Ferret.Abstractions.Models.FerretFaultKind Kind, out string? Value, out string! Message) -> void
+Ferret.Abstractions.Models.FerretFault.Equals(Ferret.Abstractions.Models.FerretFault? other) -> bool
+Ferret.Abstractions.Models.FerretFault.FerretFault(string! Parameter, string? Field, Ferret.Abstractions.Models.FerretFaultKind Kind, string? Value, string! Message) -> void
+Ferret.Abstractions.Models.FerretFault.Field.get -> string?
+Ferret.Abstractions.Models.FerretFault.Field.init -> void
+Ferret.Abstractions.Models.FerretFault.Kind.get -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFault.Kind.init -> void
+Ferret.Abstractions.Models.FerretFault.Message.get -> string!
+Ferret.Abstractions.Models.FerretFault.Message.init -> void
+Ferret.Abstractions.Models.FerretFault.Parameter.get -> string!
+Ferret.Abstractions.Models.FerretFault.Parameter.init -> void
+Ferret.Abstractions.Models.FerretFault.Value.get -> string?
+Ferret.Abstractions.Models.FerretFault.Value.init -> void
+Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.ConflictingParameters = 12 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.InvalidCursor = 13 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.InvalidValue = 7 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.Malformed = 8 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.NotFilterable = 2 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.NotSearchable = 4 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.NotSortable = 3 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.OperatorNotAllowed = 6 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.Other = 0 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.OutOfRange = 9 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.RepeatedParameter = 11 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.Required = 10 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.UnknownField = 1 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretFaultKind.UnknownOperator = 5 -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretQueryException.Fault.get -> Ferret.Abstractions.Models.FerretFault!
+Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(Ferret.Abstractions.Models.FerretFault! fault, System.Exception? innerException) -> void
+Ferret.Abstractions.Models.FerretQueryException.FerretQueryException(Ferret.Abstractions.Models.FerretFault! fault) -> void
+Ferret.Abstractions.Models.FerretQueryException.Kind.get -> Ferret.Abstractions.Models.FerretFaultKind
+Ferret.Abstractions.Models.FerretQueryException.Parameter.get -> string!
+Ferret.Abstractions.Models.FerretQueryException.PropertyName.init -> void
+Ferret.Abstractions.Models.IFerretFaultHandler
+Ferret.Abstractions.Models.IFerretFaultHandler.Handle(Ferret.Abstractions.Models.FerretFault! fault) -> System.Exception?
+Ferret.Abstractions.Models.InvalidCursorException.InvalidCursorException(string! message, string! parameter) -> void
+override Ferret.Abstractions.Models.FerretFault.Equals(object? obj) -> bool
+override Ferret.Abstractions.Models.FerretFault.GetHashCode() -> int
+override Ferret.Abstractions.Models.FerretFault.ToString() -> string!
+static Ferret.Abstractions.Models.FerretFault.operator !=(Ferret.Abstractions.Models.FerretFault? left, Ferret.Abstractions.Models.FerretFault? right) -> bool
+static Ferret.Abstractions.Models.FerretFault.operator ==(Ferret.Abstractions.Models.FerretFault? left, Ferret.Abstractions.Models.FerretFault? right) -> bool

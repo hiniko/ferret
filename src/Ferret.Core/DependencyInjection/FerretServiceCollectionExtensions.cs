@@ -104,6 +104,9 @@ public static class FerretServiceCollectionExtensions
             services.AddSingleton(builder.Options.Hybrid);
         }
 
+        if (builder.Options.Faults.HandlerType is { } faultHandler)
+            services.AddSingleton(typeof(IFerretFaultHandler), faultHandler);
+
         services.AddSingleton(builder.Options.BaseFilters);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IFerretBaseFilterProvider, AttributeBaseFilterProvider>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IFerretBaseFilterProvider, SoftDeleteConventionProvider>());

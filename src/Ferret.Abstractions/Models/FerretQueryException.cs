@@ -2,34 +2,58 @@ namespace Ferret.Abstractions.Models;
 
 /// <summary>
 /// A fault a request can cause: a malformed or disallowed wire value. Consumers map it to HTTP 400.
-/// Server misconfiguration stays <see cref="InvalidOperationException"/>.
+/// Server misconfiguration stays <see cref="InvalidOperationException"/>. The message speaks wire terms
+/// only; <see cref="Fault"/> carries the same detail structured.
 /// </summary>
 public class FerretQueryException : ArgumentException
 {
+    /// <summary>An unclassified fault (<see cref="FerretFaultKind.Other"/>, empty <see cref="Parameter"/>) on <paramref name="field"/>.</summary>
     public FerretQueryException(string? field, string reason)
-        : this(field, reason, null)
+        : this(new FerretFault("", field, FerretFaultKind.Other, null, reason))
     {
     }
 
-    public FerretQueryException(string? field, string reason, string? propertyName, Exception? innerException = null)
-        : base(field is null ? reason : $"{field}: {reason}", innerException)
+    public FerretQueryException(FerretFault fault)
+        : this(fault, null)
     {
-        Field = field;
-        Reason = reason;
-        PropertyName = propertyName;
     }
+
+    public FerretQueryException(FerretFault fault, Exception? innerException)
+        : base(Compose(fault ?? throw new ArgumentNullException(nameof(fault))), innerException)
+    {
+        Fault = fault;
+    }
+
+    /// <summary>The structured fault: parameter, field, kind, value and caller-safe message.</summary>
+    public FerretFault Fault { get; }
+
+    /// <summary>The query parameter at fault (<see cref="FerretFault.Parameter"/>); empty when unknown.</summary>
+    public string Parameter => Fault.Parameter;
+
+    /// <summary>What went wrong (<see cref="FerretFault.Kind"/>).</summary>
+    public FerretFaultKind Kind => Fault.Kind;
 
     /// <summary>
-    /// The offending field as the caller sent it (a query parameter, or a filter/sort field in the wire
-    /// spelling the app's field-name mapping produces), if one applies.
+    /// The offending field as the caller sent it (a filter/sort field in the wire spelling the app's
+    /// field-name mapping produces), or the query parameter when the fault is about the parameter.
     /// </summary>
-    public string? Field { get; }
+    public string? Field => FieldOrParameter(Fault);
 
     /// <summary>
     /// The entity property <see cref="Field"/> maps to, when the engine reported it by property name
-    /// and <see cref="Field"/> was translated back to the wire spelling. Null otherwise.
+    /// and <see cref="Field"/> was translated back to the wire spelling. Null otherwise. Never sent to callers.
     /// </summary>
-    public string? PropertyName { get; }
+    public string? PropertyName { get; init; }
 
-    public string Reason { get; }
+    /// <summary>The message without the field prefix (<see cref="FerretFault.Message"/>).</summary>
+    public string Reason => Fault.Message;
+
+    // Set once an IFerretFaultHandler has seen this fault, so a later boundary does not ask again.
+    internal bool Handled { get; set; }
+
+    internal static string? FieldOrParameter(FerretFault fault)
+        => fault.Field ?? (fault.Parameter.Length == 0 ? null : fault.Parameter);
+
+    internal static string Compose(FerretFault fault)
+        => FieldOrParameter(fault) is { } field ? $"{field}: {fault.Message}" : fault.Message;
 }

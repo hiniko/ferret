@@ -23,6 +23,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     private readonly FerretRuntimeOptions _options;
     private readonly HybridOptions? _hybridOptions;
     private readonly BaseFilterResolver _baseFilters;
+    private readonly IFerretFaultHandler? _faultHandler;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Entity, string Group), string> _activeVectorColumns = new();
 
     // MaxExactScanRows is a safety // valve for pathological mis-routes, not a latency SLO.
@@ -38,7 +39,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         FerretRuntimeOptions options,
         BaseFilterResolver baseFilters,
         ILogger<FerretEngine>? logger = null,
-        HybridOptions? hybridOptions = null)
+        HybridOptions? hybridOptions = null,
+        IFerretFaultHandler? faultHandler = null)
     {
         ArgumentNullException.ThrowIfNull(baseFilters);
         _registry = registry;
@@ -47,6 +49,7 @@ internal sealed partial class FerretEngine : IFerretEngine
         _options = options;
         _hybridOptions = hybridOptions;
         _baseFilters = baseFilters;
+        _faultHandler = faultHandler;
     }
 
     public async Task<OffsetResult<T>> SearchOffsetAsync<T, TKey>(
@@ -60,17 +63,27 @@ internal sealed partial class FerretEngine : IFerretEngine
         {
             return await SearchOffsetCoreAsync(session, query, ct);
         }
-        catch (FerretQueryException ex) when (query.WireFieldName is not null)
+        catch (FerretQueryException ex)
         {
-            throw WithWireField(ex, query.WireFieldName);
+            var surfaced = Surface(ex, query.WireFieldName);
+            if (surfaced == ex) throw;
+            throw surfaced;
         }
     }
 
-    // Every field fault below names the property; the caller sent the wire spelling, so report that.
-    private static FerretQueryException WithWireField(FerretQueryException ex, Func<string, string> toWire)
-        => ex.Field is { } property && toWire(property) is var wire && wire != property
-            ? new FerretQueryException(wire, ex.Reason, property, ex)
-            : ex;
+    /// <summary>
+    /// The one place a public entry point lets a <see cref="FerretQueryException"/> out: field faults
+    /// below name the property, so report the wire spelling the caller sent, then give the
+    /// <see cref="IFerretFaultHandler"/> (if any) the chance to replace the exception.
+    /// </summary>
+    private Exception Surface(FerretQueryException ex, Func<string, string>? toWire)
+    {
+        if (toWire is not null && ex.Fault.Field is { } property && toWire(property) is var wire && wire != property)
+            ex = new FerretQueryException(ex.Fault with { Field = wire }, ex) { PropertyName = property };
+        if (_faultHandler is null || ex.Handled) return ex;
+        ex.Handled = true;
+        return _faultHandler.Handle(ex.Fault) ?? ex;
+    }
 
     private async Task<OffsetResult<T>> SearchOffsetCoreAsync<T, TKey>(
         IFerretSession session,
@@ -84,7 +97,8 @@ internal sealed partial class FerretEngine : IFerretEngine
                 $"SearchOffsetAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Offset}.");
 
         if (query.Limit is < 1 or int.MaxValue)
-            throw new FerretQueryException("limit", "must be between 1 and 2147483646");
+            throw new FerretQueryException(new FerretFault("limit", null, FerretFaultKind.OutOfRange,
+                query.Limit.ToString(CultureInfo.InvariantCulture), "must be between 1 and 2147483646"));
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
         ValidateAuthoritativeFilters(query, meta);
@@ -94,15 +108,18 @@ internal sealed partial class FerretEngine : IFerretEngine
         var first = (int)_options.PageNumbering;
         var page = query.Page ?? first;
         if (page < first)
-            throw new FerretQueryException("page", $"must be at least {first}");
+            throw new FerretQueryException(new FerretFault("page", null, FerretFaultKind.OutOfRange,
+                page.ToString(CultureInfo.InvariantCulture), $"must be at least {first}"));
         var index = page - first; // internal paths are 0-based
         // Limit >= 1 was validated above. Keep (index + 1) * limit inside int: the offset paths
         // fetch offset + limit + 1 rows, and OFFSET/HasMore math would otherwise wrap negative.
         if (((long)index + 1) * limit >= int.MaxValue)
-            throw new FerretQueryException("page", "is too large");
+            throw new FerretQueryException(new FerretFault("page", null, FerretFaultKind.OutOfRange,
+                page.ToString(CultureInfo.InvariantCulture), "is too large"));
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
         if (hasSearch && model.SearchableProperties.Count == 0)
-            throw new FerretQueryException("q", "this list does not support search");
+            throw new FerretQueryException(new FerretFault("q", null, FerretFaultKind.NotSearchable, null,
+                "this list does not support search"));
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.offset", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);
@@ -154,9 +171,11 @@ internal sealed partial class FerretEngine : IFerretEngine
         {
             return await SearchCursorCoreAsync(session, query, ct);
         }
-        catch (FerretQueryException ex) when (query.WireFieldName is not null)
+        catch (FerretQueryException ex)
         {
-            throw WithWireField(ex, query.WireFieldName);
+            var surfaced = Surface(ex, query.WireFieldName);
+            if (surfaced == ex) throw;
+            throw surfaced;
         }
     }
 
@@ -172,7 +191,8 @@ internal sealed partial class FerretEngine : IFerretEngine
                 $"SearchCursorAsync invoked with PagedQuery.Mode={query.Mode}; expected {PaginationMode.Cursor}.");
 
         if (query.Limit is < 1 or int.MaxValue)
-            throw new FerretQueryException("limit", "must be between 1 and 2147483646");
+            throw new FerretQueryException(new FerretFault("limit", null, FerretFaultKind.OutOfRange,
+                query.Limit.ToString(CultureInfo.InvariantCulture), "must be between 1 and 2147483646"));
         var model = _registry.Get<T>();
         var meta = EntityMetadata.From(model, session.Dialect);
         ValidateAuthoritativeFilters(query, meta);
@@ -181,7 +201,8 @@ internal sealed partial class FerretEngine : IFerretEngine
         var limit = query.Limit;
         var hasSearch = !string.IsNullOrWhiteSpace(query.Search);
         if (hasSearch && model.SearchableProperties.Count == 0)
-            throw new FerretQueryException("q", "this list does not support search");
+            throw new FerretQueryException(new FerretFault("q", null, FerretFaultKind.NotSearchable, null,
+                "this list does not support search"));
 
         using var activity = FerretDiagnostics.ActivitySource.StartActivity("ferret.search.cursor", ActivityKind.Client);
         activity?.SetTag(Tags.Entity, meta.TableName);
@@ -327,16 +348,19 @@ internal sealed partial class FerretEngine : IFerretEngine
             try { decoded = CursorToken.Decode(query.Cursor); }
             catch (FormatException)
             {
-                throw new InvalidCursorException("cursor token is malformed; restart without cursor");
+                throw new InvalidCursorException("cursor token is malformed; restart without cursor",
+                    PagedSqlBuilder.CursorParameter(query.CursorDirection));
             }
             if (decoded.Version != 2 || decoded.Fingerprint != fp)
-                throw new InvalidCursorException("cursor invalid for current search/sort/filter; restart without cursor");
+                throw new InvalidCursorException("cursor invalid for current search/sort/filter; restart without cursor",
+                    PagedSqlBuilder.CursorParameter(query.CursorDirection));
             offset = decoded.Offset ?? 0;
         }
 
         var maxOffset = _hybridOptions?.MaxSearchCursorOffset ?? 200;
         if (offset > maxOffset)
-            throw new InvalidCursorException("cursor offset exceeds the maximum search-cursor offset; restart without cursor");
+            throw new InvalidCursorException("cursor offset exceeds the maximum search-cursor offset; restart without cursor",
+                PagedSqlBuilder.CursorParameter(query.CursorDirection));
         parent?.SetTag(Tags.CursorDir, "forward");
 
         var result = await ExecuteOffsetSearchCoreAsync<T, TKey>(session, model, meta, query with { RequestTotalCount = false }, baseClauses, offset, limit, ct);
@@ -377,12 +401,15 @@ internal sealed partial class FerretEngine : IFerretEngine
             try { decoded = CursorToken.Decode(query.Cursor); }
             catch (FormatException)
             {
-                throw new InvalidCursorException("cursor token is malformed; restart without cursor");
+                throw new InvalidCursorException("cursor token is malformed; restart without cursor",
+                    PagedSqlBuilder.CursorParameter(query.CursorDirection));
             }
             if (decoded.Fingerprint != expectedFp)
-                throw new InvalidCursorException("cursor invalid for current sort/filter; restart without cursor");
+                throw new InvalidCursorException("cursor invalid for current sort/filter; restart without cursor",
+                    PagedSqlBuilder.CursorParameter(query.CursorDirection));
             if (decoded.SortKeys.Count != query.Sort.Count)
-                throw new InvalidCursorException("cursor invalid for current sort/filter; restart without cursor");
+                throw new InvalidCursorException("cursor invalid for current sort/filter; restart without cursor",
+                    PagedSqlBuilder.CursorParameter(query.CursorDirection));
             if (direction == CursorDirection.None)
                 direction = CursorDirection.Forward;
         }
@@ -680,7 +707,7 @@ internal sealed partial class FerretEngine : IFerretEngine
     {
         foreach (var f in searchFields)
             if (!model.SearchableProperties.Any(p => MatchesSearchField(p, f)))
-                throw new FerretQueryException("fields", $"'{f}' is not a searchable field");
+                throw new FerretQueryException(new FerretFault("fields", f, FerretFaultKind.NotSearchable, f, "not searchable"));
     }
 
     private static SearchSqlFragment BuildSearchFragment(

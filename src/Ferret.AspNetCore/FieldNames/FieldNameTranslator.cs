@@ -7,7 +7,7 @@ namespace Ferret.AspNetCore.FieldNames;
 /// A <see cref="FerretQueryException"/> whose <see cref="FerretQueryException.Field"/> is already the
 /// wire spelling the client sent. Error mapping must not run <c>ToWire</c> on it again.
 /// </summary>
-internal sealed class FerretWireFieldException(string field, string reason) : FerretQueryException(field, reason);
+internal sealed class FerretWireFieldException(FerretFault fault) : FerretQueryException(fault);
 
 internal static class FieldNameTranslator
 {
@@ -15,7 +15,8 @@ internal static class FieldNameTranslator
     private static readonly ConcurrentDictionary<(Type Type, IFerretFieldNameResolver Names), IReadOnlyDictionary<string, string>> Maps = new();
 
     public static string ToProperty<T>(IFerretFieldNameResolver names, string wire, string parameter)
-        => TryMap<T>(names, wire) ?? throw new FerretWireFieldException(wire, $"unknown {parameter} field");
+        => TryMap<T>(names, wire) ?? throw new FerretWireFieldException(
+            new FerretFault(parameter, wire, FerretFaultKind.UnknownField, null, $"unknown {parameter} field"));
 
     public static string? TryMap<T>(IFerretFieldNameResolver names, string wire)
         => Maps.GetOrAdd((typeof(T), names), static k =>

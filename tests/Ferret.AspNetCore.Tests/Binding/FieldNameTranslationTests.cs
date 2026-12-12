@@ -79,7 +79,7 @@ public class FieldNameTranslationTests
     {
         var act = () => Bind("filter=CampaignType:like:x", FerretFieldNames.SnakeCase);
         var ex = act.Should().Throw<FerretQueryException>().Which;
-        FerretProblems.WireField(ex, FerretFieldNames.SnakeCase).Should().Be("CampaignType");
+        FerretProblems.WireFault(ex, FerretFieldNames.SnakeCase).Field.Should().Be("CampaignType");
     }
 
     [Fact]

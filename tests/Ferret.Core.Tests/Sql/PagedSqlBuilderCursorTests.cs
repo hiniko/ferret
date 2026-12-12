@@ -309,8 +309,15 @@ public class PagedSqlBuilderCursorTests
 
         Action act = () => PagedSqlBuilder.BuildCursorPredicate(
             meta, sort, cursor, CursorDirection.Forward, parameterIndex: 0);
+        Action back = () => PagedSqlBuilder.BuildCursorPredicate(
+            meta, sort, cursor, CursorDirection.Backward, parameterIndex: 0);
 
-        act.Should().Throw<Ferret.Abstractions.Models.FerretQueryException>().Which.Field.Should().Be("cursor");
+        // The fault names the wire parameter that carried the cursor.
+        var ex = act.Should().Throw<Ferret.Abstractions.Models.FerretQueryException>().Which;
+        ex.Kind.Should().Be(FerretFaultKind.InvalidCursor);
+        ex.Parameter.Should().Be("after");
+        ex.Field.Should().Be("after");
+        back.Should().Throw<Ferret.Abstractions.Models.FerretQueryException>().Which.Parameter.Should().Be("before");
     }
 
     [SearchableEntity]

@@ -158,8 +158,9 @@ public class JoinWhereAndSearchFieldsEndToEndTests : IAsyncLifetime
             Mode = PaginationMode.Cursor, Search = "coat", SearchFields = names, Limit = 25,
         });
 
-        (await offset.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("fields");
-        (await cursor.Should().ThrowAsync<FerretQueryException>()).Which.Field.Should().Be("fields");
+        foreach (var ex in new[] { (await offset.Should().ThrowAsync<FerretQueryException>()).Which,
+                                   (await cursor.Should().ThrowAsync<FerretQueryException>()).Which })
+            (ex.Parameter, ex.Kind, ex.Field).Should().Be(("fields", FerretFaultKind.NotSearchable, "no_such_field"));
     }
 
     private DapperSession NewSession()
